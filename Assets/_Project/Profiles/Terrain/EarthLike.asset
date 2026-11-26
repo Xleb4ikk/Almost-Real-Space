@@ -210,6 +210,7 @@ MonoBehaviour:
       MareAge: 0.6
       RayDensity: 0.12
       CraterIrregularity: 1
+      CraterRimVariety: 1
       SecondaryClusters: 0.55
       SecondaryClusterFrequency: 7.5
       GiantBasinDiameterMeters: 2400000
