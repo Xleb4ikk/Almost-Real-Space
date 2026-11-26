@@ -1515,12 +1515,27 @@ namespace Galilego.Tablet
             else if (centerIndex >= 0 && centerIndex < model.Bodies.Count)
             {
                 NavBodyMarker body = model.Bodies[centerIndex];
-                // Planet view: fit the body and the craft, not the whole moon system.
-                // Deep orbits stay reachable with the wheel zoom.
+
+                // Planet view: fit the body, plus the craft only while the craft is
+                // actually in this body's neighbourhood (inside its sphere of
+                // influence). The ship can be several AU away while the player
+                // inspects Metus or Aeolus from Terra; letting that distance set
+                // the fit radius made the selected body a sub-pixel dot (Metus
+                // needed ~700 000x, Aeolus ~3 200x, the wheel stops at 80x), so
+                // the map looked like it refused to zoom in on them. Deep orbits
+                // around the selected body still fit: they are inside its SOI.
+                double neighbourhood = body.Body != null ? body.Body.SphereOfInfluenceRadius : 0d;
+                if (!(neighbourhood > 0d))
+                {
+                    // The root has no SOI: a star-centred view always includes
+                    // the craft (its orbit around the star is the local context).
+                    neighbourhood = double.PositiveInfinity;
+                }
+
                 if (model.HasShip && model.FrameRelativeShipPosition.Magnitude > 0d)
                 {
                     double shipDistance = (model.FrameRelativeShipPosition - center).Magnitude;
-                    if (shipDistance > 0d)
+                    if (shipDistance > 0d && shipDistance <= neighbourhood)
                     {
                         // Whole planet + the craft marker (at/above the surface).
                         radius = Math.Max(radius, shipDistance * 1.08d);

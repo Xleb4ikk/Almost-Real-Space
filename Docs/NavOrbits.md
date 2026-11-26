@@ -45,6 +45,50 @@ identical, the frame offset is not inside the sampled path.
 reference ellipse, it must be a separate layer with its own legend row, off by default;
 it must never be the thing the `СЛЕД` dot turns on.
 
+## The camera fits the selected body, not a craft in another orbit
+
+The map view is orthographic: `AutoRadius` frames it at `Zoom = 1`, and the wheel
+multiplies that (`Zoom ∈ [0.00005, 80]`). A body-centred view used to fit **the body
+and the craft unconditionally**:
+
+```
+radius = max(bodyRadius × 1.08, |ship − body| × 1.08)
+```
+
+That is right while the craft is at the body (Terra from the pad: both terms are
+`R`), but the ship can be in another body's system. Metus is `5.59·10¹¹ m` from
+Terra's surface, so pressing `⌖` on it made the fit `6.04·10¹¹ m` instead of
+`8.64·10⁵ m`; at the wheel's maximum 80× Metus was **0.03 px** across. Aeolus was
+`1.79·10¹¹ m` away, fitted at `1.94·10¹¹ m`, and stayed a 6 px dot. The wheel
+had already reached its cap, so the map looked like it
+refused to zoom in on those two bodies — reported as "не могу приблизить камеру к
+Метусу и газовому гиганту, хотя с землёй так можно" (Terra worked because the
+ship is in its own neighbourhood).
+
+The craft is now part of the fit **only while it is inside the selected body's
+sphere of influence** (`OrbitingBody.SphereOfInfluenceRadius`). The root star has no
+SOI, so a star-centred view always includes the craft — its heliocentric orbit is
+the local context. Measured with the ship on Terra's surface (frame Terra, map
+1024×640):
+
+| centre | old fit | new fit | body radius, px @ Zoom 1 | @ Zoom 80 |
+| --- | --- | --- | --- | --- |
+| Terra | `1.24·10⁶ m` | `1.24·10⁶ m` | 254 | 20 320 |
+| Metus | `6.04·10¹¹ m` | `8.64·10⁵ m` | 254 | 20 338 |
+| Aeolus | `1.94·10¹¹ m` | `5.97·10⁷ m` | 254 | 20 338 |
+| Artemis | `7.66·10⁷ m` | `4.45·10⁵ m` | 254 | 20 338 |
+
+Terra is unchanged (the craft is inside its SOI); a high orbit around a selected
+body is still fitted with its craft. A craft in **another** body's SOI is left to
+the wheel: zoom out to find it, the body is the subject. Do not "fix" this by
+raising the 80× wheel cap — the fit radius, not the cap, was the bug (Metus needed
+≈700 000× of the old fit).
+
+To check without entering Play mode, build the scene's `StarSystemAuthoring`
+blueprint, call `NavMapModel.Rebuild(...)` with the ship on Terra, invoke the
+private `NavMapRenderer.AutoRadius(model, metusIndex, false)` and assert the fit is
+`≈ 1.08·R` for the selected body, not the Terra–Metus distance.
+
 ## The body plate shows the live height — and nothing else
 
 Hovering a marker expands the body's plate in place. It used to show the body's radius:
