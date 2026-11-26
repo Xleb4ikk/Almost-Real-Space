@@ -7,7 +7,7 @@ pointed the wrong way:
 | Knob | Was | Now | Where |
 |---|---|---|---|
 | Per-cascade resolution | **512** (`m_Level: 0`) | **2048** (`m_Level: 2`) | the `Sun` light, `HDAdditionalLightData.m_ShadowResolution` |
-| Sun angular diameter (penumbra) | **2.5°** | **the star's real size** (1.47° at 0.37 AU) | `SkyEnvironment.ApplyGlobalsNow` |
+| Sun angular diameter (penumbra) | **2.5°** | **the star's real size** (0.533° at Terra's 0.369 AU, 0.048° at Metus's 4.1 AU) | `SkyEnvironment.ApplyGlobalsNow` |
 | PCSS samples / minimum penumbra | 4 + 8 taps, 1.5 texels | **32 + 32 taps**, **2 texels** | the `Sun` light |
 | Bias | 0.2 / 0.15 | 0.75 / 0.5 | the `Sun` light |
 
@@ -52,8 +52,9 @@ the wide brown halo. That halo is what looks "ugly" — it is not the rocket's s
 * **Never author `angularDiameter` by hand.** It is physics: the star's apparent size.
   `SkyEnvironment` now derives it from `starRadius / starDistance` (wrapped in a
   `SunShadowMaxAngularDiameterDeg` cap, default 2°, only to stop the shadow from
-  dissolving when the ship dives at the star). Sol at 1 AU = 0.53°, at 0.37 AU =
-  1.44°. The visible sun disc and the penumbra then agree.
+  dissolving when the ship dives at the star). The scene's 0.369-scale Sun is 0.533°
+  at Terra's 0.369 AU (the real Sun seen from Earth) and 0.048° at Metus's 4.1 AU.
+  The visible sun disc and the penumbra then agree.
 * **Keep the per-light `m_ShadowResolution` tier at `High`** on the sun. `Low` is
   512/cascade no matter which pipeline asset is active.
 * **HDRP's `normalBias`/`slopeBias` are in texels / normalised units, not metres.**
@@ -102,8 +103,9 @@ therefore transfers shadow ownership: the sun casts by day, the Moon by night, w
 switch while the sun is below −2° (and back at −0.5°, when the sun's own intensity is
 still zero). `Shader.SetGlobalFloat("_MoonShadowActive", 1)` makes
 `GalilegoSunShadow` bias the one map with the Moon's direction, so terrain, grass and
-decor receive the Moon's shadows. The Moon's `angularDiameter` is its real 0.53°, so
-its PCSS penumbra is not the sun's 1.47°. See [Moonlight.md](Moonlight.md).
+decor receive the Moon's shadows. The Moon's `angularDiameter` is its real 0.53° at
+Terra — the same as the 0.369-scale Sun there; at Metus the star is only 0.048°, so
+the two no longer coincide. See [Moonlight.md](Moonlight.md).
 
 ## Cost
 
