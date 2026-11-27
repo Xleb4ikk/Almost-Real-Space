@@ -47,7 +47,19 @@ namespace Galilego.Universe
         public Light SkyFillLight;
 
         [Tooltip("Множитель заполняющего света. Старт 2–3, подбирать глазами.")]
-        public float FillLightScale = 2f;
+        public float FillLightScale = 3f;
+
+        [Tooltip("Множитель ambient для ОБЫЧНЫХ HDRP-материалов (здания, площадка, корабль). " +
+                 "Их diffuse идёт через Gradient Sky (единицы сцены), а не через albedo·radiance " +
+                 "кастомных шейдеров; без множителя теневая сторона VAB/площадки в 4 раза темнее " +
+                 "тени травы. 1 — старое поведение; 3–4 — HDRP-тени сравниваются с террейном. " +
+                 "На кастомные шейдеры (рельеф, декор, вода) НЕ влияет.")]
+        public float HdrpAmbientBoost = 3.5f;
+
+        [Tooltip("Десатурация ambient только для HDRP: голубое небо, помноженное на белый VAB, " +
+                 "давало «плавательный бассейн» из синих стен. 0 — чистый цвет неба, 1 — серый.")]
+        [Range(0f, 1f)]
+        public float HdrpAmbientDesaturation = 0.45f;
 
         [Tooltip("Физический ориентир дня (люкс, HDRP physical units): ~80000 — яркий день. В intensities света НЕ участвует: сцена считает свет в искусственном масштабе (см. TerrainRadianceScale), и Directional Light питает только объекты на обычных HDRP-материалах — его ярность задаёт MaterialLightScale.")]
         public float SunLightDayLux = 80000f;
@@ -72,6 +84,13 @@ namespace Galilego.Universe
 
         [Tooltip("Дневная засветка террейна небом.")]
         public float SkyAmbient = 0.1f;
+
+        [Tooltip("Сумеречное заполнение: доля дневной небесной засветки в горизонте солнца. " +
+                 "Однократное рассеяние в AtmosphereOptics.SkyAmbientRadiance падает до нуля " +
+                 "ровно к терминатору, хотя небо ещё светится, и тень ракеты на рассвете " +
+                 "становится абсолютно чёрной. 0 — старое поведение; 0.25 — синие тени " +
+                 "при солнце на горизонте, физическая ночь (sinEl < -0.15) не затрагивается.")]
+        public float TwilightAmbientStrength = 0.25f;
 
         [Tooltip("Сила тени HDRP 0..1: 1 — тень гасит прямой свет полностью (чёрно), 0 — тени нет.")]
         public float ShadowStrength = 0.85f;
@@ -642,6 +661,35 @@ namespace Galilego.Universe
                 }
             }
 
+            // Multiple scattering fills the sky while the single-scatter integral is
+            // already collapsing: at the terminator every sky ray through the
+            // atmosphere ends on the ground, so the physical ambient reads zero
+            // exactly when the sky is still glowing. The direct term fades but the
+            // shadow side turned pure black at sunrise and sunset.
+            // The lift follows the same twilight curve as star visibility and is
+            // gone by sinEl = -0.15 (civil twilight is over), so a moonless night
+            // stays physical: no ambient, no floor. It feeds AmbientAmount, the HDRP
+            // sky-fill light and the eye's illuminance together, because it is real
+            // light in the scene, not a post-process.
+            double twilightLift = TwilightAmbientStrength * skyLuminance;
+            if (twilightLift > ambientAmount)
+            {
+                // Rayleigh-blue zenith with the sun's warm transmittance mixing in
+                // as the sun approaches the horizon: the belt of Venus, not a flat
+                // grey floor.
+                double warm = 1d - SkyPhysics.Smoothstep(0.02d, 0.22d, sinEl);
+                Vector3d twilightHue = new Vector3d(
+                    0.60d + (0.34d * warm),
+                    0.72d + (0.10d * warm),
+                    1.00d - (0.46d * warm));
+                double hueLuminance = Luminance(twilightHue);
+                if (hueLuminance > 1e-6d)
+                {
+                    ambientAmount = twilightLift;
+                    ambientHue = twilightHue / hueLuminance;
+                }
+            }
+
             AmbientAmount = (float)ambientAmount;
 
             Color ambientColor = new Color(
@@ -651,6 +699,19 @@ namespace Galilego.Universe
                 1f);
             Shader.SetGlobalColor("_SkyAmbientColor", ambientColor);
             Shader.SetGlobalFloat("_NightAmbient", NightAmbient);
+
+            // HDRP props use a different ambient path than the custom terrain
+            // shaders: Gradient Sky is in scene units and its convolution is far
+            // dimmer than the terrain's albedo·radiance term. Without the boost
+            // a VAB wall or the pad in shadow sits at ~3 % of the sun while the
+            // grass next to it gets ~12 % and stays readable. Also take the
+            // saturated blue out: a white wall under a blue sky is cool, not a
+            // swimming-pool cyan.
+            Color hdrpAmbient = ambientColor;
+            float hdrpLuminance = (0.2126f * ambientColor.r)
+                + (0.7152f * ambientColor.g) + (0.0722f * ambientColor.b);
+            Color neutralAmbient = new Color(hdrpLuminance, hdrpLuminance, hdrpLuminance, 1f);
+            hdrpAmbient = Color.Lerp(ambientColor, neutralAmbient, HdrpAmbientDesaturation);
 
             // The terrain, decor, water and far disc all multiply their direct term by
             // _TerrainSun, so feeding the scale here makes every planet follow L/d² — and
@@ -833,7 +894,7 @@ namespace Galilego.Universe
                     SkyFillLight.transform.rotation = Quaternion.LookRotation(-from, upW);
                 }
 
-                float peak = Mathf.Max(ambientColor.r, Mathf.Max(ambientColor.g, ambientColor.b));
+                float peak = Mathf.Max(hdrpAmbient.r, Mathf.Max(hdrpAmbient.g, hdrpAmbient.b));
                 if (peak > 1e-5f)
                 {
                     // The Directional Light above runs in the star's physical scale
@@ -845,7 +906,7 @@ namespace Galilego.Universe
                     // the terrain, or the fill would be 124x too weak at Mars.
                     double starScale = starLightingScale;
                     SkyFillLight.color = new Color(
-                        ambientColor.r / peak, ambientColor.g / peak, ambientColor.b / peak, 1f);
+                        hdrpAmbient.r / peak, hdrpAmbient.g / peak, hdrpAmbient.b / peak, 1f);
                     SkyFillLight.intensity =
                         AmbientAmount * Mathf.PI * SkyAmbient * TerrainRadianceScale * FillLightScale
                         * MaterialLightScale * (float)starScale;
@@ -880,8 +941,8 @@ namespace Galilego.Universe
             if (ExposureVolume != null && ExposureVolume.profile != null
                 && ExposureVolume.profile.TryGet<UnityEngine.Rendering.HighDefinition.GradientSky>(out var grad))
             {
-                float k = SkyAmbient * TerrainRadianceScale;
-                Color sky = new Color(ambientColor.r * k, ambientColor.g * k, ambientColor.b * k, 1f);
+                float k = SkyAmbient * TerrainRadianceScale * HdrpAmbientBoost;
+                Color sky = new Color(hdrpAmbient.r * k, hdrpAmbient.g * k, hdrpAmbient.b * k, 1f);
 
                 // Ground-reflected light: depends on sun elevation, so it fades
                 // together with the direct light and does not shine at night. The
