@@ -372,7 +372,11 @@ namespace Galilego.Universe.EditorTools
             MartianReliefParams m = profile.Martian;
             int w = Mathf.Clamp(width, 128, 2048);
             int h = w / 2;
-            double unitKm = m.HeightUnitMeters / 1000d;
+            // Match the GAME, not real Mars: the runtime multiplies the normalized
+            // generator by profile.AmplitudeMeters (HeightUnit × bodyRadius/3389.5).
+            // The old preview used the raw 60 km HeightUnit, so it showed 4.24× more
+            // relief than the player would ever see on an 800 km body.
+            double unitKm = profile.AmplitudeMeters / 1000d;
             var heights = new float[w * h];
             for (int j = 0; j < h; j++)
             {
@@ -395,11 +399,15 @@ namespace Galilego.Universe.EditorTools
             EditorUtility.ClearProgressBar();
 
             var pixels = new Color[w * h];
-            double kmPerPixelY = Math.PI * MarsRadiusKm / h;
+            // The preview is a map of THIS body: the angular grid is the body's radius,
+            // not real Mars's. Using 3389.5 km made every slope on an 800 km Metus
+            // 4.2× gentler than the game's.
+            double previewRadiusKm = Math.Max(1d, s.RadiusKm);
+            double kmPerPixelY = Math.PI * previewRadiusKm / h;
             for (int j = 0; j < h; j++)
             {
                 double lat = (0.5d - ((j + 0.5d) / h)) * Math.PI;
-                double kmPerPixelX = (2d * Math.PI * MarsRadiusKm / w) * Math.Max(Math.Cos(lat), 0.02d);
+                double kmPerPixelX = (2d * Math.PI * previewRadiusKm / w) * Math.Max(Math.Cos(lat), 0.02d);
                 for (int i = 0; i < w; i++)
                 {
                     int i0 = Math.Max(0, i - 1);

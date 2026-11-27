@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: MarsLike_Metus
   m_EditorClassIdentifier: Assembly-CSharp::Galilego.Universe.TerrainProfileAsset
   Profile:
-    AmplitudeMeters: 14161.380734621625
+    AmplitudeMeters: 25000
     BaseFrequency: 3
     Octaves: 5
     SeaLevelMeters: -4012.391208142794
@@ -62,6 +62,7 @@ MonoBehaviour:
     DepthThreshold: 0
     BeachHeightMeters: 0
     BeachShelfAltitudeMeters: 0
+    BeachShelfMaxHeightMeters: 0
     BeachShelfWidth: 0
     BeachShelfWidthMaxScale: 1
     BeachShelfWidthNoiseFrequency: 0
@@ -80,9 +81,9 @@ MonoBehaviour:
     WarpFrequency: 1
     WarpOctaves: 2
     WarpSeedOffset: 0
-    ColorRockSlopeTan: 0
-    ColorRockSlopeWidth: 0.1
-    ColorRockHeightMin: 0
+    ColorRockSlopeTan: 0.45
+    ColorRockSlopeWidth: 0.15
+    ColorRockHeightMin: 0.05
     ColorSnowSlopeTan: 0
     ColorNoiseFrequency: 4
     ColorNoiseOctaves: 3

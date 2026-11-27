@@ -19,8 +19,8 @@ MonoBehaviour:
     SeaLevelMeters: 0
     Lacunarity: 2
     Gain: 0.5
-    RidgedMix: 0.7
-    RidgedMode: 1
+    RidgedMix: 0.55
+    RidgedMode: 0
     RidgedSharpness: 2
     RidgedWeightGain: 2
     RidgedGamma: 1
@@ -44,26 +44,27 @@ MonoBehaviour:
     OceanFloorDepth: 0.42
     OceanShelfDepth: 0.02
     InteriorFloor: 0.035
-    OrogenyFrequency: 1.1
+    OrogenyFrequency: 3
     OrogenyOctaves: 3
     OrogenyThreshold: -0.4
     OrogenySharpness: 0.3
-    OrogenyFloor: 0.15
-    OrogenyGain: 0.85
+    OrogenyFloor: 0.3
+    OrogenyGain: 0.7
     PlainMix: 0.85
-    PlainFrequency: 2
+    PlainFrequency: 4
     PlainOctaves: 2
     PlainThreshold: 0
-    PlainSharpness: 0.25
-    PlainElevation: 0.1
+    PlainSharpness: 0.3
+    PlainElevation: 0.05
     TailKnee: 0.13
     TailThreshold: 0.5656
     DepthKnee: 0
     DepthThreshold: 0
     BeachHeightMeters: 18
     BeachShelfAltitudeMeters: 12
-    BeachShelfWidth: 0.03
-    BeachShelfWidthMaxScale: 14
+    BeachShelfMaxHeightMeters: 400
+    BeachShelfWidth: 0.02
+    BeachShelfWidthMaxScale: 8
     BeachShelfWidthNoiseFrequency: 150
     BeachShelfWidthNoiseOctaves: 4
     BeachShelfSeawardWidth: 0
@@ -73,9 +74,9 @@ MonoBehaviour:
     PolarIceEdgeAmplitudeDeg: 2.5
     PolarIceEdgeFrequency: 6
     PolarIceEdgeOctaves: 2
-    DetailMix: 0
-    DetailFrequency: 0
-    DetailOctaves: 5
+    DetailMix: 0.015
+    DetailFrequency: 1500
+    DetailOctaves: 6
     WarpStrength: 0.1
     WarpFrequency: 2
     WarpOctaves: 2
@@ -86,11 +87,11 @@ MonoBehaviour:
     ColorSnowSlopeTan: 0.5
     ColorNoiseFrequency: 25
     ColorNoiseOctaves: 4
-    ColorNoiseStrength: 0.09
+    ColorNoiseStrength: 0.05
     ColorNoiseSeedOffset: 0
     ColorDetailFrequency: 400
     ColorDetailOctaves: 3
-    ColorDetailStrength: 0.15
+    ColorDetailStrength: 0.08
     ColorDetailSeedOffset: 0
     Martian:
       Enabled: 0

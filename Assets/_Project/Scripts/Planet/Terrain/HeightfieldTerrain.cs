@@ -221,6 +221,12 @@ namespace Galilego.Universe
         /// 0 = shelf off (legacy).</summary>
         public double BeachShelfAltitudeMeters = 0d;
 
+        /// <summary>Height above the sea (m) at which the beach shelf stops pulling the
+        /// land down. 0 = no limit (legacy): a 2 km coastal plateau is dragged to the
+        /// 12 m shelf with weight 1 at the shore, which creates a vertical cliff at the
+        /// inner edge of the shelf. 300–500 m keeps the beach on low coastal land only.</summary>
+        public double BeachShelfMaxHeightMeters = 0d;
+
         /// <summary>Shelf half-width in continent-mask units. 0 = off (legacy).</summary>
         public double BeachShelfWidth = 0d;
 
@@ -372,9 +378,14 @@ namespace Galilego.Universe
         /// macro albedo (airless regolith), so the absolute brightness is unchanged.</summary>
         public float DetailAlbedoMean;
 
-        /// <summary>Baked body-fixed macro albedo (R = albedo multiplier / 2), sampled by
-        /// the terrain shader where a chunk quad is coarser than the map texel. Null = off.</summary>
+        /// <summary>Baked body-fixed macro albedo (R = albedo multiplier / 2, or an RGB
+        /// colour map when MacroAlbedoIsColor), sampled by the terrain shader where a
+        /// chunk quad is coarser than the map texel. Null = off.</summary>
         public Texture2D MacroAlbedo;
+
+        /// <summary>MacroAlbedo is an sRGB colour map (Earth-like) rather than the
+        /// lunar scalar brightness factor.</summary>
+        public bool MacroAlbedoIsColor;
 
         /// <summary>Baked body-fixed SURFACE normal (xyz = n*0.5+0.5) for the same region.
         /// Null = shading uses the mesh normal only.</summary>
@@ -457,6 +468,7 @@ namespace Galilego.Universe
             DepthThreshold = profile.DepthThreshold;
             BeachHeightMeters = profile.BeachHeightMeters;
             BeachShelfAltitudeMeters = profile.BeachShelfAltitudeMeters;
+            BeachShelfMaxHeightMeters = profile.BeachShelfMaxHeightMeters;
             BeachShelfWidth = profile.BeachShelfWidth;
             BeachShelfWidthMaxScale = profile.BeachShelfWidthMaxScale;
             BeachShelfWidthNoiseFrequency = profile.BeachShelfWidthNoiseFrequency;
@@ -503,6 +515,7 @@ namespace Galilego.Universe
             TextureScale = profile.TextureScale;
             DetailAlbedoMean = profile.DetailAlbedoMean;
             MacroAlbedo = profile.MacroAlbedo;
+            MacroAlbedoIsColor = profile.MacroAlbedoIsColor;
             MacroNormal = profile.MacroNormal;
             MacroAlbedoStrength = profile.MacroAlbedoStrength;
             MacroNormalStrength = profile.MacroNormalStrength;

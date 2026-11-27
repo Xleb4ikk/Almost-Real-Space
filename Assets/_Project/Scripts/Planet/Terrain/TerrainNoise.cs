@@ -234,6 +234,11 @@ namespace Galilego.Universe
         /// <summary>Beach shelf height above the sea (m). 0 = shelf off.</summary>
         public double BeachShelfAltitudeMeters;
 
+        /// <summary>Above this height over the sea (m) the beach shelf fades out;
+        /// 0 = no limit (legacy). Prevents a 2 km coastal plateau from being pulled
+        /// down to the 12 m shelf and ending in a vertical cliff.</summary>
+        public double BeachShelfMaxHeightMeters;
+
         /// <summary>Shelf half-width in continent-mask units. 0 = off.</summary>
         public double BeachShelfWidth;
 
@@ -411,6 +416,7 @@ namespace Galilego.Universe
                 SeaLevelMeters = terrain.SeaLevelMeters,
                 AmplitudeMeters = terrain.AmplitudeMeters,
                 BeachShelfAltitudeMeters = terrain.BeachShelfAltitudeMeters,
+                BeachShelfMaxHeightMeters = terrain.BeachShelfMaxHeightMeters,
                 BeachShelfWidth = terrain.BeachShelfWidth,
                 BeachShelfWidthMaxScale = terrain.BeachShelfWidthMaxScale,
                 BeachShelfWidthNoiseFrequency = terrain.BeachShelfWidthNoiseFrequency,
@@ -983,6 +989,17 @@ namespace Galilego.Universe
                 }
 
                 w = 1d - Smoothstep01(s);
+            }
+
+            // Height gate: the shelf is a BEACH, not a continental planer. Without it a
+            // 2 km coastal plateau is pulled to the 12 m shelf with weight 1 at the
+            // waterline, and the weight then decays over a narrow mask band: a vertical
+            // green wall with a beach strip at its foot. Above the profile's limit the
+            // shelf fades out completely and the high coast keeps its own relief.
+            if (p.BeachShelfMaxHeightMeters > 0d)
+            {
+                double riseMeters = math.max(0d, h - shelf) * amp;
+                w *= 1d - Smoothstep01(riseMeters / p.BeachShelfMaxHeightMeters);
             }
 
             return h + ((shelf - h) * w);
