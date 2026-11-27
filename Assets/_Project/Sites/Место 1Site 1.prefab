@@ -761,7 +761,7 @@ Transform:
   m_GameObject: {fileID: 1994684734340987843}
   serializedVersion: 2
   m_LocalRotation: {x: -0.007877365, y: 0.00006109476, z: 0.007771343, w: 0.9999388}
-  m_LocalPosition: {x: 212.5, y: -9.981456, z: -501.6}
+  m_LocalPosition: {x: 212.5, y: -26.947348, z: -501.6}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
@@ -1497,8 +1497,8 @@ MonoBehaviour:
   Purpose: 
   Body: {fileID: 0}
   BodyName: Terra
-  LatitudeDegrees: -1.2972825934861871
-  LongitudeDegrees: 225.96700450491107
+  LatitudeDegrees: -6.365674
+  LongitudeDegrees: 241.870544
   SnapToTerrain: 1
   HeightOffsetMeters: 0
   Runner: {fileID: 0}
@@ -6571,7 +6571,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 03814c320fbfc77428f5b98bf7f59ae3, type: 3}
       propertyPath: m_LocalPosition.y
-      value: 1.5169487
+      value: 15.372603
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 03814c320fbfc77428f5b98bf7f59ae3, type: 3}
       propertyPath: m_LocalPosition.z

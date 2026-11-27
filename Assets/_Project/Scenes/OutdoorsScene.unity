@@ -147,8 +147,8 @@ Light:
   m_Enabled: 1
   serializedVersion: 13
   m_Type: 1
-  m_Color: {r: 1, g: 0.7882255, b: 0.61811155, a: 1}
-  m_Intensity: 6.630964
+  m_Color: {r: 1, g: 0.7520755, b: 0.545492, a: 1}
+  m_Intensity: 6.171382
   m_Range: 10
   m_SpotAngle: 30
   m_InnerSpotAngle: 0
@@ -210,7 +210,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 157207112}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.00000016869132, y: 0.7071014, z: -0.00000016868877, w: 0.70711213}
+  m_LocalRotation: {x: 0.000000826274, y: 0.7071003, z: -0.0000008262587, w: 0.7071134}
   m_LocalPosition: {x: 0, y: 3, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -966,7 +966,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 936229019}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.70241123, y: -0.69950175, z: -0.10342812, w: 0.08135432}
+  m_LocalRotation: {x: 0.6918012, y: -0.6679669, z: -0.2319918, w: 0.14632556}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -983,8 +983,8 @@ Light:
   m_Enabled: 1
   serializedVersion: 13
   m_Type: 1
-  m_Color: {r: 0.40181634, g: 0.6776478, b: 1, a: 1}
-  m_Intensity: 1.4686726
+  m_Color: {r: 0.42585027, g: 0.702823, b: 1, a: 1}
+  m_Intensity: 1.3609341
   m_Range: 10
   m_SpotAngle: 30
   m_InnerSpotAngle: 21.80208
@@ -1274,11 +1274,11 @@ MonoBehaviour:
   GroundDecorPreset: {fileID: 11400000, guid: b70dba692e6607b4985ce5eaa0a0df5e, type: 2}
   TerrainSeed: 24334543
   TerrainPads:
-  - LatitudeDegrees: -1.2972825934861871
-    LongitudeDegrees: 225.96700450491107
+  - LatitudeDegrees: -6.365674
+    LongitudeDegrees: 241.870544
     InnerRadiusMeters: 650
     OuterRadiusMeters: 950
-    TargetHeightMeters: 268.64899375199417
+    TargetHeightMeters: 478.17
     OverridesSeaLevel: 0
 --- !u!135 &1081663219
 SphereCollider:
@@ -1716,8 +1716,8 @@ MonoBehaviour:
   SpawnBodyName: Aeolus
   SpawnOnSurface: 0
   SpawnByCoordinates: 0
-  SpawnLatitudeDegrees: -1.2972825934861871
-  SpawnLongitudeDegrees: 225.96700450491107
+  SpawnLatitudeDegrees: -6.365674
+  SpawnLongitudeDegrees: 241.870544
   SpawnEpsilonMeters: 1
   Parts:
   - Name: "\u0411\u0430\u043A (\u0441\u0443\u0445\u043E\u0439)"
@@ -1923,8 +1923,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Galilego.Universe.SurfaceFrame
   Body: {fileID: 0}
   BodyName: Terra
-  LatitudeDegrees: -1.2972825934861871
-  LongitudeDegrees: 225.96700450491107
+  LatitudeDegrees: -6.365674
+  LongitudeDegrees: 241.870544
   SnapToTerrain: 1
   HeightOffsetMeters: 0
   Runner: {fileID: 1332194275}
@@ -2170,6 +2170,14 @@ PrefabInstance:
     - target: {fileID: 1693489548224073189, guid: a5278f8686abc3e41a0b471880c6ec9e, type: 3}
       propertyPath: m_Mesh
       value: 
+      objectReference: {fileID: 0}
+    - target: {fileID: 1705864115998673676, guid: a5278f8686abc3e41a0b471880c6ec9e, type: 3}
+      propertyPath: LatitudeDegrees
+      value: -6.365674
+      objectReference: {fileID: 0}
+    - target: {fileID: 1705864115998673676, guid: a5278f8686abc3e41a0b471880c6ec9e, type: 3}
+      propertyPath: LongitudeDegrees
+      value: 241.870544
       objectReference: {fileID: 0}
     - target: {fileID: 2289342192450645965, guid: a5278f8686abc3e41a0b471880c6ec9e, type: 3}
       propertyPath: HeightOffsetMeters
