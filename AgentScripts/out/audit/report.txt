@@ -1,0 +1,21 @@
+=== Terra  R=1143 km  seed=24334543  amp=13662,0 m ===
+  mode: lunar=False martian=False ridged=0,70/mode1 plain=0,85@2,0 orogeny=1,10 floor0,15 gain0,85
+  h: min -5738  max 8595  mean -2326  std 3018  land 38,8%
+  land h: p50 21  p90 1347  p99 4173  max 8595   >1km 21,5%  >3km 3,8%
+  slope deg: p50 0,0  p90 6,2  p99 19,8  >10deg 5,1%  >20deg 1,0%
+  local relief (3x3~120-240 km): p50 124  p90 2709  p99 5763   >500m 38,4%  >1500m 20,8%
+
+=== Artemis  R=412 km  seed=412  amp=10000,0 m ===
+  mode: lunar=True martian=False ridged=0,00/mode0 plain=0,00@0,0 orogeny=0,00 floor1,00 gain0,00
+  h: min -7053  max 4269  mean 113  std 974  land 100,0%
+  land h: p50 113  p90 1283  p99 2235  max 4269   >1km 14,8%  >3km 0,3%
+  slope deg: p50 2,4  p90 12,3  p99 28,3  >10deg 13,9%  >20deg 3,4%
+  local relief (3x3~120-240 km): p50 383  p90 1329  p99 2631   >500m 40,3%  >1500m 7,6%
+
+=== Metus  R=800 km  seed=4242  amp=14161,4 m ===
+  mode: lunar=False martian=True ridged=0,00/mode0 plain=0,00@0,0 orogeny=0,00 floor1,00 gain0,00
+  h: min -3201  max 3753  mean -108  std 651  land 100,0%
+  land h: p50 167  p90 555  p99 1067  max 3753   >1km 0,6%  >3km 0,0%
+  slope deg: p50 0,1  p90 0,5  p99 2,9  >10deg 0,1%  >20deg 0,0%
+  local relief (3x3~120-240 km): p50 17  p90 143  p99 561   >500m 1,2%  >1500m 0,2%
+
