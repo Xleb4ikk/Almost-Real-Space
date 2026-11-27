@@ -7919,19 +7919,30 @@ namespace Galilego.Universe
             // per fragment (pixel angle vs texel angle), so no distance uniform here.
             Texture2D macroAlbedo = terrain.MacroAlbedo;
             Texture2D macroNormal = terrain.MacroNormal;
-            bool useMacro = macroAlbedo != null;
+            bool hasMacroAlbedo = macroAlbedo != null;
+            bool hasMacroNormal = macroNormal != null;
+            // The normal can be baked alone (Terra/Metus): the albedo then stays with
+            // the photo/palette path, and the macro map only carries relief.
+            bool useMacro = hasMacroAlbedo || hasMacroNormal;
             Shader.SetGlobalFloat("_TerrainMacroOn", useMacro ? 1f : 0f);
-            Shader.SetGlobalFloat("_TerrainMacroAlbedoStrength", useMacro ? terrain.MacroAlbedoStrength : 0f);
+            Shader.SetGlobalFloat("_TerrainMacroAlbedoStrength",
+                hasMacroAlbedo ? terrain.MacroAlbedoStrength : 0f);
+            Shader.SetGlobalFloat("_TerrainMacroAlbedoIsColor",
+                hasMacroAlbedo && terrain.MacroAlbedoIsColor ? 1f : 0f);
             Shader.SetGlobalFloat("_TerrainMacroNormalStrength",
-                useMacro && macroNormal != null ? terrain.MacroNormalStrength : 0f);
+                hasMacroNormal ? terrain.MacroNormalStrength : 0f);
             Shader.SetGlobalTexture("_TerrainMacroAlbedoMap",
-                useMacro ? macroAlbedo : Texture2D.whiteTexture);
+                hasMacroAlbedo ? macroAlbedo : Texture2D.whiteTexture);
             Shader.SetGlobalTexture("_TerrainMacroNormalMap",
-                macroNormal != null ? macroNormal : Texture2D.normalTexture);
+                hasMacroNormal ? macroNormal : Texture2D.normalTexture);
             // Texel angular size in radians of a unit body direction: the U axis wraps
-            // the full 2*pi, so one texel of width W covers 2*pi/W radians.
+            // the full 2*pi, so one texel of width W covers 2*pi/W radians. Use the
+            // normal's width when the albedo map is absent.
+            int macroWidth = hasMacroAlbedo
+                ? macroAlbedo.width
+                : (hasMacroNormal ? macroNormal.width : 0);
             Shader.SetGlobalFloat("_TerrainMacroTexelAngular",
-                useMacro && macroAlbedo.width > 0 ? (2f * Mathf.PI) / macroAlbedo.width : 0f);
+                useMacro && macroWidth > 0 ? (2f * Mathf.PI) / macroWidth : 0f);
         }
 
         private static Vector4 ToVec(Color c)

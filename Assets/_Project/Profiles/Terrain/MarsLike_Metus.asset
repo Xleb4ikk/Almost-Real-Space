@@ -169,24 +169,25 @@ MonoBehaviour:
       Sea: {r: 0.2, g: 0.12, b: 0.1, a: 1}
       Soil: {r: 0.38, g: 0.24, b: 0.17, a: 1}
       Lush: {r: 0.3, g: 0.28, b: 0.28, a: 1}
-    TextureLow: {fileID: 2800000, guid: a5d8100fccfd0ed40b8e51fb24062bc6, type: 3}
-    TextureMid: {fileID: 2800000, guid: 21a155fbbab87de42bca00e649a600e8, type: 3}
-    TextureHigh: {fileID: 2800000, guid: efa875278ef421d46bcc72ed493fd545, type: 3}
-    TextureSteep: {fileID: 2800000, guid: 1363d3212b9225a44b99ab3dcf9c0c4e, type: 3}
-    TextureOcclusion: {fileID: 2800000, guid: 3537b2510ee6ead49aa7772a7db91838, type: 3}
-    TextureDetailNormal: {fileID: 0}
-    TextureDetailNormalSteep: {fileID: 0}
-    DetailNormalStrength: 0.75
+    TextureLow: {fileID: 0}
+    TextureMid: {fileID: 0}
+    TextureHigh: {fileID: 0}
+    TextureSteep: {fileID: 0}
+    TextureOcclusion: {fileID: 0}
+    TextureDetailNormal: {fileID: 2800000, guid: 3d360506824b53e4f9f1a30566842722, type: 3}
+    TextureDetailNormalSteep: {fileID: 2800000, guid: cff3552e54a51124f8202ad320f492d6, type: 3}
+    DetailNormalStrength: 0.35
     TextureScale: 0.04
     DetailAlbedoMean: 0
     MacroAlbedo: {fileID: 0}
-    MacroNormal: {fileID: 0}
+    MacroAlbedoIsColor: 0
+    MacroNormal: {fileID: 2800000, guid: 6e1159993056e124688b5877a546ce68, type: 3}
     MacroAlbedoStrength: 1
     MacroNormalStrength: 1
     MacroHorizonA: {fileID: 0}
     MacroHorizonB: {fileID: 0}
     MacroHorizonStrength: 1
-    MacroBakeHash: 0
+    MacroBakeHash: 6229466526649987465
     Lunar:
       Enabled: 0
       RadiusMeters: 1737400

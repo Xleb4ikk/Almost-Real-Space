@@ -221,6 +221,26 @@ namespace Galilego.Universe
             // itself is lazy (first frame the disc is actually needed).
             terrain = body.Terrain as HeightfieldTerrain;
 
+            // Authored discs predate the generic macro baker: pick up the profile's
+            // normal automatically instead of requiring a scene edit. The auto-created
+            // proxy (BodyView.EnsureFarProxy) does the same for bodies without one.
+            if (NormalMap == null && terrain != null && terrain.MacroNormal != null)
+            {
+                NormalMap = terrain.MacroNormal;
+                if (NormalStrength <= 0f)
+                {
+                    NormalStrength = terrain.MacroNormalStrength;
+                }
+            }
+
+            if (SurfaceMap == null && terrain != null && terrain.MacroAlbedo != null)
+            {
+                SurfaceMap = terrain.MacroAlbedo;
+                SurfaceMapIsColor = terrain.MacroAlbedoIsColor;
+                SurfaceMapStrength = terrain.MacroAlbedoStrength;
+                BakeTerrainAlbedo = false;
+            }
+
             if (Star == null)
             {
                 Star = FindFirstObjectByType<StarRenderer>();

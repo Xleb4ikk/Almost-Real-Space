@@ -26,9 +26,9 @@ namespace Galilego.Universe
     /// is still visible but cannot be rasterised, so 512 is ample: Terra seen
     /// from Artemis is ~15 px across.
     /// </summary>
-    internal static class TerrainMacroAlbedo
+    public static class TerrainMacroAlbedo
     {
-        internal sealed class Input
+        public sealed class Input
         {
             public TerrainNoiseParams Params;
             public TerrainPaletteData Palette;
@@ -44,7 +44,7 @@ namespace Galilego.Universe
         /// NativeArrays belong to the terrain and are rebuilt on the main thread:
         /// a distant disc has no pads or zones in it, so they are dropped here.
         /// </summary>
-        internal static Input Capture(HeightfieldTerrain terrain, double radiusMeters, int width, int height)
+        public static Input Capture(HeightfieldTerrain terrain, double radiusMeters, int width, int height)
         {
             if (terrain == null || width < 2 || height < 2)
             {
@@ -67,7 +67,7 @@ namespace Galilego.Universe
             };
         }
 
-        internal static Color32[] Build(Input input)
+        public static Color32[] Build(Input input)
         {
             if (input == null)
             {

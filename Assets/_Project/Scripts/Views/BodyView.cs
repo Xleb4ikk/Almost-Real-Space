@@ -120,9 +120,10 @@ namespace Galilego.Universe
 
                 if (terrain.MacroAlbedo != null)
                 {
-                    // The lunar-style map is a scalar brightness factor (R×2), not RGB.
+                    // Lunar map = scalar brightness (R×2); Terra/Metus bake a real RGB
+                    // colour map and flag it, so the disc and the terrain agree.
                     disc.SurfaceMap = terrain.MacroAlbedo;
-                    disc.SurfaceMapIsColor = false;
+                    disc.SurfaceMapIsColor = terrain.MacroAlbedoIsColor;
                     disc.SurfaceMapStrength = terrain.MacroAlbedoStrength;
                 }
                 else if (terrain.Palette != null)

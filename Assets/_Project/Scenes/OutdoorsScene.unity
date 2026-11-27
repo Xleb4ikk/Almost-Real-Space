@@ -1418,8 +1418,8 @@ MonoBehaviour:
   DecorScanMinInterval: 0.05
   CullBeyondHorizon: 1
   HorizonMargin: 1.15
-  MinTileResolution: 9
-  ResolutionHalveEveryLevels: 3
+  MinTileResolution: 17
+  ResolutionHalveEveryLevels: 99
   LogGeometryStats: 0
   BlobShadowColor: {r: 0.03, g: 0.035, b: 0.04, a: 0.35}
   BlobScaleFactor: 1
@@ -1543,11 +1543,11 @@ MonoBehaviour:
   Albedo: {r: 0.05, g: 0.15, b: 0.32, a: 1}
   UseTerrainPalette: 0
   OnlyWhenMeshMissing: 1
-  BakeTerrainAlbedo: 1
+  BakeTerrainAlbedo: 0
   SurfaceMapIsColor: 1
-  SurfaceMap: {fileID: 0}
+  SurfaceMap: {fileID: 2800000, guid: 790195d290c9d844dbd9becfc17a647f, type: 3}
   SurfaceMapStrength: 1
-  NormalMap: {fileID: 0}
+  NormalMap: {fileID: 2800000, guid: 38e23fe5fe49f80488cdf93d4fcd6f2a, type: 3}
   NormalStrength: 1
   Ambient: 0
 --- !u!1 &1250304429
@@ -3081,7 +3081,7 @@ MonoBehaviour:
   DecorScanMinInterval: 0.05
   CullBeyondHorizon: 0
   HorizonMargin: 1.15
-  MinTileResolution: 9
+  MinTileResolution: 17
   ResolutionHalveEveryLevels: 99
   LogGeometryStats: 0
   BlobShadowColor: {r: 0.05, g: 0.08, b: 0.04, a: 1}

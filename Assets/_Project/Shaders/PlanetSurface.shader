@@ -101,6 +101,7 @@ Shader "Galilego/PlanetSurface"
             sampler2D _TexDetailNormal1;
             float _TerrainDetailNormalStrength;
             float _TerrainTextureScale;
+            float _TerrainTextureTexelAngular;
 
             // Permanent regolith deformation (RegolithTracks.cs): R = depression
             // depth, G = compaction. Sampled in the body tangent patch only; the
@@ -143,6 +144,7 @@ Shader "Galilego/PlanetSurface"
             // relative modulation of the palette + macro albedo (see the albedo block).
             // 0 = the photo set REPLACES the colour, the way Terra is authored.
             float _TerrainDetailMean;
+            float _TerrainDetailNormalOn;
             float _LowMidBlendStart;
             float _LowMidBlendEnd;
             float _MidHighBlendStart;
@@ -156,6 +158,7 @@ Shader "Galilego/PlanetSurface"
             sampler2D _TerrainMacroNormalMap;
             float _TerrainMacroOn;
             float _TerrainMacroAlbedoStrength;
+            float _TerrainMacroAlbedoIsColor;
             float _TerrainMacroNormalStrength;
             float _TerrainMacroTexelAngular;
 
@@ -646,13 +649,14 @@ Shader "Galilego/PlanetSurface"
                 // sparkling surface instead of painted cloth. The set is sampled
                 // once here and reused by the albedo block below.
                 bool regolith = _TerrainDetailMean > 0.0;
+                bool detailNormalOn = _TerrainDetailNormalOn > 0.5;
                 float2 duvX = float2(0.0, 0.0);
                 float2 duvY = float2(0.0, 0.0);
                 float2 duvZ = float2(0.0, 0.0);
                 float3 dTri = float3(0.0, 0.0, 0.0);
                 float4 detailSample = float4(1.0, 1.0, 1.0, 1.0);
                 bool regolithDetail = regolith && _TerrainUseTextures > 0.5;
-                if (regolithDetail)
+                if (regolithDetail || detailNormalOn)
                 {
                     float3 normalObject = TransformWorldToObjectNormal(normal);
                     float nObjLen2 = dot(normalObject, normalObject);
@@ -662,9 +666,12 @@ Shader "Galilego/PlanetSurface"
 
                     dTri = TriplanarWeights(normalObject);
                     TerrainDetailUVs(input.positionWS, duvX, duvY, duvZ);
-                    detailSample = TerrainDetailSample(raw, slopeTan, dTri, duvX, duvY, duvZ);
+                    if (regolithDetail)
+                    {
+                        detailSample = TerrainDetailSample(raw, slopeTan, dTri, duvX, duvY, duvZ);
+                    }
 
-                    if (_TerrainDetailNormalStrength > 0.0)
+                    if (detailNormalOn && _TerrainDetailNormalStrength > 0.0)
                     {
                         // Fade the micro-normal out where a pixel is much wider than
                         // a texel; otherwise it aliases into fizz at range. The
@@ -700,6 +707,9 @@ Shader "Galilego/PlanetSurface"
                 // the true LOD criterion, in radians.
                 float angular = max(max(fwidth(dir.x), fwidth(dir.y)), fwidth(dir.z));
                 float macroW = 0.0;
+                float macroNormalW = 0.0;
+                float macroColorW = 0.0;
+                float macroAlbedoLod = 0.0;
                 float2 macroUv = float2(0.5, 0.5);
                 if (_TerrainMacroOn > 0.5 || _TerrainHorizonOn > 0.0)
                 {
@@ -719,10 +729,22 @@ Shader "Galilego/PlanetSurface"
                     // jumps across a cube-face boundary: a 1 px line straight down the body.
                     // The map is continuous over the same seam, so trusting it fully is both
                     // sharper and seamless.
-                    macroW = saturate(angular / texel) * _TerrainMacroAlbedoStrength;
+                    float macroLod = saturate(angular / texel);
+                    macroW = macroLod * _TerrainMacroAlbedoStrength;
+                    // The mesh holds ~5 px per quad only while the quadtree can still
+                    // split. At 100-300 km the max depth (or the resolution halving)
+                    // is reached and one quad can cover 10-20 px, while the pixel is
+                    // still smaller than a macro texel. Without this gain the map is
+                    // faded to 7-15% exactly where it is the only relief left, and the
+                    // mountains read as flat colour. The lunar scalar albedo keeps the
+                    // strict pixel-vs-texel rule; the normal and the Earth colour map
+                    // are allowed to lead the mesh.
+                    macroNormalW = saturate(angular / texel * 6.0) * _TerrainMacroNormalStrength;
+                    macroColorW = saturate(angular / texel * 12.0) * _TerrainMacroAlbedoStrength;
+                    macroAlbedoLod = _TerrainMacroAlbedoIsColor > 0.5 ? macroColorW : macroW;
                 }
 
-                if (macroW > 0.0 && _TerrainMacroNormalStrength > 0.0)
+                if (macroNormalW > 0.0)
                 {
                     float3 mapN = (tex2D(_TerrainMacroNormalMap, macroUv).xyz * 2.0) - 1.0;
                     float len2 = dot(mapN, mapN);
@@ -751,7 +773,7 @@ Shader "Galilego/PlanetSurface"
                         if (tilt2 > 1e-8)
                         {
                             normal = normalize(lerp(normal, nWorld * rsqrt(tilt2),
-                                saturate(macroW * _TerrainMacroNormalStrength)));
+                                saturate(macroNormalW)));
                         }
                     }
                 }
@@ -929,7 +951,7 @@ Shader "Galilego/PlanetSurface"
                 // (2048x1024 texels over the whole body). Where it is trusted, the
                 // interpolated copy is faded out instead of being multiplied in: a
                 // blurred mare times a sharp mare would read twice as dark.
-                float vertexDetail = saturate(1.0 - macroW);
+                float vertexDetail = saturate(1.0 - macroAlbedoLod);
                 float mask = input.extra.z * vertexDetail;
                 float detail = input.extra.w;
                 // The footprint fade exists because the per-vertex colour detail
@@ -950,7 +972,17 @@ Shader "Galilego/PlanetSurface"
                 // Terrain textures instead of procedural albedo —
                 // land only: the sea stays procedural/water.
                 float isWater = raw <= _TerrainSeaLevel + SeaEpsilon(_TerrainAmplitude) ? 1.0 : 0.0;
-                bool detailOn = _TerrainUseTextures > 0.5 && isWater < 0.5;
+                // The photo tiles are ~25 m. Once a pixel covers several tiles the
+                // triplanar blend of green/brown photos turns into a flat patchwork
+                // from altitude; fade to the procedural palette there instead. The
+                // macro normal still carries the mountain relief.
+                float textureFade = 1.0;
+                if (_TerrainTextureTexelAngular > 0.0)
+                {
+                    textureFade = saturate(1.0 - (angular / (_TerrainTextureTexelAngular * 2.0)));
+                }
+
+                bool detailOn = _TerrainUseTextures > 0.5 && isWater < 0.5 && textureFade > 0.01;
                 float detailMean = _TerrainDetailMean;
                 if (detailMean > 0.0)
                 {
@@ -980,7 +1012,8 @@ Shader "Galilego/PlanetSurface"
                 else if (detailOn)
                 {
                     float3 normalObject = normalize(TransformWorldToObjectNormal(normal));
-                    albedo = TerrainTextureAlbedo(input.positionWS, raw, slopeTan, normalObject, albedo);
+                    float3 texAlbedo = TerrainTextureAlbedo(input.positionWS, raw, slopeTan, normalObject, albedo);
+                    albedo = lerp(albedo, texAlbedo, textureFade);
                 }
 
                 // Macro albedo AFTER the textures: the body-fixed maria/highland field
@@ -990,14 +1023,27 @@ Shader "Galilego/PlanetSurface"
                 // dependent weight would itself be a visible step while descending.
                 // The macro NORMAL above still follows macroW: relief read from a
                 // kilometre-sized texel is wrong underfoot, the smooth albedo field is not.
-                float macroAlbedoW = detailMean > 0.0 ? saturate(_TerrainMacroAlbedoStrength) : macroW;
+                float macroAlbedoW = detailMean > 0.0
+                    ? saturate(_TerrainMacroAlbedoStrength)
+                    : macroAlbedoLod;
                 if (macroAlbedoW > 0.0 && _TerrainMacroOn > 0.5)
                 {
-                    // Stored as factor / 2 (0..1 in 8 bit), the same encoding the far
-                    // disc map uses, so one bake feeds both views.
-                    float macroAlbedo = clamp(tex2D(_TerrainMacroAlbedoMap, macroUv).r * 2.0,
-                        0.55, 1.35);
-                    albedo *= lerp(1.0, macroAlbedo, macroAlbedoW);
+                    if (_TerrainMacroAlbedoIsColor > 0.5)
+                    {
+                        // Earth-like body: the map is the actual sRGB albedo (ocean,
+                        // coast, rock, snow), not a multiplier. It takes over at altitude
+                        // where the 25 m photo tiles have already faded to the palette.
+                        float3 macroColor = tex2D(_TerrainMacroAlbedoMap, macroUv).rgb;
+                        albedo = lerp(albedo, macroColor, saturate(macroAlbedoW));
+                    }
+                    else
+                    {
+                        // Lunar scalar: R = factor / 2, the encoding the far disc uses,
+                        // so one bake feeds both views.
+                        float macroAlbedo = clamp(tex2D(_TerrainMacroAlbedoMap, macroUv).r * 2.0,
+                            0.55, 1.35);
+                        albedo *= lerp(1.0, macroAlbedo, macroAlbedoW);
+                    }
                 }
 
                 // Polar ice: LAST, over textures, rock and mottling. The per-vertex
