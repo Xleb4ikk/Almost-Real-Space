@@ -18,6 +18,21 @@ Shader "Galilego/GroundDecorSolid"
         // Multiplies decor albedo to match the ground tone: the terrain
         // darkens further with occlusion/mottling and textures.
         _GroundTint("Ground Match Tint", Color) = (1, 1, 1, 1)
+        // Tree-to-tree brightness/hue scatter. Every tree is the same cloned
+        // mesh, so without this a forest reads as one flat green mass. The
+        // variation is hashed from the world position, not per vertex.
+        _ColorVariation("Tree Color Variation", Range(0, 1)) = 0.16
+        // Cheap ground contact darkening: the lower part of a tree/grass clump
+        // sits in the grass and is occluded by it. WITHOUT this a tree is a
+        // lollipop floating on a lawn. 0 = old flat look.
+        _BaseOcclusion("Base Contact Occlusion", Range(0, 1)) = 0.32
+        // Tree meshes carry two vertex colours: sienna bark (r > g) and a very
+        // dark foliage green (g > r). One multiplier cannot serve both: the
+        // bark reads as orange plastic in sun while the crowns are almost black
+        // in shade. Remap them differently, gated by _VertexColorTint so grass
+        // and rocks are untouched.
+        _FoliageBoost("Foliage Brightness", Range(0.5, 4)) = 2.2
+        _BarkDarken("Bark Darken", Range(0.1, 1)) = 0.55
     }
     SubShader
     {
@@ -72,6 +87,10 @@ Shader "Galilego/GroundDecorSolid"
             float _TwoSided;
             float4 _GroundTint;
             float3 _TerrainBodyCenterWS;
+            float _ColorVariation;
+            float _BaseOcclusion;
+            float _FoliageBoost;
+            float _BarkDarken;
 
             float4x4 DecorInstanceMatrix(uint instanceId)
             {
@@ -99,6 +118,7 @@ Shader "Galilego/GroundDecorSolid"
                 float3 normalWS   : TEXCOORD1;
                 float3 positionWS : TEXCOORD2;
                 float4 color      : COLOR;
+                float heightOS    : TEXCOORD3;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -138,6 +158,7 @@ Shader "Galilego/GroundDecorSolid"
                 output.normalWS = normalWS;
                 output.uv = TRANSFORM_TEX(input.uv, _BaseColorMap);
                 output.color = input.color;
+                output.heightOS = positionOS.y;
                 return output;
             }
 
@@ -155,6 +176,45 @@ Shader "Galilego/GroundDecorSolid"
                 float4 albedo = float4(albedoRgb, alpha);
                 // Vertex RGB — the mesh part's color (trees: bark/foliage).
                 albedo.rgb *= lerp(float3(1.0, 1.0, 1.0), input.color.rgb, _VertexColorTint);
+
+                // Tree-to-tree scatter: same cloned mesh everywhere reads as one
+                // flat green mass. The cell is ~20 m so a single crown keeps one
+                // tone, while neighbouring trees differ; the hue shifts opposite
+                // to brightness so a dry tree reads yellow, not just bright.
+                float3 cell = floor(input.positionWS * 0.05);
+                float hash = frac(sin(dot(cell, float3(12.9898, 78.233, 45.164))) * 43758.5453);
+                float tone = (hash - 0.5) * 2.0 * _ColorVariation;
+                albedo.rgb *= 1.0 + tone;
+                albedo.g *= 1.0 - (tone * 0.35);
+                albedo.b *= 1.0 - (tone * 0.55);
+
+                // Tree material: bark and foliage live in the same vertex stream,
+                // separated only by hue. Treat them differently; grass/rocks have
+                // _VertexColorTint = 0 and skip the remap entirely.
+                float tintMix = saturate(_VertexColorTint);
+                float bark = saturate(((input.color.r - input.color.g) * 4.0) + 0.5);
+                albedo.rgb *= lerp(1.0, lerp(_FoliageBoost, _BarkDarken, bark), tintMix);
+
+                // A low-poly crown is one flat vertex colour. Break it into
+                // ~1.4 m leaf clumps and darken its underside: without this a
+                // tree is a green lollipop at any distance. Only the tree
+                // material has _VertexColorTint = 1.
+                float crown = tintMix * (1.0 - bark);
+                if (crown > 0.01)
+                {
+                    float clumpHash = frac(sin(dot(floor(input.positionWS * 0.7),
+                        float3(12.9898, 78.233, 45.164))) * 43758.5453);
+                    float3 radial = normalize(input.positionWS - _TerrainBodyCenterWS);
+                    float upness = saturate((dot(normalize(input.normalWS), radial) * 0.5) + 0.5);
+                    float shade = (0.86 + 0.28 * clumpHash) * lerp(0.68, 1.04, upness);
+                    albedo.rgb *= lerp(1.0, shade, crown);
+                }
+
+                // Ground-contact occlusion: the lower the vertex, the more grass,
+                // dust and its neighbours hide it. Keeps the base from glowing.
+                float baseAo = lerp(1.0 - _BaseOcclusion, 1.0, saturate(input.heightOS * 0.18));
+                albedo.rgb *= baseAo;
+
                 clip(alpha - _Cutoff);
 
                 float3 n = normalize(input.normalWS);
