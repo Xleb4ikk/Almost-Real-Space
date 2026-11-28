@@ -29,7 +29,11 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
+    - _BarkDarken: 0.55
+    - _BaseOcclusion: 0.32
+    - _ColorVariation: 0.16
     - _Cutoff: 0.4
+    - _FoliageBoost: 2.2
     - _Translucency: 0.35
     - _TwoSided: 0
     - _VertexColorTint: 0
