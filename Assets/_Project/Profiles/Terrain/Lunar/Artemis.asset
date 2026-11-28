@@ -62,6 +62,7 @@ MonoBehaviour:
     DepthThreshold: 0
     BeachHeightMeters: 0
     BeachShelfAltitudeMeters: 0
+    BeachShelfMaxHeightMeters: 0
     BeachShelfWidth: 0
     BeachShelfWidthMaxScale: 1
     BeachShelfWidthNoiseFrequency: 0
@@ -179,6 +180,7 @@ MonoBehaviour:
     TextureScale: 0.04
     DetailAlbedoMean: 0.2903
     MacroAlbedo: {fileID: 2800000, guid: 65451f9aeac2c6b4c8bc9ae733fd530a, type: 3}
+    MacroAlbedoIsColor: 0
     MacroNormal: {fileID: 2800000, guid: 224cc261d1047914f85db561e83d8e51, type: 3}
     MacroAlbedoStrength: 1
     MacroNormalStrength: 1
