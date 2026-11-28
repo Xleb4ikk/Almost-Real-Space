@@ -1,6 +1,7 @@
 using Galilego.Core;
 using Galilego.Simulation.Player;
 using Galilego.Tablet;
+using Galilego.UI;
 using UnityEngine;
 
 namespace Galilego.Universe
@@ -740,7 +741,7 @@ namespace Galilego.Universe
                 string eva = "EVA   джетпак: " + (Runner.JetpackActive ? "ВКЛ" : "выкл")
                     + "   висение: " + (Runner.PlayerHoverActive ? "ВКЛ" : "выкл")
                     + "\nSpace — вверх, Shift/Ctrl — вниз. Двойной Space — джетпак, двойной Shift — висение.";
-                GUI.Label(new Rect(12f, 96f, 900f, 44f), eva);
+                GUI.Label(new Rect(12f, 96f, 900f, 44f), eva, UiFonts.Label(14));
             }
 
             if (DebugOverlay && Runner != null)
@@ -751,7 +752,7 @@ namespace Galilego.Universe
                     + "  airborne=" + Runner.PlayerAirborne
                     + "  lift=" + Runner.PlayerDebugLift.ToString("F3")
                     + "  ground=" + Runner.PlayerGroundSourceId
-                    + "\n" + Runner.CabinDebug);
+                    + "\n" + Runner.CabinDebug, UiFonts.Label(12));
                 if (Event.current.type == EventType.Repaint)
                 {
                     MeshSupportBase.DebugBlocker = "-";

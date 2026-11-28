@@ -1,5 +1,6 @@
 using System;
 using Galilego.Core;
+using Galilego.UI;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.HighDefinition;
@@ -1076,13 +1077,13 @@ namespace Galilego.Universe
                 ScreenDiscPixels,
                 IsSubpixel ? " (субпиксельный)" : string.Empty,
                 EclipseVisibility,
-                lightState));
+                lightState), UiFonts.Label(11));
             GUI.Label(new Rect(10f, 34f, 900f, 30f), string.Format(
                 "Высота над горизонтом: {0:F1}°  |  V'={1:F2}  |  прокси {2:F0} м",
                 sunElevationDeg,
                 state != null ? state.DiscBrightnessCompressed : 0d,
                 discObject != null ? Vector3.Distance(discObject.position, Camera.main != null
-                    ? Camera.main.transform.position : Vector3.zero) : 0f));
+                    ? Camera.main.transform.position : Vector3.zero) : 0f), UiFonts.Label(11));
         }
 
         /// <summary>

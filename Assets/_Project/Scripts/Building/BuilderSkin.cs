@@ -1,12 +1,14 @@
+using Galilego.UI;
 using UnityEngine;
 
 namespace Galilego.Building
 {
     /// <summary>
-    /// Building UI skin — LIGHT GRAY theme. Everything is drawn in code, without
-    /// assets: rounded rectangles via SDF (9-slice), soft shadow, chevron arrows,
-    /// cross and preview-window vignette. Independent of CheatGuiSkin, so the
-    /// cheat menu and building are styled separately.
+    /// Building UI skin — light gray theme. Textures are drawn in code (rounded
+    /// rectangles via SDF, soft shadows, chevrons, cross, vignette); the
+    /// typeface is the game-wide Noto Sans from <see cref="UiFonts"/>.
+    /// Independent of CheatGuiSkin, so the cheat menu and building are styled
+    /// separately.
     ///
     /// Textures are kept in static fields (otherwise the GC would eat the native
     /// objects and GUIStyle would hold a dangling pointer), and Build() rebuilds
@@ -31,77 +33,6 @@ namespace Galilego.Building
 
         /// <summary>Shadow around windows and panels (tints Glow).</summary>
         public static readonly Color Shadow = new Color(0f, 0f, 0f, 0.45f);
-
-        private static Font techFont;
-        private static Font hudNameFont;
-        private static Font hudDetailFont;
-
-        /// <summary>
-        /// Technical face of the hints card — the same OS font as the pause menu
-        /// (Bahnschrift → Segoe UI → Arial, all with Cyrillic). Dynamic: any
-        /// glyph of the labels, including Ø, comes from the OS face itself.
-        /// </summary>
-        private static Font TechFont
-        {
-            get
-            {
-                if (techFont == null)
-                {
-                    techFont = Font.CreateDynamicFontFromOSFont(
-                        new[] { "Bahnschrift", "Segoe UI", "Arial" }, 16);
-                }
-
-                return techFont;
-            }
-        }
-
-        /// <summary>
-        /// Slot-name face: Noto Sans Black (OFL, shipped in Resources/Fonts) —
-        /// weight 900, Cyrillic and Ø included. OS fallbacks are only a safety
-        /// net for a broken import, not the intended look.
-        /// </summary>
-        private static Font HudNameFont
-        {
-            get
-            {
-                if (hudNameFont == null)
-                {
-                    hudNameFont = Resources.Load<Font>("Fonts/NotoSans-Black");
-                    if (hudNameFont == null)
-                    {
-                        hudNameFont = Font.CreateDynamicFontFromOSFont(
-                            new[] { "Noto Sans", "Arial" }, 26);
-                    }
-                }
-
-                return hudNameFont;
-            }
-        }
-
-        /// <summary>Slot-name dimensions: Noto Sans SemiBold — a little thicker than the
-        /// body face, still small and quiet next to the name.</summary>
-        private static Font HudDetailFont
-        {
-            get
-            {
-                if (hudDetailFont == null)
-                {
-                    hudDetailFont = Resources.Load<Font>("Fonts/NotoSans-SemiBold");
-                    if (hudDetailFont == null)
-                    {
-                        hudDetailFont = Resources.Load<Font>("Fonts/NotoSans-Regular");
-                    }
-
-                    if (hudDetailFont == null)
-                    {
-                        hudDetailFont = Font.CreateDynamicFontFromOSFont(
-                            new[] { "Noto Sans", "Arial" }, 18);
-                    }
-                }
-
-                return hudDetailFont;
-            }
-        }
 
         // ─── Frame styles (GUI.Box) ───────────────────────────────────────────
         public static GUIStyle Window { get; private set; }
@@ -310,7 +241,7 @@ namespace Galilego.Building
             PreviewName = Text(18, Color.white, TextAnchor.MiddleCenter, FontStyle.Normal);
             SlotNumber = Text(19, Color.white, TextAnchor.UpperCenter, FontStyle.Bold);
             CountText = Text(24, Color.white, TextAnchor.LowerRight, FontStyle.Bold);
-            SearchPlaceholder = Text(17, TextMuted, TextAnchor.MiddleLeft, FontStyle.Italic);
+            SearchPlaceholder = Text(17, TextMuted, TextAnchor.MiddleLeft, FontStyle.Bold);
 
             // Hint card: hierarchy is title (accent) → sections (muted caps) →
             // labels (bright) → key legends (bold). The face is technical, so
@@ -325,16 +256,18 @@ namespace Galilego.Building
             // Slot-name toast: Noto Sans Black 900, a little smaller than the
             // first pass (23 px) so the line sits under the hotbar instead of
             // over it. The dimensions are Noto Sans SemiBold: a bit thicker,
-            // still small and quiet.
-            HotbarNameText = Text(20, Color.white, TextAnchor.MiddleLeft, FontStyle.Normal);
-            HotbarNameText.font = HudNameFont;
-            HotbarDetailText = Text(15, new Color(0.73f, 0.76f, 0.80f, 1f), TextAnchor.MiddleLeft, FontStyle.Normal);
-            HotbarDetailText.font = HudDetailFont;
+            // still small and quiet. These sizes are already tuned — no Fit().
+            HotbarNameText = Text(20, Color.white, TextAnchor.MiddleLeft, FontStyle.Normal, false);
+            HotbarNameText.font = UiFonts.Black;
+            HotbarDetailText = Text(15, new Color(0.73f, 0.76f, 0.80f, 1f), TextAnchor.MiddleLeft, FontStyle.Normal, false);
+            HotbarDetailText.font = UiFonts.SemiBold;
 
             // Text field: transparent background, the SearchBox frame is drawn under it.
             SearchField = new GUIStyle(GUI.skin.textField)
             {
-                fontSize = 17,
+                font = UiFonts.Regular,
+                fontSize = UiFonts.FitSize(17),
+                fontStyle = FontStyle.Normal,
                 alignment = TextAnchor.MiddleLeft,
                 padding = new RectOffset(14, 40, 0, 0),
                 margin = new RectOffset(0, 0, 0, 0),
@@ -389,10 +322,18 @@ namespace Galilego.Building
 
         private static GUIStyle Text(int size, Color color, TextAnchor anchor, FontStyle fontStyle)
         {
+            return Text(size, color, anchor, fontStyle, true);
+        }
+
+        private static GUIStyle Text(int size, Color color, TextAnchor anchor, FontStyle fontStyle, bool fit)
+        {
             var style = new GUIStyle(GUI.skin.label)
             {
-                fontSize = size,
-                fontStyle = fontStyle,
+                // The weight is the font asset itself (Noto Bold/SemiBold/...),
+                // not a synthetic style, so text stays crisp.
+                font = UiFonts.For(fontStyle),
+                fontSize = fit ? UiFonts.FitSize(size) : size,
+                fontStyle = FontStyle.Normal,
                 alignment = anchor,
                 wordWrap = false,
                 richText = false,
@@ -406,12 +347,10 @@ namespace Galilego.Building
             return style;
         }
 
-        /// <summary>Text style on the technical face (hints card).</summary>
+        /// <summary>Hints card: Noto at its tuned sizes — the card measures its own width.</summary>
         private static GUIStyle Tech(int size, Color color, TextAnchor anchor, FontStyle fontStyle)
         {
-            GUIStyle style = Text(size, color, anchor, fontStyle);
-            style.font = TechFont;
-            return style;
+            return Text(size, color, anchor, fontStyle, false);
         }
 
         // ─── Textures ────────────────────────────────────────────────────────

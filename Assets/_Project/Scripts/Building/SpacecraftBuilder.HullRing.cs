@@ -1,4 +1,5 @@
 using Galilego.Spacecraft;
+using Galilego.UI;
 using Galilego.Universe;
 using UnityEngine;
 
@@ -548,7 +549,7 @@ namespace Galilego.Building
 
             EnsureHullRingHudStyle();
             float scale = Mathf.Max(0.5f, Screen.height / 1080f);
-            hullRingHudStyle.fontSize = Mathf.RoundToInt(17f * scale);
+            hullRingHudStyle.fontSize = UiFonts.FitSize(Mathf.RoundToInt(17f * scale));
             float w = 500f * scale;
             float h = 116f * scale;
             var box = new Rect((Screen.width * 0.5f) + (70f * scale),
@@ -580,6 +581,8 @@ namespace Galilego.Building
             {
                 hullRingSealStyle = new GUIStyle(GUI.skin.label)
                 {
+                    font = UiFonts.Regular,
+                    fontStyle = FontStyle.Normal,
                     richText = true,
                     alignment = TextAnchor.MiddleLeft,
                     wordWrap = false
@@ -587,7 +590,7 @@ namespace Galilego.Building
             }
 
             float scale = Mathf.Max(0.5f, Screen.height / 1080f);
-            hullRingSealStyle.fontSize = Mathf.RoundToInt(16f * scale);
+            hullRingSealStyle.fontSize = UiFonts.FitSize(Mathf.RoundToInt(16f * scale));
             PlacedPart target = parts[hullRingSealTarget];
             bool sealedRing = target.Sealed;
             string text = sealedRing
@@ -614,6 +617,8 @@ namespace Galilego.Building
             {
                 hullRingHudStyle = new GUIStyle(GUI.skin.label)
                 {
+                    font = UiFonts.Regular,
+                    fontStyle = FontStyle.Normal,
                     richText = true,
                     alignment = TextAnchor.UpperLeft,
                     wordWrap = false

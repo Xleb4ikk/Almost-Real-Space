@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Galilego.UI;
 using UnityEngine;
 
 namespace Galilego.Universe
@@ -10,7 +11,7 @@ namespace Galilego.Universe
     /// texture serves every state (normal / hover / active). Radii and font sizes are
     /// generated for the current UI scale, so text and corners stay crisp at any
     /// resolution instead of being stretched by a GUI matrix.
-    /// The font is an OS font (Bahnschrift → Segoe UI → Arial), all of them have Cyrillic.
+    /// The face is the game-wide Noto Sans (UiFonts), not an OS font.
     /// </summary>
     internal static class MenuTheme
     {
@@ -33,7 +34,6 @@ namespace Galilego.Universe
         public static Texture2D Disc { get; private set; }
         public static GUIStyle Glow { get; private set; }
 
-        private static Font font;
         private static readonly Dictionary<int, GUIStyle> Fills = new Dictionary<int, GUIStyle>();
         private static readonly Dictionary<int, GUIStyle> Rings = new Dictionary<int, GUIStyle>();
         private static readonly Dictionary<long, GUIStyle> Texts = new Dictionary<long, GUIStyle>();
@@ -52,11 +52,6 @@ namespace Galilego.Universe
             Rings.Clear();
             Texts.Clear();
             Keep.Clear();
-
-            if (font == null)
-            {
-                font = Font.CreateDynamicFontFromOSFont(new[] { "Bahnschrift", "Segoe UI", "Arial" }, 16);
-            }
 
             Disc = MakeDisc(96);
             Glow = BoxStyle(MakeGlow(64, 18f, 18f), 31);
@@ -98,9 +93,9 @@ namespace Galilego.Universe
             {
                 style = new GUIStyle
                 {
-                    font = font,
-                    fontSize = Mathf.Max(8, Mathf.RoundToInt(size * Scale)),
-                    fontStyle = bold ? FontStyle.Bold : FontStyle.Normal,
+                    font = bold ? UiFonts.Bold : UiFonts.Regular,
+                    fontSize = Mathf.Max(8, Mathf.RoundToInt(size * UiFonts.Fit * Scale)),
+                    fontStyle = FontStyle.Normal,
                     alignment = anchor,
                     wordWrap = wrap,
                     richText = false,

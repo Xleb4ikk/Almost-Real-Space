@@ -1279,17 +1279,17 @@ namespace Galilego.Building
             {
                 hudTitle = new GUIStyle(BuilderSkin.NameText)
                 {
-                    fontSize = 18,
+                    fontSize = 17,
                     clipping = TextClipping.Clip
                 };
                 hudBody = new GUIStyle(BuilderSkin.Body)
                 {
-                    fontSize = 15,
+                    fontSize = 14,
                     clipping = TextClipping.Clip
                 };
                 hudSub = new GUIStyle(BuilderSkin.Tiny)
                 {
-                    fontSize = 12,
+                    fontSize = 11,
                     clipping = TextClipping.Clip
                 };
             }

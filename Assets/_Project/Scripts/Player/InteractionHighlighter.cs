@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Galilego.UI;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.HighDefinition;
@@ -339,14 +340,17 @@ namespace Galilego.Universe
             styleScale = scale;
             textStyle = new GUIStyle(GUI.skin.label)
             {
-                fontSize = Mathf.RoundToInt(16f * scale),
+                font = UiFonts.Regular,
+                fontSize = UiFonts.FitSize(Mathf.RoundToInt(16f * scale)),
+                fontStyle = FontStyle.Normal,
                 alignment = TextAnchor.MiddleLeft,
                 wordWrap = false,
             };
             keyStyle = new GUIStyle(GUI.skin.label)
             {
-                fontSize = Mathf.RoundToInt(16f * scale),
-                fontStyle = FontStyle.Bold,
+                font = UiFonts.Bold,
+                fontSize = UiFonts.FitSize(Mathf.RoundToInt(16f * scale)),
+                fontStyle = FontStyle.Normal,
                 alignment = TextAnchor.MiddleCenter,
             };
         }

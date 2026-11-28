@@ -1,5 +1,6 @@
 using System;
 using Galilego.Core;
+using Galilego.UI;
 using UnityEngine;
 using UnityEngine.Rendering.HighDefinition;
 
@@ -726,7 +727,7 @@ namespace Galilego.Universe
                 IrradianceRatioToSun,
                 SceneIntensity,
                 IlluminanceLux,
-                moonOwnsShadows ? "луна" : "солнце"));
+                moonOwnsShadows ? "луна" : "солнце"), UiFonts.Label(11));
         }
     }
 }

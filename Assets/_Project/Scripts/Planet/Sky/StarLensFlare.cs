@@ -1,5 +1,6 @@
 using System;
 using Galilego.Core;
+using Galilego.UI;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.HighDefinition;
@@ -711,7 +712,7 @@ namespace Galilego.Universe
                 Star != null ? Star.SunDirectionSim.y : 0f,
                 Star != null ? Star.AngularRadiusRad * (180d / Math.PI) : 0d,
                 Star != null && Star.State != null ? Star.State.DiscBrightnessCompressed : 0d,
-                volume != null && volume.gameObject.activeSelf ? "on" : "off"));
+                volume != null && volume.gameObject.activeSelf ? "on" : "off"), UiFonts.Label(11));
         }
     }
 }

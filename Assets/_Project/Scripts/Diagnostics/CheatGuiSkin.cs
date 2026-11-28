@@ -1,3 +1,4 @@
+using Galilego.UI;
 using UnityEngine;
 
 namespace Galilego.Universe
@@ -104,7 +105,8 @@ namespace Galilego.Universe
 
             Label = new GUIStyle(GUI.skin.label)
             {
-                fontSize = 15,
+                font = UiFonts.Regular,
+                fontSize = UiFonts.FitSize(15),
                 alignment = TextAnchor.UpperLeft,
                 wordWrap = false
             };
@@ -115,8 +117,9 @@ namespace Galilego.Universe
 
             Header = new GUIStyle(Label)
             {
-                fontSize = 16,
-                fontStyle = FontStyle.Bold
+                font = UiFonts.Bold,
+                fontSize = UiFonts.FitSize(16),
+                fontStyle = FontStyle.Normal
             };
             Header.normal.textColor = TextAccent;
 
@@ -126,7 +129,9 @@ namespace Galilego.Universe
 
             Button = new GUIStyle(GUI.skin.button)
             {
-                fontSize = 15,
+                font = UiFonts.Regular,
+                fontSize = UiFonts.FitSize(15),
+                fontStyle = FontStyle.Normal,
                 alignment = TextAnchor.MiddleCenter,
                 wordWrap = false,
                 fixedHeight = ButtonHeight
@@ -180,9 +185,10 @@ namespace Galilego.Universe
         {
             GUIStyle style = new GUIStyle(from)
             {
+                font = UiFonts.For(fontStyle),
                 alignment = anchor,
-                fontSize = fontSize,
-                fontStyle = fontStyle
+                fontSize = UiFonts.FitSize(fontSize),
+                fontStyle = FontStyle.Normal
             };
             style.normal.background = background;
             style.normal.textColor = text;

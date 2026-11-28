@@ -3,6 +3,7 @@ using Galilego.Core;
 using Galilego.Simulation.ContactZone;
 using Galilego.Spacecraft;
 using Galilego.Tablet;
+using Galilego.UI;
 using Galilego.Universe;
 using UnityEngine;
 
@@ -276,7 +277,7 @@ namespace Galilego.Flight
                 k++;
             }
 
-            GUI.Label(new Rect(12, 12, 520, 260), s);
+            GUI.Label(new Rect(12, 12, 520, 260), s, UiFonts.Label(11));
         }
 
         // ─── Keys ─────────────────────────────────────────────────────────

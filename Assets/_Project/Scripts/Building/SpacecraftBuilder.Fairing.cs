@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Galilego.Simulation.ContactZone;
 using Galilego.Spacecraft;
 using Galilego.Tablet;
+using Galilego.UI;
 using Galilego.Universe;
 using UnityEngine;
 
@@ -1064,11 +1065,18 @@ namespace Galilego.Building
 
             if (fairingHudStyle == null)
             {
-                fairingHudStyle = new GUIStyle(GUI.skin.label) { richText = true, alignment = TextAnchor.UpperLeft, wordWrap = false };
+                fairingHudStyle = new GUIStyle(GUI.skin.label)
+                {
+                    font = UiFonts.Regular,
+                    fontStyle = FontStyle.Normal,
+                    richText = true,
+                    alignment = TextAnchor.UpperLeft,
+                    wordWrap = false
+                };
             }
 
             float scale = Mathf.Max(0.5f, Screen.height / 1080f);
-            fairingHudStyle.fontSize = Mathf.RoundToInt(17f * scale);
+            fairingHudStyle.fontSize = UiFonts.FitSize(Mathf.RoundToInt(17f * scale));
             float w = 470f * scale;
             float h = 92f * scale;
             var box = new Rect((Screen.width * 0.5f) + (70f * scale), (Screen.height * 0.5f) + (30f * scale), w, h);
