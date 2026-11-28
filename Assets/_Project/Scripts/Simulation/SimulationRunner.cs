@@ -1045,6 +1045,59 @@ namespace Galilego.Universe
         }
 
         /// <summary>
+        /// Moves the player over a build-mode frame. The craft is pinned by the builder,
+        /// so the player is the only thing that needs carrying across an accelerated
+        /// world-clock step: the physical ladder walks them over the model time in
+        /// frame-sized substeps (the same rule as the parked warp, so the surface
+        /// controller sees the dt it would see at x1), while Full warp carries them
+        /// rigidly with their body — a x1 000 000 frame cannot ask for 30 000 substeps.
+        /// </summary>
+        private void StepPlayerOverBuildWarp(double fromTime, double realDt, double advance, double factor)
+        {
+            if (!(factor > 1d + 1e-9d))
+            {
+                StepPlayer(fromTime);
+                FloatingOrigin.Anchor = PlayerPosition;
+                return;
+            }
+
+            bool walk = Warp != null && Warp.Mode == WarpMode.Physical
+                && PlayerMode == PlayerMode.OnSurface
+                && !PlayerSeated && !platformCarry.Active;
+            if (walk)
+            {
+                StepPlayer(fromTime, Math.Min(realDt, PlayerMaxStepSeconds));
+                FloatingOrigin.Anchor = PlayerPosition;
+                return;
+            }
+
+            if (CarryPlayerWithBody(fromTime, advance, out QuaternionD spin))
+            {
+                if (lookCamera == null)
+                {
+                    lookCamera = FindAnyObjectByType<FirstPersonCamera>();
+                }
+
+                if (lookCamera != null)
+                {
+                    lookCamera.RotateLook(AstroFrame.ToSimulation(spin));
+                }
+
+                FloatingOrigin.Anchor = PlayerPosition;
+                return;
+            }
+
+            // The player is aboard (the carry deliberately refuses that) or there is
+            // no body to resolve: a ship-bound player follows the pinned craft through
+            // StepPlayer's own cap; otherwise there is nothing to carry them with.
+            if (PlayerSeated || PlayerMode == PlayerMode.InShip)
+            {
+                StepPlayer(fromTime);
+                FloatingOrigin.Anchor = PlayerPosition;
+            }
+        }
+
+        /// <summary>
         /// ������� �����, ���� ���������� ���� �� ����������� ������. ����-��� �����
         /// ����� ���������� ���������: ����� `StepLanded` ������ ������� � �������� ��
         /// ����������� ����������� (�������� ���� ������ �� ����� ������) � ���� ���
@@ -1205,8 +1258,9 @@ namespace Galilego.Universe
         /// <summary>
         /// Переносит игрока вместе с телом, под которым он стоит, за dtSim модельных
         /// секунд: тело едет по орбите и вращается за это время, а игрок должен остаться
-        /// на его поверхности. false — переносить нечего (игрок на борту, тела нет или
-        /// оно не вращается); тогда вызывающий шагает игрока как обычно.
+        /// на его поверхности. Невращающееся тело всё равно несёт игрока своей орбитой.
+        /// false — переносить нечего (игрок на борту или тела нет); тогда вызывающий
+        /// шагает игрока как обычно.
         /// </summary>
         private bool CarryPlayerWithBody(double fromTime, double dtSim, out QuaternionD spin)
         {
@@ -1216,15 +1270,27 @@ namespace Galilego.Universe
                 return false;
             }
 
-            OrbitingBody body = PlayerBody;
-            if (body == null || !(body.RotationPeriodSeconds > 0d))
+            // Resolve the body at the START of the step. A warp frame can move the
+            // model clock by hours (x1 000 000 times a long frame), and CameraBody is
+            // computed at the NEW time from a position that still belongs to the old
+            // one: one hitch can leave the player outside the body's SOI, switch the
+            // carry to the Sun and strand them in space for the rest of the warp. The
+            // body that owns the player is the one they stood on when the frame began.
+            OrbitingBody body = SystemState != null
+                ? SystemState.FindDominantBody(PlayerPosition, fromTime)
+                : PlayerBody;
+            if (body == null)
             {
                 return false;
             }
 
             body.EvaluateWorldState(fromTime, out Vector3d p0, out _);
             body.EvaluateWorldState(fromTime + dtSim, out Vector3d p1, out Vector3d v1);
-            spin = QuaternionD.FromAxisAngle(body.SpinAxis, body.SpinAngularSpeed * dtSim);
+            // A non-rotating body still translates along its orbit: the player must
+            // ride that translation even though there is no spin to apply.
+            spin = body.RotationPeriodSeconds > 0d
+                ? QuaternionD.FromAxisAngle(body.SpinAxis, body.SpinAngularSpeed * dtSim)
+                : QuaternionD.Identity;
             PlayerPosition = p1 + spin.Rotate(PlayerPosition - p0);
             PlayerVelocity = v1 + Vector3d.Cross(body.SpinAxis * body.SpinAngularSpeed, PlayerPosition - p1);
             return true;
@@ -1729,13 +1795,42 @@ namespace Galilego.Universe
             if (BuildMode)
             {
                 double buildFrameStart = TimeSeconds;
-                step.AdvanceTime(realDt);
-                // ����� ��� 1:1: ������ ������ ���������� ���������� ������ ?1.
-                step.MarkRealTimeOnly();
-                StepPlayer(buildFrameStart);
-                // Build mode does the pinning and hands the craft to physics � EXACTLY
+
+                // The builder pins the assembly to the pad: the craft is standing
+                // by construction, and a standing craft is exempt from the altitude
+                // bands (owner's rule). There is no vessel physics to integrate here
+                // — a warp frame is a pure world-clock step, and the build hook below
+                // re-pins the craft at the new instant. Without this the whole builder
+                // ran at 1:1 and the time panel honestly (but uselessly) clamped every
+                // rung to x1.
+                double buildFactor = 1d;
+                if (Warp != null && IsVesselStandingOnSurface)
+                {
+                    buildFactor = Warp.EffectiveWarpFactor(double.PositiveInfinity);
+                }
+
+                double buildAdvance = realDt * buildFactor;
+                double buildHorizon = SystemState.BakedEndSeconds();
+                if (double.IsFinite(buildHorizon) && TimeSeconds + buildAdvance > buildHorizon)
+                {
+                    buildAdvance = Math.Max(0d, buildHorizon - TimeSeconds);
+                }
+
+                if (!(buildAdvance > 0d))
+                {
+                    // At the end of the baked world a warp frame cannot fly past the
+                    // horizon; the builder keeps ticking in real time.
+                    buildAdvance = realDt;
+                    buildFactor = 1d;
+                }
+
+                step.AdvanceTime(buildAdvance);
+                step.MarkEffectiveFactor(buildFactor);
+                StepPlayerOverBuildWarp(buildFrameStart, realDt, buildAdvance, buildFactor);
+
+                // Build mode does the pinning and hands the craft to physics — EXACTLY
                 // HERE and at exactly this time: computed earlier (before AdvanceTime)
-                // the craft lags the pad by the surface velocity ? dt (the planet spins fast).
+                // the craft lags the pad by the surface velocity * dt (the planet spins fast).
                 BuildModeFrameHook?.Invoke(TimeSeconds);
                 step.DominantBody = SystemState.FindDominantBody(Ship.Position, TimeSeconds);
                 FloatingOrigin.Anchor = PlayerPosition;

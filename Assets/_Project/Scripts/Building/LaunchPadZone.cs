@@ -241,6 +241,23 @@ namespace Galilego.Building
         public Quaternion SiteRenderRotation => transform.rotation;
 
         /// <summary>
+        /// Rotation of the site axes in render space at a given model time. The site's
+        /// own transform is updated in LateUpdate, so during the runner's Update it
+        /// still holds the previous frame's pose; a build-mode warp can move the clock
+        /// by hours in one frame and the vessel must be pinned with the rotation that
+        /// the pad will have at the new instant, not the stale one.
+        /// </summary>
+        public Quaternion SiteRenderRotationAt(double timeSeconds)
+        {
+            if (site == null || body == null)
+            {
+                return SiteRenderRotation;
+            }
+
+            return SurfaceFrame.RenderRotation(body, site.LatitudeDegrees, site.LongitudeDegrees, timeSeconds);
+        }
+
+        /// <summary>
         /// Site axes → double world (astro frame) with the site velocity at the point.
         /// Precision: the body-fixed offset uses a small quaternion (fractions of
         /// a millimeter across the pad), on top of the exact site point from the core.

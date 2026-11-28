@@ -1003,7 +1003,11 @@ namespace Galilego.Building
             Runner.SetShipState(pos, vel, Galilego.Events.VesselRegime.Landed);
             if (ShipTransform != null)
             {
-                ShipTransform.rotation = Zone.SiteRenderRotation;
+                // Time-aware: the site transform is refreshed in LateUpdate and during
+                // this Update still carries the previous frame's pose. A build-mode
+                // warp can move the clock by hours in one frame, so the stale rotation
+                // would leave the vessel visibly askew against the pad.
+                ShipTransform.rotation = Zone.SiteRenderRotationAt(t);
             }
         }
 
