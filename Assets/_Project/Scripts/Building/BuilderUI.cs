@@ -134,6 +134,13 @@ namespace Galilego.Building
 
         private readonly HotSlot[] hotbar = CreateHotbar();
 
+        /// <summary>Slot-name toast: shown on selection, holds, then fades out.</summary>
+        private float slotNameShownAt = -100f;
+        private bool buildModeShown;
+        private const float SlotNameFadeIn = 0.12f;
+        private const float SlotNameHold = 2f;
+        private const float SlotNameFadeOut = 1.5f;
+
         /// <summary>
         /// Kind drafts ("preset for the next placement"): the window edits them
         /// when the selected slot is not of this kind. Editing a draft does not
@@ -230,6 +237,9 @@ namespace Galilego.Building
         /// <summary>Key hints panel is hidden (H or the cross on the panel).</summary>
         private static bool hintsHidden;
 
+        /// <summary>When the card was last shown — the intro slide/fade start.</summary>
+        private static float hintsShownAt = -100f;
+
         private static HotSlot[] CreateHotbar()
         {
             var slots = new HotSlot[9];
@@ -295,7 +305,16 @@ namespace Galilego.Building
                 }
 
                 openAnim = 0f;
+                buildModeShown = false;
                 return;
+            }
+
+            // Entering the build view announces the slot that is already in
+            // hand — the same line the player sees after picking any slot.
+            if (!buildModeShown)
+            {
+                buildModeShown = true;
+                ShowSlotName();
             }
 
             // Ctrl — "peek": the camera releases the cursor and placement/
@@ -355,6 +374,10 @@ namespace Galilego.Building
             if (PlayerInput.Down(GameAction.BuildHints))
             {
                 hintsHidden = !hintsHidden;
+                if (!hintsHidden)
+                {
+                    hintsShownAt = Time.unscaledTime;
+                }
             }
 
             // Wheel/digits work with the window open too (handy for tidying up).
@@ -399,6 +422,37 @@ namespace Galilego.Building
             ApplySelection();
             // A slot was selected — the window edits IT; otherwise the kind draft.
             editSlot = index >= 0 && hotbar[index].Occupied ? hotbar[index] : null;
+            ShowSlotName();
+        }
+
+        /// <summary>Restart the slot-name toast (selection, or entering the build view).</summary>
+        private void ShowSlotName()
+        {
+            slotNameShownAt = Time.unscaledTime;
+        }
+
+        /// <summary>1 → the toast holds, 0 → it is gone; a slow tail, not a cut.</summary>
+        private float SlotNameAlpha()
+        {
+            float t = Time.unscaledTime - slotNameShownAt;
+            if (t < 0f)
+            {
+                return 0f;
+            }
+
+            if (t < SlotNameFadeIn)
+            {
+                return t / SlotNameFadeIn;
+            }
+
+            t -= SlotNameFadeIn;
+            if (t < SlotNameHold)
+            {
+                return 1f;
+            }
+
+            t -= SlotNameHold;
+            return Mathf.Clamp01(1f - (t / SlotNameFadeOut));
         }
 
         private void ApplySelection()
@@ -1077,11 +1131,18 @@ namespace Galilego.Building
             }
         }
 
-        // Plate above the hotbar: name and sizes of the selected part.
+        // Toast above the hotbar: name and sizes of the selected part. Plain
+        // text over a soft shadow — no plate, no window.
         private void DrawNamePlate(Rect plate)
         {
             HotSlot slot = hotbarIndex >= 0 ? hotbar[hotbarIndex] : null;
             if (slot == null || !slot.Occupied)
+            {
+                return;
+            }
+
+            float alpha = SlotNameAlpha();
+            if (alpha <= 0.001f)
             {
                 return;
             }
@@ -1092,30 +1153,30 @@ namespace Galilego.Building
             if (preset.Kind == PartKind.FuelTank)
             {
                 // Diameters (Ø) everywhere — the capsule label is Ø too.
-                dims = "   <color=#9AA0A8>L " + m.Height.ToString("F1") + " м  ·  Ø " + (m.Radius * 2f).ToString("F1") + " м</color>";
+                dims = "L " + m.Height.ToString("F1") + " м  ·  Ø " + (m.Radius * 2f).ToString("F1") + " м";
                 if (IsCone(m))
                 {
-                    dims = "   <color=#9AA0A8>L " + m.Height.ToString("F1") + " м  ·  Øниз "
-                        + (m.Radius * 2f).ToString("F1") + " м  ·  Øверх " + (m.TopRadius * 2f).ToString("F1") + " м</color>";
+                    dims = "L " + m.Height.ToString("F1") + " м  ·  Øниз "
+                        + (m.Radius * 2f).ToString("F1") + " м  ·  Øверх " + (m.TopRadius * 2f).ToString("F1") + " м";
                 }
             }
             else if (preset.Kind == PartKind.Separator)
             {
-                dims = "   <color=#9AA0A8>Ø " + (m.Radius * 2f).ToString("F1") + " м</color>";
+                dims = "Ø " + (m.Radius * 2f).ToString("F1") + " м";
             }
             else if (preset.Kind == PartKind.Fairing)
             {
-                dims = "   <color=#9AA0A8>" + FairingShell.PetalsLabel(FairingShell.ClampPetals(preset.Count)) + "</color>";
+                dims = FairingShell.PetalsLabel(FairingShell.ClampPetals(preset.Count));
             }
             else if (preset.Kind == PartKind.HullRing)
             {
-                dims = "   <color=#9AA0A8>Ø по узлу  ·  H " + m.Height.ToString("F2")
-                    + " м  ·  ПКМ (пусто) — запаять/распаять</color>";
+                dims = "Ø по узлу  ·  H " + m.Height.ToString("F2")
+                    + " м  ·  ПКМ (пусто) — запаять/распаять";
             }
             else if (preset.Kind == PartKind.Capsule)
             {
-                dims = "   <color=#9AA0A8>Ø " + (m.Radius * 2f).ToString("F1") + " м  ·  H "
-                    + m.Height.ToString("F1") + " м</color>";
+                dims = "Ø " + (m.Radius * 2f).ToString("F1") + " м  ·  H "
+                    + m.Height.ToString("F1") + " м";
             }
 
             string name = PartCatalog.DisplayName(preset.Kind, EngineSpecFor(preset));
@@ -1129,15 +1190,62 @@ namespace Galilego.Building
                 name += " · " + (preset.Load ?? PropellantLoads.Default).Id;
             }
 
-            string text = "<b>" + name + "</b>" + dims;
-            Vector2 size = BuilderSkin.PillText.CalcSize(new GUIContent(text));
-            float w = size.x + 32f;
-            var rect = new Rect(plate.center.x - (w * 0.5f), plate.y - 42f, w, 30f);
-            SetColor(BuilderSkin.Shadow);
-            GUI.Box(Expand(rect, 10f), GUIContent.none, BuilderSkin.Glow);
+            var nameContent = new GUIContent(name);
+            var dimsContent = new GUIContent(dims);
+            float nameW = BuilderSkin.HotbarNameText.CalcSize(nameContent).x;
+            float dimsW = dims.Length > 0 ? BuilderSkin.HotbarDetailText.CalcSize(dimsContent).x : 0f;
+            const float gap = 14f;
+            float totalW = nameW + (dimsW > 0f ? gap + dimsW : 0f);
+            const float h = 28f;
+            float x = plate.center.x - (totalW * 0.5f);
+            float y = plate.y - h - 12f;
+
+            // No plate: the glyph stroke and shadow are the only backing.
+            DrawHotbarText(new Rect(x, y, nameW + 2f, h), name,
+                BuilderSkin.HotbarNameText, alpha, true);
+            if (dimsW > 0f)
+            {
+                // Same baseline as the name, not the same box centre.
+                DrawHotbarText(new Rect(x + nameW + gap, y + 3f, dimsW + 2f, h), dims,
+                    BuilderSkin.HotbarDetailText, alpha, false);
+            }
+
             SetColor(Color.white);
-            GUI.Box(rect, GUIContent.none, BuilderSkin.Pill);
-            GUI.Label(rect, text, BuilderSkin.PillText);
+        }
+
+        /// <summary>
+        /// One line of the slot toast. The name follows the reference CSS:
+        /// black stroke ~1.2 px, shadow 1 px right / 2 px down / 1.5 px blur,
+        /// pure white fill. The dimensions get a lighter version so they stay
+        /// readable without competing with the name.
+        /// </summary>
+        private void DrawHotbarText(Rect rect, string text, GUIStyle style, float alpha, bool title)
+        {
+            float stroke = title ? 0.8f : 0.45f;
+            float strokeAlpha = title ? 0.95f : 0.55f;
+            for (int i = 0; i < 8; i++)
+            {
+                float angle = i * (Mathf.PI * 2f / 8f);
+                SetColor(new Color(0f, 0f, 0f, strokeAlpha * alpha));
+                GUI.Label(new Rect(rect.x + (Mathf.Cos(angle) * stroke),
+                    rect.y + (Mathf.Sin(angle) * stroke), rect.width, rect.height), text, style);
+            }
+
+            float blur = title ? 1.5f : 1f;
+            float tap = title ? 0.18f : 0.10f;
+            for (int i = 0; i < 8; i++)
+            {
+                float angle = i * (Mathf.PI * 2f / 8f);
+                SetColor(new Color(0f, 0f, 0f, tap * alpha));
+                GUI.Label(new Rect(rect.x + 1f + (Mathf.Cos(angle) * blur),
+                    rect.y + 2f + (Mathf.Sin(angle) * blur), rect.width, rect.height), text, style);
+            }
+
+            SetColor(new Color(0f, 0f, 0f, (title ? 0.80f : 0.50f) * alpha));
+            GUI.Label(new Rect(rect.x + 1f, rect.y + 2f, rect.width, rect.height), text, style);
+
+            SetColor(new Color(1f, 1f, 1f, alpha));
+            GUI.Label(rect, text, style);
         }
 
         // ─── Build aim HUD ───────────────────────────────────────────────────
@@ -1277,6 +1385,109 @@ namespace Galilego.Building
 
         // ─── Hints and summary ──────────────────────────────────────────────
 
+        /// <summary>One line of the reference card: raised keys and outlined target tags.</summary>
+        private sealed class HintRow
+        {
+            public readonly string Label;
+            public readonly string[] Keys;
+            public readonly string[] Tags;
+
+            public HintRow(string label, string[] keys, params string[] tags)
+            {
+                Label = label;
+                Keys = keys;
+                Tags = tags;
+            }
+        }
+
+        /// <summary>A titled block of the reference card.</summary>
+        private sealed class HintGroup
+        {
+            public readonly string Title;
+            public readonly HintRow[] Rows;
+
+            public HintGroup(string title, params HintRow[] rows)
+            {
+                Title = title;
+                Rows = rows;
+            }
+        }
+
+        /// <summary>
+        /// Grouped by what the player is doing (assembly / part / interface),
+        /// not by device: "ПКМ" appears in three groups and is read where it is
+        /// needed. Keyboard, mouse and mode keys sit together by task.
+        /// </summary>
+        private static readonly HintGroup[] HintGroups =
+        {
+            new HintGroup("СБОРКА",
+                new HintRow("Поставить / соединить", new[] { "ПКМ" }),
+                new HintRow("Подогнать Ø к стыку", new[] { "Shift" }),
+                new HintRow("Взять деталь под прицелом", new[] { "СКМ" }),
+                new HintRow("Удалить по прицелу", new[] { "Alt", "ПКМ" }),
+                new HintRow("Отменить / повторить", new[] { "Ctrl+Z/Y" }),
+                new HintRow("Пустой рукой: лайнер", new[] { "ПКМ" })),
+            new HintGroup("ДЕТАЛЬ",
+                new HintRow("Размеры слота", new[] { "ПКМ" }, "слот"),
+                new HintRow("Выбор слота", new[] { "Колесо" }),
+                new HintRow("РСУ: блоков в кольце", new[] { "X", "Z" })),
+            new HintGroup("ИНТЕРФЕЙС",
+                new HintRow("Инвентарь и схема", new[] { "I" }),
+                new HintRow("Физика (удерж. 1 с)", new[] { "R" }),
+                new HintRow("Курсор (удерж.)", new[] { "Ctrl" }),
+                new HintRow("Точка центра масс", new[] { "C" }),
+                new HintRow("Скрыть подсказки", new[] { "H" }))
+        };
+
+        private const float HintRowHeight = 22f;
+        private const float HintKeyHeight = 20f;
+        private const float HintTagHeight = 17f;
+        private const float HintSectionHeight = 16f;
+        private const float HintHeadHeight = 36f;
+        private const float HintPad = 16f;
+        private const float HintKeyGap = 3f;
+
+        private static float HintPanelHeight()
+        {
+            float h = HintHeadHeight + 7f + 10f;
+            for (int i = 0; i < HintGroups.Length; i++)
+            {
+                h += HintSectionHeight + (HintGroups[i].Rows.Length * HintRowHeight);
+                if (i < HintGroups.Length - 1)
+                {
+                    h += 7f;
+                }
+            }
+
+            return h;
+        }
+
+        private static float HintKeyWidth(string text)
+        {
+            return Mathf.Max(24f, BuilderSkin.HintKeyText.CalcSize(new GUIContent(text)).x + 16f);
+        }
+
+        private static float HintTagWidth(string text)
+        {
+            return Mathf.Max(22f, BuilderSkin.HintTagText.CalcSize(new GUIContent(text)).x + 12f);
+        }
+
+        private static float HintKeysWidth(HintRow row)
+        {
+            float w = 0f;
+            for (int i = 0; i < row.Keys.Length; i++)
+            {
+                w += HintKeyWidth(row.Keys[i]) + HintKeyGap;
+            }
+
+            for (int i = 0; i < row.Tags.Length; i++)
+            {
+                w += HintTagWidth(row.Tags[i]) + HintKeyGap;
+            }
+
+            return Mathf.Max(0f, w - HintKeyGap);
+        }
+
         private void DrawHints()
         {
             if (hintsHidden)
@@ -1285,115 +1496,170 @@ namespace Galilego.Building
                 return;
             }
 
-            string[][] keys =
+            // The card is laid out by measured text, not by fixed numbers: the
+            // technical face (Bahnschrift) has its own metrics, and the longest
+            // line must never clip.
+            float keyCol = 0f;
+            float labelW = 0f;
+            for (int g = 0; g < HintGroups.Length; g++)
             {
-                new[] { "I" },
-                new[] { "ПКМ" },
-                new[] { "Shift" },
-                new[] { "СКМ" },
-                new[] { "ПКМ", "слот" },
-                new[] { "Alt", "ПКМ" },
-                new[] { "Ctrl+Z/Y" },
-                new[] { "Колесо" },
-                new[] { "R" },
-                new[] { "Ctrl" },
-                new[] { "X", "Z" },
-                new[] { "ПКМ" },
-                new[] { "H" },
-                new[] { "C" }
-            };
-            string[] labels =
-            {
-                "Инвентарь и схема",
-                "Поставить / соединить",
-                "Подогнать Ø к стыку",
-                "Взять деталь под прицелом",
-                "Размеры слота",
-                "Удалить по прицелу",
-                "Отменить / повторить",
-                "Выбор слота",
-                "Физика (удерж. 1 с)",
-                "Курсор (удерж.)",
-                "РСУ: блоков в кольце",
-                "Пустой рукой: лайнер",
-                "Скрыть подсказки",
-                "Точка центра масс"
-            };
+                HintRow[] rows = HintGroups[g].Rows;
+                for (int r = 0; r < rows.Length; r++)
+                {
+                    keyCol = Mathf.Max(keyCol, HintKeysWidth(rows[r]));
+                    labelW = Mathf.Max(labelW, BuilderSkin.HintLabel.CalcSize(new GUIContent(rows[r].Label)).x);
+                }
+            }
 
-            const float rowH = 26f;
-            const float col = 106f;
-            float h = (rowH * labels.Length) + 20f;
-            var panel = new Rect(16f, uiHeight - h - 16f, 330f, h);
+            float panelW = Mathf.Clamp((HintPad * 2f) + keyCol + 12f + labelW, 300f, 400f);
+            float panelH = HintPanelHeight();
+
+            // The card sits down like a panel lighting up: 7 px slide + fade in
+            // 160 ms, the same "instrument settling" as the inventory window.
+            float intro = Mathf.Clamp01((Time.unscaledTime - hintsShownAt) / 0.16f);
+            if (hintsShownAt < -10f)
+            {
+                intro = 1f;
+            }
+
+            float eased = 1f - ((1f - intro) * (1f - intro) * (1f - intro));
+            float prevAlpha = uiAlpha;
+            uiAlpha *= eased;
+            float slide = (1f - eased) * 7f;
+
+            var panel = new Rect(16f, uiHeight - panelH - 16f + slide, panelW, panelH);
             SetColor(BuilderSkin.Shadow);
-            GUI.Box(Expand(panel, 14f), GUIContent.none, BuilderSkin.Glow);
-            SetColor(new Color(1f, 1f, 1f, 0.98f));
-            GUI.Box(panel, GUIContent.none, BuilderSkin.Plate);
+            GUI.Box(Expand(panel, 8f), GUIContent.none, BuilderSkin.HintShadow);
             SetColor(Color.white);
+            GUI.Box(panel, GUIContent.none, BuilderSkin.HintPanel);
 
-            // Cross in the panel corner — hide the hints (the click works with a
-            // free cursor: inventory window open or cursor released).
-            var hide = new Rect(panel.xMax - 30f, panel.y + 5f, 22f, 22f);
-            if (HintButton(hide, BuilderSkin.Cross, 12f))
+            // Margin rail: a 3 px procedure bar in the header continues as a
+            // 1 px rule with an orange tick at every section — the one detail
+            // that makes this a reference card and not another dark list.
+            DrawSolid(new Rect(panel.x + 7f, panel.y + 12f, 3f, 12f), BuilderSkin.Highlight);
+            DrawSolid(new Rect(panel.x + 8f, panel.y + HintHeadHeight, 1f, panelH - HintHeadHeight - 10f),
+                new Color(1f, 1f, 1f, 0.055f));
+            GUI.Label(new Rect(panel.x + HintPad, panel.y + 7f, panelW - 70f, 20f),
+                "УПРАВЛЕНИЕ", BuilderSkin.HintTitle);
+            DrawSolid(new Rect(panel.x + 7f, panel.y + HintHeadHeight - 2f, panelW - 23f, 1f),
+                new Color(1f, 1f, 1f, 0.07f));
+
+            var hide = new Rect(panel.xMax - 34f, panel.y + 7f, 22f, 22f);
+            if (HintButton(hide, BuilderSkin.Cross, 10f))
             {
                 hintsHidden = true;
             }
 
-            for (int i = 0; i < labels.Length; i++)
+            float y = panel.y + HintHeadHeight + 7f;
+            float labelX = panel.x + HintPad + keyCol + 12f;
+            float labelWidth = panel.xMax - HintPad - labelX;
+            for (int g = 0; g < HintGroups.Length; g++)
             {
-                float y = panel.y + 10f + (i * rowH);
-                float x = panel.x + 14f;
-                for (int k = 0; k < keys[i].Length; k++)
+                HintGroup group = HintGroups[g];
+
+                // Section: orange tick on the rail, muted caps, hairline to the edge.
+                DrawSolid(new Rect(panel.x + 7f, y + 3f, 3f, 10f),
+                    new Color(BuilderSkin.Highlight.r, BuilderSkin.Highlight.g, BuilderSkin.Highlight.b, 0.95f));
+                GUI.Label(new Rect(panel.x + HintPad, y, 200f, HintSectionHeight),
+                    group.Title, BuilderSkin.HintSection);
+
+                float titleW = BuilderSkin.HintSection.CalcSize(new GUIContent(group.Title)).x;
+                float ruleX = panel.x + HintPad + titleW + 8f;
+                float ruleW = panel.xMax - HintPad - ruleX;
+                if (ruleW > 2f)
                 {
-                    float kw = Mathf.Max(26f, BuilderSkin.KeyText.CalcSize(new GUIContent(keys[i][k])).x + 14f);
-                    var keyRect = new Rect(x, y + 2f, kw, 22f);
-                    GUI.Box(keyRect, GUIContent.none, BuilderSkin.Key);
-                    GUI.Label(keyRect, keys[i][k], BuilderSkin.KeyText);
-                    x += kw + 4f;
+                    DrawSolid(new Rect(ruleX, y + 8f, ruleW, 1f), new Color(1f, 1f, 1f, 0.075f));
                 }
 
-                GUI.Label(new Rect(panel.x + 14f + col, y, panel.width - col - 34f, rowH), labels[i], BuilderSkin.Muted);
+                y += HintSectionHeight;
+                for (int r = 0; r < group.Rows.Length; r++)
+                {
+                    HintRow row = group.Rows[r];
+                    float x = panel.x + HintPad;
+                    for (int k = 0; k < row.Keys.Length; k++)
+                    {
+                        float w = HintKeyWidth(row.Keys[k]);
+                        var cap = new Rect(x, y + ((HintRowHeight - HintKeyHeight) * 0.5f), w, HintKeyHeight);
+                        GUI.Box(cap, GUIContent.none, BuilderSkin.HintKey);
+                        GUI.Label(cap, row.Keys[k], BuilderSkin.HintKeyText);
+                        x += w + HintKeyGap;
+                    }
+
+                    for (int k = 0; k < row.Tags.Length; k++)
+                    {
+                        float w = HintTagWidth(row.Tags[k]);
+                        var tag = new Rect(x, y + ((HintRowHeight - HintTagHeight) * 0.5f), w, HintTagHeight);
+                        GUI.Box(tag, GUIContent.none, BuilderSkin.HintTag);
+                        GUI.Label(tag, row.Tags[k], BuilderSkin.HintTagText);
+                        x += w + HintKeyGap;
+                    }
+
+                    GUI.Label(new Rect(labelX, y, labelWidth, HintRowHeight),
+                        row.Label, BuilderSkin.HintLabel);
+                    y += HintRowHeight;
+                }
+
+                if (g < HintGroups.Length - 1)
+                {
+                    y += 7f;
+                }
             }
+
+            SetColor(Color.white);
+            uiAlpha = prevAlpha;
         }
 
-        /// <summary>Collapsed "Hints" plate in place of the hidden panel.</summary>
+        /// <summary>Collapsed "Hints" tab in place of the hidden card.</summary>
         private void DrawHintsRestore()
         {
-            const string text = "Подсказки (H)";
-            Vector2 size = BuilderSkin.PillText.CalcSize(new GUIContent(text));
-            float w = size.x + 52f;
+            const string title = "Подсказки";
+            float capW = HintKeyWidth("H");
+            float textW = BuilderSkin.HintChipText.CalcSize(new GUIContent(title)).x;
+            float w = 9f + 2f + 5f + capW + 8f + textW + 14f;
             var rect = new Rect(16f, uiHeight - 46f, w, 30f);
 
             bool interactive = Cursor.lockState != CursorLockMode.Locked;
             bool hover = interactive && rect.Contains(Event.current.mousePosition);
 
             SetColor(BuilderSkin.Shadow);
-            GUI.Box(Expand(rect, 10f), GUIContent.none, BuilderSkin.Glow);
+            GUI.Box(Expand(rect, 8f), GUIContent.none, BuilderSkin.HintShadow);
             SetColor(Color.white);
-            GUI.Box(rect, GUIContent.none, hover ? BuilderSkin.SlotHover : BuilderSkin.Pill);
+            GUI.Box(rect, GUIContent.none, hover ? BuilderSkin.HintPanelHover : BuilderSkin.HintPanel);
+            DrawSolid(new Rect(rect.x + 9f, rect.y + 9f, 2f, 12f), BuilderSkin.Highlight);
 
-            var mark = new Rect(rect.x + 8f, rect.y + 5f, 20f, 20f);
-            GUI.Box(mark, GUIContent.none, BuilderSkin.Key);
-            GUI.Label(mark, "?", BuilderSkin.KeyText);
-            GUI.Label(new Rect(rect.x + 34f, rect.y, rect.width - 40f, rect.height), text, BuilderSkin.PillText);
+            var mark = new Rect(rect.x + 16f, rect.y + 5f, capW, 20f);
+            GUI.Box(mark, GUIContent.none, BuilderSkin.HintKey);
+            GUI.Label(mark, "H", BuilderSkin.HintKeyText);
+            GUI.Label(new Rect(mark.xMax + 8f, rect.y, textW + 2f, rect.height),
+                title, BuilderSkin.HintChipText);
 
             Event e = Event.current;
             if (interactive && e.type == EventType.MouseDown && e.button == 0 && rect.Contains(e.mousePosition))
             {
+                hintsShownAt = Time.unscaledTime;
                 hintsHidden = false;
                 e.Use();
             }
         }
 
-        /// <summary>Small hints icon button (cross): clicks with a free cursor.</summary>
+        /// <summary>Quiet close cross in the card corner: hover lights a square, nothing else.</summary>
         private bool HintButton(Rect rect, Texture2D icon, float iconSize)
         {
             Event e = Event.current;
             bool interactive = Cursor.lockState != CursorLockMode.Locked;
             bool hover = interactive && rect.Contains(e.mousePosition);
 
-            GUI.Box(rect, GUIContent.none, hover ? BuilderSkin.StepHover : BuilderSkin.Step);
-            SetColor(new Color(0.85f, 0.87f, 0.89f, 0.95f));
-            GUI.DrawTexture(new Rect(rect.center.x - (iconSize * 0.5f), rect.center.y - (iconSize * 0.5f), iconSize, iconSize), icon);
+            if (hover)
+            {
+                SetColor(Color.white);
+                GUI.Box(rect, GUIContent.none, BuilderSkin.HintClose);
+            }
+
+            SetColor(hover
+                ? new Color(0.94f, 0.95f, 0.97f, 1f)
+                : new Color(0.62f, 0.65f, 0.69f, 0.95f));
+            GUI.DrawTexture(new Rect(rect.center.x - (iconSize * 0.5f), rect.center.y - (iconSize * 0.5f),
+                iconSize, iconSize), icon);
             SetColor(Color.white);
 
             if (interactive && e.type == EventType.MouseDown && e.button == 0 && rect.Contains(e.mousePosition))

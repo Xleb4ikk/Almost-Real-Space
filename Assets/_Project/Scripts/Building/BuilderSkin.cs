@@ -32,6 +32,77 @@ namespace Galilego.Building
         /// <summary>Shadow around windows and panels (tints Glow).</summary>
         public static readonly Color Shadow = new Color(0f, 0f, 0f, 0.45f);
 
+        private static Font techFont;
+        private static Font hudNameFont;
+        private static Font hudDetailFont;
+
+        /// <summary>
+        /// Technical face of the hints card — the same OS font as the pause menu
+        /// (Bahnschrift → Segoe UI → Arial, all with Cyrillic). Dynamic: any
+        /// glyph of the labels, including Ø, comes from the OS face itself.
+        /// </summary>
+        private static Font TechFont
+        {
+            get
+            {
+                if (techFont == null)
+                {
+                    techFont = Font.CreateDynamicFontFromOSFont(
+                        new[] { "Bahnschrift", "Segoe UI", "Arial" }, 16);
+                }
+
+                return techFont;
+            }
+        }
+
+        /// <summary>
+        /// Slot-name face: Noto Sans Black (OFL, shipped in Resources/Fonts) —
+        /// weight 900, Cyrillic and Ø included. OS fallbacks are only a safety
+        /// net for a broken import, not the intended look.
+        /// </summary>
+        private static Font HudNameFont
+        {
+            get
+            {
+                if (hudNameFont == null)
+                {
+                    hudNameFont = Resources.Load<Font>("Fonts/NotoSans-Black");
+                    if (hudNameFont == null)
+                    {
+                        hudNameFont = Font.CreateDynamicFontFromOSFont(
+                            new[] { "Noto Sans", "Arial" }, 26);
+                    }
+                }
+
+                return hudNameFont;
+            }
+        }
+
+        /// <summary>Slot-name dimensions: Noto Sans SemiBold — a little thicker than the
+        /// body face, still small and quiet next to the name.</summary>
+        private static Font HudDetailFont
+        {
+            get
+            {
+                if (hudDetailFont == null)
+                {
+                    hudDetailFont = Resources.Load<Font>("Fonts/NotoSans-SemiBold");
+                    if (hudDetailFont == null)
+                    {
+                        hudDetailFont = Resources.Load<Font>("Fonts/NotoSans-Regular");
+                    }
+
+                    if (hudDetailFont == null)
+                    {
+                        hudDetailFont = Font.CreateDynamicFontFromOSFont(
+                            new[] { "Noto Sans", "Arial" }, 18);
+                    }
+                }
+
+                return hudDetailFont;
+            }
+        }
+
         // ─── Frame styles (GUI.Box) ───────────────────────────────────────────
         public static GUIStyle Window { get; private set; }
         public static GUIStyle PanelInner { get; private set; }
@@ -54,6 +125,17 @@ namespace Galilego.Building
         public static GUIStyle DangerHover { get; private set; }
         public static GUIStyle Track { get; private set; }
         public static GUIStyle Glow { get; private set; }
+
+        // ─── Key reference card (the hints panel) ────────────────────────────
+        // A separate material from the inventory: an instrument plate with a
+        // top bevel, fine grain and a tight contact shadow. Keycaps are raised
+        // caps (light top edge, dark bottom lip), targets are outlined tags.
+        public static GUIStyle HintPanel { get; private set; }
+        public static GUIStyle HintPanelHover { get; private set; }
+        public static GUIStyle HintKey { get; private set; }
+        public static GUIStyle HintTag { get; private set; }
+        public static GUIStyle HintClose { get; private set; }
+        public static GUIStyle HintShadow { get; private set; }
 
         // Reference-style inventory: flat grid cells, tabs, search, stat pills.
         public static GUIStyle Cell { get; private set; }
@@ -94,6 +176,18 @@ namespace Galilego.Building
         public static GUIStyle SlotNumber { get; private set; }
         public static GUIStyle CountText { get; private set; }
         public static GUIStyle SearchPlaceholder { get; private set; }
+
+        // Hint card text — technical OS face (Bahnschrift, like the pause menu).
+        public static GUIStyle HintTitle { get; private set; }
+        public static GUIStyle HintSection { get; private set; }
+        public static GUIStyle HintLabel { get; private set; }
+        public static GUIStyle HintKeyText { get; private set; }
+        public static GUIStyle HintTagText { get; private set; }
+        public static GUIStyle HintChipText { get; private set; }
+
+        // Slot-name toast above the hotbar — plain HUD text, no plate.
+        public static GUIStyle HotbarNameText { get; private set; }
+        public static GUIStyle HotbarDetailText { get; private set; }
 
         // ─── Icons ──────────────────────────────────────────────────────────
         public static Texture2D ChevronLeft { get; private set; }
@@ -166,6 +260,21 @@ namespace Galilego.Building
             // part into a hard 1 px line (a grey line above/below every label).
             Glow = Box(MakeGlow(64, 20f, 12f), 20);
 
+            // Hints card: a top-lit instrument plate with fine grain, raised
+            // keycaps and a tight contact shadow (not the soft window glow).
+            HintPanel = Box(HintPlate(64, 9f,
+                C(0.145f, 0.160f, 0.180f, 0.97f), C(0.086f, 0.095f, 0.108f, 0.98f),
+                C(0.40f, 0.43f, 0.47f, 0.50f), C(0.020f, 0.024f, 0.030f, 0.90f), true), 12);
+            HintPanelHover = Box(HintPlate(64, 9f,
+                C(0.180f, 0.196f, 0.218f, 0.98f), C(0.105f, 0.115f, 0.130f, 0.98f),
+                C(0.48f, 0.51f, 0.55f, 0.60f), C(0.020f, 0.024f, 0.030f, 0.90f), true), 12);
+            HintKey = Box(HintPlate(32, 4.5f,
+                C(0.290f, 0.310f, 0.340f, 1f), C(0.168f, 0.182f, 0.202f, 1f),
+                C(0.56f, 0.58f, 0.61f, 0.90f), C(0.055f, 0.062f, 0.072f, 0.95f), false), 6);
+            HintTag = Box(HintRing(24, 5f, C(0.62f, 0.66f, 0.72f, 0.42f)), 6);
+            HintClose = Box(Rounded(24, 6f, C(1f, 1f, 1f, 0.11f), C(1f, 1f, 1f, 0.11f), 0.5f), 6);
+            HintShadow = Box(MakeGlow(64, 8f, 9f), 18);
+
             // Text.
             TitleText = Text(20, TextMain, TextAnchor.MiddleLeft, FontStyle.Bold);
             NameText = Text(17, TextMain, TextAnchor.MiddleLeft, FontStyle.Bold);
@@ -202,6 +311,25 @@ namespace Galilego.Building
             SlotNumber = Text(19, Color.white, TextAnchor.UpperCenter, FontStyle.Bold);
             CountText = Text(24, Color.white, TextAnchor.LowerRight, FontStyle.Bold);
             SearchPlaceholder = Text(17, TextMuted, TextAnchor.MiddleLeft, FontStyle.Italic);
+
+            // Hint card: hierarchy is title (accent) → sections (muted caps) →
+            // labels (bright) → key legends (bold). The face is technical, so
+            // keys read like legends stamped on caps.
+            HintTitle = Tech(12, new Color(1f, 0.66f, 0.30f, 1f), TextAnchor.MiddleLeft, FontStyle.Bold);
+            HintSection = Tech(11, new Color(0.60f, 0.64f, 0.69f, 1f), TextAnchor.MiddleLeft, FontStyle.Normal);
+            HintLabel = Tech(15, new Color(0.91f, 0.93f, 0.95f, 1f), TextAnchor.MiddleLeft, FontStyle.Normal);
+            HintKeyText = Tech(12, new Color(0.93f, 0.94f, 0.96f, 1f), TextAnchor.MiddleCenter, FontStyle.Bold);
+            HintTagText = Tech(11, new Color(0.70f, 0.74f, 0.79f, 1f), TextAnchor.MiddleCenter, FontStyle.Normal);
+            HintChipText = Tech(12, new Color(0.91f, 0.93f, 0.95f, 1f), TextAnchor.MiddleLeft, FontStyle.Normal);
+
+            // Slot-name toast: Noto Sans Black 900, a little smaller than the
+            // first pass (23 px) so the line sits under the hotbar instead of
+            // over it. The dimensions are Noto Sans SemiBold: a bit thicker,
+            // still small and quiet.
+            HotbarNameText = Text(20, Color.white, TextAnchor.MiddleLeft, FontStyle.Normal);
+            HotbarNameText.font = HudNameFont;
+            HotbarDetailText = Text(15, new Color(0.73f, 0.76f, 0.80f, 1f), TextAnchor.MiddleLeft, FontStyle.Normal);
+            HotbarDetailText.font = HudDetailFont;
 
             // Text field: transparent background, the SearchBox frame is drawn under it.
             SearchField = new GUIStyle(GUI.skin.textField)
@@ -278,6 +406,14 @@ namespace Galilego.Building
             return style;
         }
 
+        /// <summary>Text style on the technical face (hints card).</summary>
+        private static GUIStyle Tech(int size, Color color, TextAnchor anchor, FontStyle fontStyle)
+        {
+            GUIStyle style = Text(size, color, anchor, fontStyle);
+            style.font = TechFont;
+            return style;
+        }
+
         // ─── Textures ────────────────────────────────────────────────────────
 
         private static Texture2D Make(int size, Color[] pixels)
@@ -346,6 +482,79 @@ namespace Galilego.Building
             }
 
             return Make(size, pixels);
+        }
+
+        /// <summary>
+        /// Hints plate: vertical light from above (lighter top edge, dark bottom
+        /// lip), fine grain so the surface is not a flat fill. The grain is
+        /// stretched with the 9-slice centre, which is why it stays at ~1 %.
+        /// </summary>
+        private static Texture2D HintPlate(int size, float radius, Color top, Color bottom,
+            Color edgeTop, Color edgeBottom, bool grain)
+        {
+            float half = size * 0.5f;
+            var pixels = new Color[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                float v = (y + 0.5f) / size;
+                Color fill = Color.Lerp(bottom, top, v);
+                Color edge = Color.Lerp(edgeBottom, edgeTop, v);
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = x + 0.5f - half;
+                    float dy = y + 0.5f - half;
+                    float d = RoundedBox(dx, dy, half, half, radius);
+                    float coverage = Mathf.Clamp01(0.5f - d);
+                    float inner = Mathf.Clamp01(0.5f - (d + 1.1f));
+                    Color color = Color.Lerp(edge, fill, inner);
+                    if (grain)
+                    {
+                        float n = (Grain(x, y) - 0.5f) * 0.022f;
+                        color.r = Mathf.Clamp01(color.r + n);
+                        color.g = Mathf.Clamp01(color.g + n);
+                        color.b = Mathf.Clamp01(color.b + n);
+                    }
+
+                    color.a *= coverage;
+                    pixels[(y * size) + x] = color;
+                }
+            }
+
+            return Make(size, pixels);
+        }
+
+        /// <summary>Outlined rounded tag: 1 px edge, transparent middle (9-slice).</summary>
+        private static Texture2D HintRing(int size, float radius, Color edge)
+        {
+            float half = size * 0.5f;
+            var pixels = new Color[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = x + 0.5f - half;
+                    float dy = y + 0.5f - half;
+                    float d = RoundedBox(dx, dy, half, half, radius);
+                    float coverage = Mathf.Clamp01(0.5f - d);
+                    float inner = Mathf.Clamp01(0.5f - (d + 1f));
+                    Color color = edge;
+                    color.a *= Mathf.Clamp01(coverage - inner);
+                    pixels[(y * size) + x] = color;
+                }
+            }
+
+            return Make(size, pixels);
+        }
+
+        /// <summary>Deterministic per-texel noise in [0,1] for the plate grain.</summary>
+        private static float Grain(int x, int y)
+        {
+            unchecked
+            {
+                uint h = (uint)((x * 374761393) + (y * 668265263));
+                h = (h ^ (h >> 13)) * 1274126177u;
+                return ((h ^ (h >> 16)) & 0xFFFFu) / 65535f;
+            }
         }
 
         /// <summary>Vignette for the preview window: soft darkening towards the edges.</summary>
