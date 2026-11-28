@@ -77,7 +77,8 @@ namespace Galilego.Universe
             double snowSlopeTan, double maskStrength,
             double colorDetail = 0d, double detailStrength = 0d,
             double latitudeRadians = 0d, double rockHeightMin = 0d,
-            double beachHeightMeters = 0d, double polarIce = 0d)
+            double beachHeightMeters = 0d, double polarIce = 0d,
+            double rockHeightFade = 0.12d)
         {
             if (rockSlopeTan <= 0d && snowSlopeTan <= 0d && maskStrength == 0d
                 && detailStrength == 0d && beachHeightMeters <= 0d && polarIce <= 0d)
@@ -94,13 +95,14 @@ namespace Galilego.Universe
             double beachWeight = SandWeight(height - seaLevel, beachHeightMeters);
             bool isBeach = !isSea && beachWeight > 0d;
 
-            // Normalized height t as in the shader (mask shifts the thresholds):
-            // used both to keep mottling off the beach and for the rock-override
-            // height threshold (rock only on tall mountains).
+            // Normalized height t as in the shader (mask shifts the thresholds),
+            // ramped in above the beach exactly like the shader's albedoHeight:
+            // near the sea the wobble is zero, so the crowded bands do not move.
+            double jitterRamp = Clamp01((height - seaLevel) / System.Math.Max(1d, amplitude * 0.12d));
             double tMasked = (height - seaLevel) / System.Math.Max(1d, amplitude);
             if (maskOn)
             {
-                tMasked += colorMask * maskStrength;
+                tMasked += colorMask * maskStrength * jitterRamp;
             }
 
             if (tMasked < 0d)
@@ -127,19 +129,30 @@ namespace Galilego.Universe
             bool snowBand = !isSea && IsSnowBand(height, seaLevel, amplitude);
 
             // Rock only on steep AND sufficiently high slopes (tall mountains).
-            // The height threshold cuts off the beach, dunes and lowlands.
-            if (!isSea && !isBeach && rockSlopeTan > 0d && slopeTan >= rockSlopeTan
-                && (rockHeightMin <= 0d || tMasked >= rockHeightMin))
+            // The height threshold cuts off the beach, dunes and lowlands, and it is
+            // a RAMP (rockHeightFade), never a step: a hard `t >= min` comparison
+            // painted a razor-straight contour line at that altitude across every
+            // ridge, which is not what a rock/tree line looks like. Mirrors the
+            // shader's `gate`.
+            if (!isSea && !isBeach && rockSlopeTan > 0d && slopeTan >= rockSlopeTan)
             {
+                double gate = rockHeightMin > 0d
+                    ? Smoothstep01((tMasked - rockHeightMin) / System.Math.Max(1e-3d, rockHeightFade))
+                    : 1d;
                 double w = (slopeTan - rockSlopeTan) / System.Math.Max(1e-9d, rockWidth);
                 w = System.Math.Min(1d, w);
                 w = w * w * (3d - (2d * w));
+                w *= gate;
                 c = w >= 1d ? Rock : Color.Lerp(c, Rock, (float)w);
             }
 
-            if (snowBand && snowSlopeTan > 0d && slopeTan > snowSlopeTan)
+            // Bare rock through the snow band on steep faces — a fade, not a switch
+            // (the hard cut drew the same kind of level line at the snow line).
+            if (snowBand && snowSlopeTan > 0d)
             {
-                c = Rock;
+                double bareRock = Smoothstep01((tMasked - 0.55d) / 0.05d)
+                    * Smoothstep01((slopeTan - snowSlopeTan) / ((snowSlopeTan * 0.25d) + 1e-6d));
+                c = Color.Lerp(c, Rock, (float)bareRock);
             }
 
             // Polar ice LAST: it covers rock, snow bands and mottling alike.
@@ -190,7 +203,11 @@ namespace Galilego.Universe
             double t = (height - seaLevel) / System.Math.Max(1d, amplitude);
             if (maskOn)
             {
-                t += mask * maskStrength;
+                // Same ramp as HeightColorEx / the shader's albedoHeight: the mask
+                // wobbles the bands with full strength on mountains and not at all at
+                // the waterline, where the beach and the sea test live.
+                double ramp = Clamp01((height - seaLevel) / System.Math.Max(1d, amplitude * 0.12d));
+                t += mask * maskStrength * ramp;
             }
 
             if (t < 0d)

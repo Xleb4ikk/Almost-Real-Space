@@ -217,6 +217,7 @@ Slider("Profile.ContinentDepth", 0f, 1.5f);
                 Slider("Profile.ColorRockSlopeTan", 0f, 3f);
                 Slider("Profile.ColorRockSlopeWidth", 0f, 1f);
                 Slider("Profile.ColorRockHeightMin", 0f, 1f);
+                Slider("Profile.ColorRockHeightFade", 0f, 0.5f);
                 Slider("Profile.ColorSnowSlopeTan", 0f, 3f);
                 Field("Profile.ColorNoiseFrequency");
                 Field("Profile.ColorNoiseOctaves");

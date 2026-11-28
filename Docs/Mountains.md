@@ -258,6 +258,41 @@ to carry relief. Close up (below ~1 km) the photos are unchanged.
 **875 m** per vertex and Metus from **1.2 km** to **304 m**. This is what
 removed the long straight LOD-junction seams from the 200 km Metus view.
 
+## Colour bands are not level lines
+
+Every colour rule in `PlanetSurface.shader` is keyed to height, and at altitude
+a constant-height line **is** a straight, level seam across a ridge. The player
+saw exactly that: green lowland up to a razor edge, rock above it, and the edge
+ran horizontally across mountains at different distances.
+
+Two things caused it, both fixed in the shader **and** in its CPU mirror
+(`TerrainPalette.HeightColorEx`, used by the chunk paint and the surface
+preview — the two must agree or the paint and the pixels drift apart):
+
+1. **The rock gate was a step.** `t >= ColorRockHeightMin` switched the rock
+   override on at one altitude (Terra: `0.40 × 13 662 m = 5.46 km`) with full
+   strength on every slope steeper than `ColorRockSlopeTan`. The palette curve
+   had a hard jump `#172209 → #2C241B` between 5.4 and 5.6 km. It is now a ramp
+   over the new profile field `ColorRockHeightFade` (0.12 → 1.6 km on Terra,
+   0.03 on Metus), multiplied into the slope weight. The bare-rock-through-snow
+   rule (`snowT >= 0.55`) got the same treatment instead of a hard `c = Rock`.
+2. **The height that the bands read carried no noise at distance.** The
+   per-vertex colour mask is faded out by `vertexDetail = 1 − macroAlbedoLod`,
+   so on the horizon — where the line was most visible — the bands were pure
+   altitude contours. `Frag` now renders `albedoHeight = raw + mask · strength ·
+   amplitude · ramp` for the colour bands only: the RAW (unfaded) mask, ramped in
+   above the beach so the sand and the sea test keep using the real height. The
+   mask's wavelength is hundreds of km, so the tree/rock line wobbles on a
+   mountain scale; it is not per-pixel fuzz.
+
+`_TerrainRockHeightFade` is pushed by `ApplyTerrainGlobals` and is part of
+`TerrainColorState`, so a slider change in the inspector re-uploads the globals
+without rebuilding chunks.
+
+Re-check recipe: `AgentScripts/BandShot.cs` (`Place` → body, lat, lon, altitude,
+azimuth, pitch) plus `AgentScripts/PaletteCurve.cs` (`Run` → body, slopeTan),
+which prints the palette curve as a table — a step there is a line on screen.
+
 **Result, in Play:**
 
 | Shot | What it shows |

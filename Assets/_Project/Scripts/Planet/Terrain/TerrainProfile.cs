@@ -305,6 +305,10 @@ namespace Galilego.Universe
         [Tooltip("Мин. нормированная высота для скалы: камни только на крупных горах. 0 = без порога.")]
         public double ColorRockHeightMin = 0d;
 
+        [Tooltip("Ширина размытия нижней границы скалы (единицы t). Граница — не линия уровня: " +
+                 "скала проявляется плавно. 0 = ступенька (старое поведение).")]
+        public double ColorRockHeightFade = 0.12d;
+
         [Tooltip("Макс. склон для снега в tan (круче — скала). 0 = выключен.")]
         public double ColorSnowSlopeTan = 0d;
 
@@ -510,6 +514,7 @@ namespace Galilego.Universe
                 ColorRockSlopeTan = 0.6d,
                 ColorRockSlopeWidth = 0.15d,
                 ColorRockHeightMin = 0.4d,
+                ColorRockHeightFade = 0.12d,
                 ColorSnowSlopeTan = 0.5d,
                 ColorNoiseFrequency = 25d,
                 ColorNoiseOctaves = 4,

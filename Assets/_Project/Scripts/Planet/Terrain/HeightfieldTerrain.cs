@@ -323,6 +323,14 @@ namespace Galilego.Universe
         /// </summary>
         public double ColorRockHeightMin = 0d;
 
+        /// <summary>
+        /// Width (in normalized height t) of the fade below rock's height gate. The
+        /// gate is a ramp, not a switch: a hard `t ≥ min` comparison drew a
+        /// razor-straight contour line across every ridge crest at that altitude.
+        /// 0 = hard step (legacy).
+        /// </summary>
+        public double ColorRockHeightFade = 0.12d;
+
         /// <summary>Max slope for snow (tan): steeper — rock instead of snow. ≤0 = off
         /// (legacy: snow by height only). Guard symmetric with rock: at 0 the
         /// "slope ≤ 0" condition would pass almost nowhere.</summary>
@@ -491,6 +499,7 @@ namespace Galilego.Universe
             ColorRockSlopeTan = profile.ColorRockSlopeTan;
             ColorRockSlopeWidth = profile.ColorRockSlopeWidth;
             ColorRockHeightMin = profile.ColorRockHeightMin;
+            ColorRockHeightFade = profile.ColorRockHeightFade;
             ColorSnowSlopeTan = profile.ColorSnowSlopeTan;
             ColorNoiseFrequency = profile.ColorNoiseFrequency;
             ColorNoiseOctaves = profile.ColorNoiseOctaves;

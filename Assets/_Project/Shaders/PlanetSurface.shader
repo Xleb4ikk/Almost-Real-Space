@@ -67,6 +67,7 @@ Shader "Galilego/PlanetSurface"
             float _TerrainRockSlopeTan;
             float _TerrainRockSlopeWidth;
             float _TerrainRockHeightMin;
+            float _TerrainRockHeightFade;
             float _TerrainSnowSlopeTan;
             float _ColorNoiseFrequency;
             float _ColorNoiseOctaves;
@@ -365,11 +366,10 @@ Shader "Galilego/PlanetSurface"
                 float height = max(raw, sea);
                 float aboveSea = height - sea;
                 float t = aboveSea / max(1.0, amp);
+                // The height banding noise is already inside `raw` (albedoHeight in
+                // Frag), so t must NOT add the mask again — that double-counted the
+                // colour noise and made the bands jump twice as far as the CPU paint.
                 bool maskOn = _ColorNoiseStrength != 0.0;
-                if (maskOn)
-                {
-                    t += mask * _ColorNoiseStrength;
-                }
 
                 t = max(t, 0.0);
 
@@ -452,19 +452,33 @@ Shader "Galilego/PlanetSurface"
                 // Rock override: rock only on steep AND sufficiently high slopes
                 // (large mountains). The height threshold excludes beach, dunes and
                 // lowlands where rock should not appear.
-                if (_TerrainRockSlopeTan > 0.0 && slopeTan >= _TerrainRockSlopeTan
-                    && t >= _TerrainRockHeightMin && !isBeach)
+                //
+                // The gate is a RAMP, not a switch. A hard `t >= min` comparison used
+                // to paint the whole mountain above that altitude in rock and left the
+                // green below it, so every ridge carried a razor-straight contour line
+                // at exactly that height ("текстуры гор переключаются линией"). A real
+                // rock/tree line is ragged: the caller passes a height whose bands are
+                // already wobbled by the vertex colour mask, and this fade makes the
+                // crossing a gradient even where the mask is flat.
+                if (_TerrainRockSlopeTan > 0.0 && slopeTan >= _TerrainRockSlopeTan && !isBeach)
                 {
+                    float gate = _TerrainRockHeightMin > 0.0
+                        ? smoothstep(_TerrainRockHeightMin,
+                            _TerrainRockHeightMin + max(_TerrainRockHeightFade, 1e-3), t)
+                        : 1.0;
                     float w = min(1.0, (slopeTan - _TerrainRockSlopeTan) / max(1e-9, _TerrainRockSlopeWidth));
                     w = w * w * (3.0 - (2.0 * w));
-                    c = lerp(c, _ColRock.rgb, w);
+                    c = lerp(c, _ColRock.rgb, w * gate);
                 }
 
-                // Snow band on steep slopes — rock instead of snow.
+                // Snow band on steep slopes — bare rock instead of snow, as a fade:
+                // the hard switch drew the same kind of level line at the snow line.
                 float snowT = (height - sea) / max(1.0, amp);
-                if (snowT >= 0.55 && _TerrainSnowSlopeTan > 0.0 && slopeTan > _TerrainSnowSlopeTan)
+                if (_TerrainSnowSlopeTan > 0.0)
                 {
-                    c = _ColRock.rgb;
+                    float bareRock = smoothstep(0.55, 0.60, snowT)
+                        * smoothstep(_TerrainSnowSlopeTan, (_TerrainSnowSlopeTan * 1.25) + 1e-6, slopeTan);
+                    c = lerp(c, _ColRock.rgb, bareRock);
                 }
 
                 return c;
@@ -624,6 +638,25 @@ Shader "Galilego/PlanetSurface"
                 float slopeTan = SlopeTanFromCos(slopeCos);
                 float lat01 = saturate(abs(asin(clamp(dir.z, -1.0, 1.0))) / 1.5707963267948966);
 
+                // ---- Height banding with a ragged edge -------------------------------
+                // Every colour band in this shader is a function of height: the biome
+                // → rock → snow palette, the low/mid/high photo sets and the rock
+                // gate. Fed the raw height they all switch on perfect contours, and at
+                // altitude a constant-height line IS a straight, level seam across a
+                // ridge — the reported "mountain textures change on a line, it looks
+                // fake". The height that the COLOUR bands read is therefore shifted by
+                // the per-vertex colour mask (the same low-frequency noise the biome
+                // paint uses: hundreds of km of wavelength, so this is a large, soft
+                // wobble of the tree/rock line, not per-pixel fuzz). It is ramped in
+                // above the beach so the coastline and the sand stay exactly where the
+                // geometry put them, and it uses the RAW mask, not the faded one, so
+                // the wobble survives at distance — where the straight line was most
+                // visible and the interpolated mask is the only noise left.
+                float aboveSeaRaw = max(raw - _TerrainSeaLevel, 0.0);
+                float bandRamp = saturate(aboveSeaRaw / max(1.0, _TerrainAmplitude * 0.12));
+                float albedoHeight = raw
+                    + (input.extra.z * _ColorNoiseStrength * _TerrainAmplitude * bandRamp);
+
                 // Local up and solar elevation are needed by BOTH the micro-normal
                 // and the photometry. At a grazing sun a 1 cm facet can flip from
                 // lit to black, and a normal map that is correct at noon turns the
@@ -668,7 +701,7 @@ Shader "Galilego/PlanetSurface"
                     TerrainDetailUVs(input.positionWS, duvX, duvY, duvZ);
                     if (regolithDetail)
                     {
-                        detailSample = TerrainDetailSample(raw, slopeTan, dTri, duvX, duvY, duvZ);
+                        detailSample = TerrainDetailSample(albedoHeight, slopeTan, dTri, duvX, duvY, duvZ);
                     }
 
                     if (detailNormalOn && _TerrainDetailNormalStrength > 0.0)
@@ -967,7 +1000,7 @@ Shader "Galilego/PlanetSurface"
 
                 detail *= vertexDetail;
 
-                float3 albedo = TerrainAlbedo(raw, mask, detail, slopeTan, lat01);
+                float3 albedo = TerrainAlbedo(albedoHeight, mask, detail, slopeTan, lat01);
 
                 // Terrain textures instead of procedural albedo —
                 // land only: the sea stays procedural/water.
@@ -1012,7 +1045,7 @@ Shader "Galilego/PlanetSurface"
                 else if (detailOn)
                 {
                     float3 normalObject = normalize(TransformWorldToObjectNormal(normal));
-                    float3 texAlbedo = TerrainTextureAlbedo(input.positionWS, raw, slopeTan, normalObject, albedo);
+                    float3 texAlbedo = TerrainTextureAlbedo(input.positionWS, albedoHeight, slopeTan, normalObject, albedo);
                     albedo = lerp(albedo, texAlbedo, textureFade);
                 }
 

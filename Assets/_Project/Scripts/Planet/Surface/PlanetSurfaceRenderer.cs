@@ -1755,6 +1755,7 @@ namespace Galilego.Universe
             public double RockSlopeTan;
             public double RockSlopeWidth;
             public double RockHeightMin;
+            public double RockHeightFade;
             public double SnowSlopeTan;
             public double NoiseFrequency;
             public int NoiseOctaves;
@@ -1775,6 +1776,7 @@ namespace Galilego.Universe
                 RockSlopeTan = terrain.ColorRockSlopeTan,
                 RockSlopeWidth = terrain.ColorRockSlopeWidth,
                 RockHeightMin = terrain.ColorRockHeightMin,
+                RockHeightFade = terrain.ColorRockHeightFade,
                 SnowSlopeTan = terrain.ColorSnowSlopeTan,
                 NoiseFrequency = terrain.ColorNoiseFrequency,
                 NoiseOctaves = terrain.ColorNoiseOctaves,
@@ -1792,6 +1794,7 @@ namespace Galilego.Universe
                 && a.RockSlopeTan == b.RockSlopeTan
                 && a.RockSlopeWidth == b.RockSlopeWidth
                 && a.RockHeightMin == b.RockHeightMin
+                && a.RockHeightFade == b.RockHeightFade
                 && a.SnowSlopeTan == b.SnowSlopeTan
                 && a.NoiseFrequency == b.NoiseFrequency
                 && a.NoiseOctaves == b.NoiseOctaves
@@ -7869,6 +7872,7 @@ namespace Galilego.Universe
             Shader.SetGlobalFloat("_TerrainRockSlopeTan", (float)terrain.ColorRockSlopeTan);
             Shader.SetGlobalFloat("_TerrainRockSlopeWidth", (float)terrain.ColorRockSlopeWidth);
             Shader.SetGlobalFloat("_TerrainRockHeightMin", (float)terrain.ColorRockHeightMin);
+            Shader.SetGlobalFloat("_TerrainRockHeightFade", (float)terrain.ColorRockHeightFade);
             Shader.SetGlobalFloat("_TerrainSnowSlopeTan", (float)terrain.ColorSnowSlopeTan);
             Shader.SetGlobalFloat("_ColorNoiseFrequency", (float)terrain.ColorNoiseFrequency);
             Shader.SetGlobalFloat("_ColorNoiseOctaves", terrain.ColorNoiseOctaves);

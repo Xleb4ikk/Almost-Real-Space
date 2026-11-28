@@ -332,7 +332,8 @@ namespace Galilego.Universe
                 terrain.ColorRockSlopeTan, terrain.ColorRockSlopeWidth,
                 terrain.ColorSnowSlopeTan, terrain.ColorNoiseStrength,
                 detail, terrain.ColorDetailStrength, latitudeRadians,
-                terrain.ColorRockHeightMin, terrain.BeachHeightMeters, polarIce);
+                terrain.ColorRockHeightMin, terrain.BeachHeightMeters, polarIce,
+                terrain.ColorRockHeightFade);
 
             // Underwater ground is tinted blue, otherwise the ocean is
             // indistinguishable from land. The threshold is the same SeaEpsilon

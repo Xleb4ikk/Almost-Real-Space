@@ -84,6 +84,7 @@ MonoBehaviour:
     ColorRockSlopeTan: 0.45
     ColorRockSlopeWidth: 0.15
     ColorRockHeightMin: 0.05
+    ColorRockHeightFade: 0.03
     ColorSnowSlopeTan: 0
     ColorNoiseFrequency: 4
     ColorNoiseOctaves: 3
