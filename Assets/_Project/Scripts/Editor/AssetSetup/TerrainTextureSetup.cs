@@ -56,6 +56,15 @@ namespace Galilego.Universe.EditorTools
                     continue;
                 }
 
+                // Mars-like bodies are not airless and not Earth: they own their
+                // palette. Without this the auto-setup stamped the Earth grass photo
+                // set onto MarsLike_Metus (the VCS diff showed the five Earth GUIDs
+                // on a profile that had null textures before), so Mars grew a lawn.
+                if (asset.Profile.Martian.Enabled != 0)
+                {
+                    continue;
+                }
+
                 asset.Profile.TextureLow = low;
                 asset.Profile.TextureMid = mid;
                 asset.Profile.TextureHigh = high;
