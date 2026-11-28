@@ -126,7 +126,10 @@ namespace Galilego.Building
             Window = Box(Rounded(48, 16f, C(0.105f, 0.112f, 0.120f, 0.95f), C(0.060f, 0.064f, 0.070f, 1f), 1.2f), 20);
             PanelInner = Box(Rounded(32, 10f, C(0.125f, 0.132f, 0.140f, 1f), C(0.090f, 0.096f, 0.102f, 1f), 1.0f), 12);
             Plate = Box(Rounded(40, 14f, C(0.120f, 0.128f, 0.136f, 0.95f), C(0.070f, 0.075f, 0.080f, 1f), 1.2f), 16);
-            Pill = Box(Rounded(40, 14f, C(0.150f, 0.158f, 0.168f, 0.96f), C(0.085f, 0.090f, 0.096f, 1f), 1.2f), 16);
+            // Pill border = the corner radius (14): pills are drawn 28–34 px tall,
+            // and a 16 px border needs 32 px, so the shortest ones squeezed their
+            // top/bottom slices into a seam across the middle.
+            Pill = Box(Rounded(40, 14f, C(0.150f, 0.158f, 0.168f, 0.96f), C(0.085f, 0.090f, 0.096f, 1f), 1.2f), 14);
             Viewport = Box(Rounded(48, 14f, C(0.168f, 0.176f, 0.186f, 1f), C(0.110f, 0.116f, 0.122f, 1f), 1.2f), 16);
 
             // Hotbar slots: separate dark squares; the selected one gets a white outline.
@@ -157,7 +160,11 @@ namespace Galilego.Building
             Danger = Box(Rounded(32, 9f, C(0.380f, 0.200f, 0.200f, 1f), C(0.540f, 0.290f, 0.290f, 1f), 1.2f), 11);
             DangerHover = Box(Rounded(32, 9f, C(0.500f, 0.265f, 0.265f, 1f), C(0.740f, 0.360f, 0.360f, 1f), 1.5f), 11);
             Track = Box(Rounded(16, 5f, C(0.100f, 0.105f, 0.110f, 1f), C(0.070f, 0.074f, 0.078f, 1f), 1f), 6);
-            Glow = Box(MakeGlow(64, 20f, 12f), 30);
+            // Border = the fade width (20), not the whole 30 px of the solid box:
+            // pills are 34 px tall and their glow rect is only ~54 px, so a 30 px
+            // border made the top/bottom slices overlap and squeeze their solid
+            // part into a hard 1 px line (a grey line above/below every label).
+            Glow = Box(MakeGlow(64, 20f, 12f), 20);
 
             // Text.
             TitleText = Text(20, TextMain, TextAnchor.MiddleLeft, FontStyle.Bold);
@@ -312,13 +319,18 @@ namespace Galilego.Building
 
         /// <summary>
         /// Soft shadow/glow: alpha 1 inside the "box", fading exponentially to
-        /// zero at the texture edge. Drawn on a rect inflated by inset, tinted
-        /// via GUI.color.
+        /// zero. Drawn on a rect inflated by inset, tinted via GUI.color.
+        ///
+        /// The alpha must be exactly 0 on the last texel: a 9-slice draws the
+        /// border rows as a hard edge, so a texture that ends at 6 % leaves a
+        /// grey rectangle around the element (over a bright surface — the
+        /// "grey lines" above and below the builder's summary pill).
         /// </summary>
         private static Texture2D MakeGlow(int size, float inset, float falloff)
         {
             float half = size * 0.5f;
             float boxHalf = half - inset;
+            float aEdge = Mathf.Exp(-((inset - 1f) / falloff) * 1.6f);
             var pixels = new Color[size * size];
             for (int y = 0; y < size; y++)
             {
@@ -328,7 +340,7 @@ namespace Galilego.Building
                     float dy = y + 0.5f - half;
                     float d = RoundedBox(dx, dy, boxHalf, boxHalf, 12f);
                     float a = d <= 0f ? 1f : Mathf.Exp(-d / falloff * 1.6f);
-                    a = Mathf.Clamp01((a - 0.015f) / 0.985f);
+                    a = Mathf.Clamp01((a - aEdge) / (1f - aEdge));
                     pixels[(y * size) + x] = new Color(1f, 1f, 1f, a);
                 }
             }
