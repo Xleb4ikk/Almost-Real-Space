@@ -135,6 +135,9 @@ namespace Galilego.Tablet
         /// <summary>The hatch is open (or opening): the button says "close".</summary>
         public bool HatchOpen;
 
+        /// <summary>Маркер центра масс включён (кнопка «ЦМ» в панели УПРАВЛЕНИЕ).</summary>
+        public bool CenterOfMassVisible;
+
         // ── Mass / thrust / ΔV ───────────────────────────────────────────
         public double CurrentMassKg;
         public double ThrustN;
@@ -182,6 +185,9 @@ namespace Galilego.Tablet
 
         /// <summary>Crew capsule hatch: open (true) or close (false), animated.</summary>
         void SetHatchOpen(bool open);
+
+        /// <summary>Маркер центра масс: показать (true) или скрыть (false).</summary>
+        void SetCenterOfMassVisible(bool on);
     }
 
     /// <summary>
@@ -202,5 +208,6 @@ namespace Galilego.Tablet
         public virtual void SetEnginesEnabled(bool on) { }
         public virtual void RequestStage() { }
         public virtual void SetHatchOpen(bool open) { }
+        public virtual void SetCenterOfMassVisible(bool on) { }
     }
 }

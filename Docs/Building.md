@@ -113,3 +113,33 @@ The feedback state is readable from code as `SpacecraftBuilder.Aim`
 (`Visible/Connected/Valid/Fitted/CanFit/Name/TargetName/Diameter/NodeDiameter/
 Reason`), which is also the easiest way to assert the interaction in a
 play-mode probe.
+
+## Center-of-mass marker (`CenterOfMassMarker`)
+
+`ЦМ` chip beside the build summary, `ЦМ` button on the ship tablet
+(`УПРАВЛЕНИЕ`, next to `ЛЮК`), or the rebindable key `C` toggle
+`Galilego.Universe.CenterOfMassMarker`: a crisp sight at the point (dot + thin
+ring + four ticks, drawn procedurally with screen-derivative anti-aliasing) plus
+a 3D ring in the plane perpendicular to the rocket and three axes through the
+point. Everything is additive with `ZTest Always`
+(`Resources/ComMarker.shader`), so the hull never hides it; the dot is
+deliberately dimmer than the ring so it reads as a marker, not a flash.
+
+The point is the **real** centre of mass, not the model centre:
+
+* build mode — mass-weighted part centres from the draft (`Pivot + Rotation ·
+  (Center + PhysicsCenterLocal)`, mass from `PartMetrics`);
+* contact zone — `ContactZoneProxy.TryGetShipCenterOfMassWorld`: live PhysX
+  `worldCenterOfMass` of the **root island** bodies, so a jettisoned stage or a
+  piece that broke off does not drag the point away;
+* free flight — `Ship.Position`, which is the COM there; the reticle rotation is
+  the vessel root's rotation, which is the ship attitude.
+
+The reticle is built once in unit radius and only scaled
+(`R = hull radius at the COM's height + 0.12 m`, clamped 0.35…6 m): the ring
+hugs the section it marks instead of the widest part of the whole craft, so a
+wide capsule or a bell nozzle does not inflate it. Adding parts never rebuilds a
+mesh. Verified numerically: in the zone the marker equals the proxy COM to the
+millimetre, in free flight it equals `FloatingOrigin.ToRender(Ship.Position)`
+exactly.
+

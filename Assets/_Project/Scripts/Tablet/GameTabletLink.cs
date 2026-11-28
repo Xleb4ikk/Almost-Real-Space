@@ -150,6 +150,11 @@ namespace Galilego.Tablet
             }
         }
 
+        public override void SetCenterOfMassVisible(bool on)
+        {
+            Galilego.Universe.CenterOfMassMarker.SetVisible(on);
+        }
+
         /// <summary>
         /// The placed capsule's OrionCrewModule. The build-mode preview also clones
         /// the model (with its animator), so the draft is the source of truth; the
@@ -255,6 +260,7 @@ namespace Galilego.Tablet
             OrionCrewModule module = FindHatch();
             t.HatchAvailable = module != null && module.HatchAvailable;
             t.HatchOpen = module != null && module.HatchOpen;
+            t.CenterOfMassVisible = Galilego.Universe.CenterOfMassMarker.Visible;
 
             OrbitingBody body = ResolveBody(t);
             if (ship == null || body == null)

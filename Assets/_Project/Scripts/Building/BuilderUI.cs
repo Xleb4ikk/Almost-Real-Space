@@ -1299,7 +1299,8 @@ namespace Galilego.Building
                 new[] { "Ctrl" },
                 new[] { "X", "Z" },
                 new[] { "ПКМ" },
-                new[] { "H" }
+                new[] { "H" },
+                new[] { "C" }
             };
             string[] labels =
             {
@@ -1315,7 +1316,8 @@ namespace Galilego.Building
                 "Курсор (удерж.)",
                 "РСУ: блоков в кольце",
                 "Пустой рукой: лайнер",
-                "Скрыть подсказки"
+                "Скрыть подсказки",
+                "Точка центра масс"
             };
 
             const float rowH = 26f;
@@ -1433,6 +1435,38 @@ namespace Galilego.Building
             SetColor(Color.white);
             GUI.Box(rect, GUIContent.none, BuilderSkin.Pill);
             GUI.Label(rect, text, BuilderSkin.PillText);
+
+            DrawComChip(rect.xMax + 10f, rect.y, rect.height);
+        }
+
+        /// <summary>
+        /// Кнопка-чип «ЦМ» у сводки: включает маркер центра масс (та же кнопка,
+        /// что и на планшете, и клавиша C). Жмётся при свободном курсоре —
+        /// в инвентаре или с зажатым Ctrl; клавиша работает всегда.
+        /// </summary>
+        private void DrawComChip(float x, float y, float h)
+        {
+            bool on = CenterOfMassMarker.Visible;
+            string text = on ? "ЦМ · ВКЛ" : "ЦМ · ВЫКЛ";
+            Vector2 size = BuilderSkin.PillText.CalcSize(new GUIContent(text));
+            var rect = new Rect(x, y, size.x + 34f, h);
+
+            Event e = Event.current;
+            bool interactive = Cursor.lockState != CursorLockMode.Locked;
+            bool hover = interactive && rect.Contains(e.mousePosition);
+
+            SetColor(BuilderSkin.Shadow);
+            GUI.Box(Expand(rect, 10f), GUIContent.none, BuilderSkin.Glow);
+            SetColor(Color.white);
+            GUI.Box(rect, GUIContent.none,
+                on ? BuilderSkin.StepActive : (hover ? BuilderSkin.SlotHover : BuilderSkin.Pill));
+            GUI.Label(rect, text, BuilderSkin.PillText);
+
+            if (interactive && e.type == EventType.MouseDown && e.button == 0 && rect.Contains(e.mousePosition))
+            {
+                CenterOfMassMarker.Toggle();
+                e.Use();
+            }
         }
 
         private void DrawRHold(string caption)

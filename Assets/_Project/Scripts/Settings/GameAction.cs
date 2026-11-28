@@ -30,6 +30,9 @@ namespace Galilego.Universe
 
         // Fairings
         BuildFairingFinish, FairingJettison,
+
+        // View. Новые действия добавляются В КОНЕЦ: порядок enum — индекс таблицы.
+        CenterOfMass,
     }
 
     internal enum ActionGroup { Foot, Flight, Engines, Time, Build }
@@ -103,6 +106,7 @@ namespace Galilego.Universe
             Add(GameAction.Sas, "Стабилизация (SAS)", gS, S, KeyCode.T);
             Add(GameAction.Rcs, "РСУ вкл/выкл", gS, S, KeyCode.G);
             Add(GameAction.Stage, "Ступень (зажигание / разделение)", gS, S, KeyCode.Space);
+            Add(GameAction.CenterOfMass, "Центр масс: показать/скрыть", gS, F | S | B, KeyCode.C);
 
             for (int i = 0; i < 8; i++)
             {

@@ -671,6 +671,44 @@ namespace Galilego.Simulation.ContactZone
             velocity = CenterOfMassVelocityLocal;
         }
 
+        /// <summary>
+        /// Center of mass of the ship's ROOT island in world (render) space, weighted
+        /// by the live PhysX body masses. Debris, jettisoned stages and pieces that
+        /// broke off are excluded — this is the point the marker must show.
+        /// false — there are no ship bodies at all.
+        /// </summary>
+        public bool TryGetShipCenterOfMassWorld(out Vector3 center, out float mass)
+        {
+            center = Vector3.zero;
+            mass = 0f;
+            for (int i = 0; i < bodies.Count; i++)
+            {
+                if (!IsRootBody(i))
+                {
+                    continue;
+                }
+
+                Rigidbody body = bodies[i];
+                if (body == null)
+                {
+                    continue;
+                }
+
+                center += body.worldCenterOfMass * body.mass;
+                mass += body.mass;
+            }
+
+            if (mass <= 0f)
+            {
+                center = Vector3.zero;
+                mass = 0f;
+                return false;
+            }
+
+            center /= mass;
+            return true;
+        }
+
         // Half-height of the shape along the ship's Y axis (up): used to seat the bottom
         // of the assembly on the ship point. Cylinder/box/frustum — Dimensions.y/2,
         // sphere — radius, point — 0.
