@@ -30,6 +30,26 @@ namespace Galilego.Building
     [DefaultExecutionOrder(-110)]
     public sealed partial class SpacecraftBuilder : MonoBehaviour
     {
+        /// <summary>
+        /// State of the placement ghost for the HUD: what is in hand, whether it
+        /// is snapped to a node, the contacting diameters and, if blocked, why.
+        /// Filled only in the stack placement path; fairings and hull rings have
+        /// their own dedicated prompts.
+        /// </summary>
+        public struct BuildAimInfo
+        {
+            public bool Visible;
+            public bool Valid;
+            public bool Connected;
+            public bool Fitted;
+            public bool CanFit;
+            public string Name;
+            public string TargetName;
+            public float Diameter;
+            public float NodeDiameter;
+            public string Reason;
+        }
+
         [Header("Ссылки сцены")]
         [Tooltip("SimulationRunner сцены.")]
         public SimulationRunner Runner;
@@ -93,6 +113,12 @@ namespace Galilego.Building
         /// <summary>Draft parts (for UI and debugging).</summary>
         public System.Collections.Generic.IReadOnlyList<PlacedPart> Parts => parts;
 
+        /// <summary>Placement aim for the on-screen build HUD.</summary>
+        public BuildAimInfo Aim => aim;
+
+        /// <summary>Row selected in the inventory's vessel list (−1 — none).</summary>
+        public int SelectedIndex => selectedIndex;
+
         /// <summary>Physics on (flight) — R toggled the mode.</summary>
         public bool PhysicsOn { get; private set; }
 
@@ -141,6 +167,29 @@ namespace Galilego.Building
         private string ghostEngineId;
         private int deleteTarget = -1;
         private PartCatalog.PartVisual deleteHighlighted;
+
+        // Selection from the inventory's vessel list: the part stays tinted so
+        // the player can tell which row is which after closing the window.
+        private int selectedIndex = -1;
+        private PartCatalog.PartVisual selectedVisual;
+        private Material selectMaterial;
+
+        // Socket / footprint feedback around the ghost.
+        private readonly BuilderFeedback feedback = new BuilderFeedback();
+
+        // HUD state of the current placement aim.
+        private BuildAimInfo aim;
+
+        // Moving ghost pose (smoothed; placement still uses the exact pivot).
+        private Vector3 ghostDisplayPosition;
+        private bool ghostDisplayInit;
+
+        // Metrics of the ghost in hand: Shift-fit changes them, and placement
+        // must use exactly what the player sees.
+        private PartMetrics lastMetrics;
+
+        // Picking the part under the reticle (middle mouse): one centre ray.
+        private readonly Vector3[] pickDirections = new Vector3[1];
 
         // RCS ring ghost: one block visual per ring slot, rebuilt when the count changes.
         private int ghostRcsCount;
@@ -289,6 +338,7 @@ namespace Galilego.Building
             ghostMaterial = CreateOverlayMaterial(new Color(0.25f, 0.55f, 1f, 0.38f), "GhostBlue");
             invalidMaterial = CreateOverlayMaterial(new Color(1f, 0.25f, 0.2f, 0.38f), "GhostRed");
             deleteMaterial = CreateOverlayMaterial(new Color(1f, 0.15f, 0.12f, 1f), "DeleteRed");
+            selectMaterial = CreateOverlayMaterial(new Color(1f, 0.62f, 0.15f, 1f), "SelectAmber");
 
             if (Zone != null && Runner != null)
             {
@@ -362,6 +412,11 @@ namespace Galilego.Building
             }
         }
 
+        private void OnDestroy()
+        {
+            feedback.Release();
+        }
+
         private void Update()
         {
             SyncCatalog();
@@ -389,6 +444,9 @@ namespace Galilego.Building
 
             UpdateRHold();
             hullRingSealTarget = -1;
+            aim = default;
+            feedback.Hide();
+            HistoryTick();
 
             if (PhysicsOn)
             {
@@ -401,6 +459,7 @@ namespace Galilego.Building
             if (UiOpen)
             {
                 CancelHullRingAim();
+                feedback.Hide();
             }
 
             // Alt: delete mode — the aim target turns red, RMB deletes it.
@@ -500,7 +559,12 @@ namespace Galilego.Building
 
                 if (PlayerInput.Held(GameAction.BuildPeek) && PlayerInput.Down(GameAction.BuildUndo))
                 {
-                    RemoveLast();
+                    Undo();
+                }
+
+                if (PlayerInput.Held(GameAction.BuildPeek) && PlayerInput.RawKeyDown(KeyCode.Y))
+                {
+                    Redo();
                 }
             }
         }
@@ -563,7 +627,16 @@ namespace Galilego.Building
         {
             if (deleteHighlighted != null)
             {
-                deleteHighlighted.RestoreNatural();
+                if (deleteHighlighted == selectedVisual)
+                {
+                    // The part is still selected in the vessel list: put the
+                    // amber tint back instead of the natural materials.
+                    deleteHighlighted.SetMaterial(selectMaterial);
+                }
+                else
+                {
+                    deleteHighlighted.RestoreNatural();
+                }
             }
 
             deleteHighlighted = null;
@@ -1078,6 +1151,8 @@ namespace Galilego.Building
             }
 
             HideGhost();
+            ClearSelection();
+            ClearHistory();
             Debug.Log(string.Format(
                 "[Build] физика включена: деталей {0}, масса {1:F0} кг", defs.Length, Runner.Ship.Mass));
         }
@@ -1735,13 +1810,120 @@ namespace Galilego.Building
 
             FairingOnPartRemoved(index);
             ClearDeleteHighlight();
+            ClearSelection();
             RefreshVisualLocals();
+        }
+
+        /// <summary>Remove every part of a "placed together" group (an RCS ring).</summary>
+        public void RemoveGroup(int group)
+        {
+            if (group == 0)
+            {
+                return;
+            }
+
+            for (int i = parts.Count - 1; i >= 0; i--)
+            {
+                if (parts[i].Group == group)
+                {
+                    RemoveAt(i);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Highlight one draft part (the inventory's vessel list). Clicking the
+        /// same part again clears it.
+        /// </summary>
+        public void SelectPart(int index)
+        {
+            if (index < 0 || index >= parts.Count)
+            {
+                ClearSelection();
+                return;
+            }
+
+            if (index == selectedIndex)
+            {
+                ClearSelection();
+                return;
+            }
+
+            ClearSelection();
+            selectedIndex = index;
+            selectedVisual = parts[index].Visual;
+            if (selectedVisual != null && selectedVisual != deleteHighlighted)
+            {
+                selectedVisual.SetMaterial(selectMaterial);
+            }
+        }
+
+        public void ClearSelection()
+        {
+            if (selectedVisual != null && selectedVisual != deleteHighlighted)
+            {
+                selectedVisual.RestoreNatural();
+            }
+
+            selectedVisual = null;
+            selectedIndex = -1;
+        }
+
+        /// <summary>
+        /// The part under the reticle centre (middle mouse: take its preset into
+        /// the hand). Shells of installed fairings count as their fairing part.
+        /// </summary>
+        public bool TryGetAimedPart(out PlacedPart part, out string displayName)
+        {
+            part = null;
+            displayName = null;
+            if (UiOpen || PhysicsOn || Zone == null || !Zone.Ready)
+            {
+                return false;
+            }
+
+            Camera camera = Camera.main;
+            if (camera == null)
+            {
+                return false;
+            }
+
+            Vector3 rayOrigin = Zone.RenderToSite(camera.transform.position);
+            Vector3 rayDirection = Zone.transform.InverseTransformDirection(camera.transform.forward);
+            pickDirections[0] = rayDirection;
+            if (aimVotes.Length < parts.Count)
+            {
+                aimVotes = new int[Mathf.Max(16, parts.Count)];
+            }
+
+            int index = -1;
+            if (BuildMath.TryRaycastParts(
+                    parts, rayOrigin, pickDirections, aimVotes,
+                    BuildMath.SnapReach, out int hitIndex, out _))
+            {
+                index = hitIndex;
+            }
+            else if (TryRaycastFairingShells(rayOrigin, rayDirection, out int shellIndex, out _))
+            {
+                index = shellIndex;
+            }
+
+            if (index < 0 || index >= parts.Count)
+            {
+                return false;
+            }
+
+            part = parts[index];
+            displayName = PartCatalog.DisplayName(part.Kind, part.EngineSpec);
+            return true;
         }
 
         /// <summary>Remove all draft parts (developer button in the inventory).</summary>
         public void ClearAll()
         {
             ClearDeleteHighlight();
+            ClearSelection();
+            feedback.Hide();
             for (int i = 0; i < parts.Count; i++)
             {
                 if (parts[i].Visual != null)
@@ -1901,10 +2083,9 @@ namespace Galilego.Building
             PartCatalog.EngineTemplate selectedEngine = SelectedPreset.Kind == PartKind.Engine
                 ? EngineFor(SelectedPreset)
                 : null;
-            EnsureGhost(SelectedPreset.Kind, metrics, selectedEngine);
 
             Camera camera = Camera.main;
-            if (camera == null || ghost == null)
+            if (camera == null)
             {
                 HideGhost();
                 return;
@@ -1919,18 +2100,35 @@ namespace Galilego.Building
             float coneTangent = AimCone.Tangent(camera);
 
             bool hasSnap = BuildMath.TryFindSnap(parts, metrics, rayOrigin, rayDirection, coneTangent, out BuildMath.SnapHit snap);
+
+            // Shift — fit the contacting diameter to the node. This is the
+            // difference between "a tank of roughly the right size hovering over
+            // a stage" and a real joint: the player does not have to translate
+            // meters into a diameter by hand.
+            bool fitted = false;
+            if (hasSnap && CanFitToNode(SelectedPreset.Kind) && PlayerInput.ShiftHeld())
+            {
+                metrics = FitMetricsToNode(SelectedPreset, metrics, snap);
+                fitted = true;
+            }
+
             Vector3 pivot;
             bool valid;
+            string reason = null;
 
             if (hasSnap)
             {
                 pivot = snap.Pivot;
-                valid = CheckPlacement(pivot, metrics, snap.PartIndex, SelectedPreset.Kind);
+                valid = CheckPlacement(pivot, metrics, snap.PartIndex, SelectedPreset.Kind, out reason);
             }
             else if (TryRayToSurface(camera, out Vector3 hitPoint, out bool onPad))
             {
                 pivot = new Vector3(hitPoint.x, hitPoint.y - metrics.Bottom, hitPoint.z);
-                valid = onPad && CheckPlacement(pivot, metrics, -1, SelectedPreset.Kind);
+                valid = onPad && CheckPlacement(pivot, metrics, -1, SelectedPreset.Kind, out reason);
+                if (!onPad)
+                {
+                    reason = "нужна верхняя площадка";
+                }
 
                 // Second pass: the point is in free space but maybe a couple of
                 // centimetres above a part node — snap edge to edge.
@@ -1938,8 +2136,14 @@ namespace Galilego.Building
                 {
                     snap = near;
                     hasSnap = true;
+                    if (CanFitToNode(SelectedPreset.Kind) && PlayerInput.ShiftHeld())
+                    {
+                        metrics = FitMetricsToNode(SelectedPreset, metrics, near);
+                        fitted = true;
+                    }
+
                     pivot = near.Pivot;
-                    valid = CheckPlacement(pivot, metrics, near.PartIndex, SelectedPreset.Kind);
+                    valid = CheckPlacement(pivot, metrics, near.PartIndex, SelectedPreset.Kind, out reason);
                 }
             }
             else
@@ -1950,28 +2154,201 @@ namespace Galilego.Building
                 float padTop = Zone.PadTopYAt(new Vector2(pivot.x, pivot.z));
                 bool above = (pivot.y + metrics.Bottom) >= (padTop - 0.05f);
                 bool notTooHigh = (pivot.y + metrics.Bottom) - padTop <= MaxBuildHeight;
-                valid = above && notTooHigh && CheckPlacement(pivot, metrics, -1, SelectedPreset.Kind);
+                valid = above && notTooHigh && CheckPlacement(pivot, metrics, -1, SelectedPreset.Kind, out reason);
+                if (!above)
+                {
+                    reason = "ниже площадки";
+                }
+                else if (!notTooHigh)
+                {
+                    reason = "выше предела стройки";
+                }
 
                 if (valid && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near))
                 {
                     snap = near;
                     hasSnap = true;
+                    if (CanFitToNode(SelectedPreset.Kind) && PlayerInput.ShiftHeld())
+                    {
+                        metrics = FitMetricsToNode(SelectedPreset, metrics, near);
+                        fitted = true;
+                    }
+
                     pivot = near.Pivot;
-                    valid = CheckPlacement(pivot, metrics, near.PartIndex, SelectedPreset.Kind);
+                    valid = CheckPlacement(pivot, metrics, near.PartIndex, SelectedPreset.Kind, out reason);
                 }
             }
+
+            EnsureGhost(SelectedPreset.Kind, metrics, selectedEngine);
+            if (ghost == null)
+            {
+                HideGhost();
+                return;
+            }
+
+            // A NEW connection jumps straight to the socket: sliding to a node
+            // while the player is already clicking would show the part somewhere
+            // it would not land. Free-aim movement still glides.
+            bool snapChanged = hasSnap
+                && (!lastSnapFound || lastSnap.PartIndex != snap.PartIndex || lastSnap.OnTop != snap.OnTop);
 
             lastPivot = pivot;
             lastSnap = snap;
             lastSnapFound = hasSnap;
+            lastMetrics = metrics;
             ghostVisible = true;
             ghostValid = valid;
 
+            // The ghost glides to the point instead of teleporting, but the
+            // placement itself still uses the exact pivot: the short lag is
+            // visual only and makes the aim feel physical.
+            Vector3 desired = pivot;
+            if (!ghostDisplayInit || snapChanged || (desired - ghostDisplayPosition).sqrMagnitude > 25f)
+            {
+                ghostDisplayPosition = desired;
+                ghostDisplayInit = true;
+            }
+            else
+            {
+                float blend = 1f - Mathf.Exp(-26f * Time.unscaledDeltaTime);
+                ghostDisplayPosition = Vector3.Lerp(ghostDisplayPosition, desired, blend);
+            }
+
             ghost.Root.SetActive(true);
-            ghost.Root.transform.localPosition = pivot;
+            ghost.Root.transform.localPosition = ghostDisplayPosition;
             ghost.Root.transform.localRotation = Quaternion.identity;
             ghost.SetMaterial(valid ? ghostMaterial : invalidMaterial);
+
+            UpdateAim(metrics, selectedEngine, hasSnap, snap, fitted, valid, reason);
+            UpdatePlacementFeedback(metrics, pivot, hasSnap, snap, valid);
         }
+
+        /// <summary>Kinds whose contacting diameter can be fitted to the node (Shift).</summary>
+        private static bool CanFitToNode(PartKind kind)
+        {
+            return kind == PartKind.FuelTank || kind == PartKind.Separator;
+        }
+
+        /// <summary>
+        /// Metrics with the contacting end resized to the partner's node radius.
+        /// A cylinder grows/shrinks as a whole; a cone keeps its free end and
+        /// only the end that touches the node follows it.
+        /// </summary>
+        private PartMetrics FitMetricsToNode(PartPreset preset, PartMetrics metrics, BuildMath.SnapHit snap)
+        {
+            float nodeRadius = NodeRadius(snap);
+            if (nodeRadius <= 0.01f)
+            {
+                return metrics;
+            }
+
+            if (preset.Kind == PartKind.Separator)
+            {
+                // The separator is a disc: both faces are the joint.
+                return PartCatalog.Measure(
+                    PartKind.Separator, TankForm.Cylinder, nodeRadius, nodeRadius, 0f, null);
+            }
+
+            if (preset.Kind != PartKind.FuelTank)
+            {
+                return metrics;
+            }
+
+            float bottom = metrics.Radius;
+            float top = metrics.TopRadius;
+            if (snap.OnTop)
+            {
+                bottom = nodeRadius;
+            }
+            else if (preset.Form == TankForm.Cone)
+            {
+                top = nodeRadius;
+            }
+            else
+            {
+                bottom = nodeRadius;
+                top = nodeRadius;
+            }
+
+            return PartCatalog.Measure(
+                PartKind.FuelTank, preset.Form, bottom, top, metrics.Height,
+                preset.Load, EngineFor(preset));
+        }
+
+        /// <summary>Radius of the node the snap takes (the partner's contacting face).</summary>
+        private float NodeRadius(BuildMath.SnapHit snap)
+        {
+            if (snap.PartIndex < 0 || snap.PartIndex >= parts.Count)
+            {
+                return 0f;
+            }
+
+            PartMetrics partner = parts[snap.PartIndex].Metrics;
+            return snap.OnTop ? partner.TopRadius : partner.Radius;
+        }
+
+        private void UpdateAim(
+            PartMetrics metrics, PartCatalog.EngineTemplate engine,
+            bool hasSnap, BuildMath.SnapHit snap, bool fitted, bool valid, string reason)
+        {
+            aim.Visible = true;
+            aim.Valid = valid;
+            aim.Connected = hasSnap;
+            aim.Fitted = fitted;
+            aim.CanFit = CanFitToNode(SelectedPreset.Kind);
+            aim.Name = PartCatalog.DisplayName(
+                SelectedPreset.Kind, engine != null ? engine.Spec : null);
+
+            if (hasSnap)
+            {
+                PlacedPart partner = parts[snap.PartIndex];
+                aim.TargetName = PartCatalog.DisplayName(partner.Kind, partner.EngineSpec);
+                aim.NodeDiameter = NodeRadius(snap) * 2f;
+                aim.Diameter = (snap.OnTop ? metrics.Radius : metrics.TopRadius) * 2f;
+            }
+            else
+            {
+                aim.TargetName = null;
+                aim.NodeDiameter = 0f;
+                aim.Diameter = metrics.Radius * 2f;
+            }
+
+            aim.Reason = valid ? null : (reason ?? "здесь нельзя поставить");
+        }
+
+        /// <summary>Socket collar on the target node, or a footprint ring on the slab.</summary>
+        private void UpdatePlacementFeedback(
+            PartMetrics metrics, Vector3 pivot, bool hasSnap, BuildMath.SnapHit snap, bool valid)
+        {
+            if (Zone == null)
+            {
+                return;
+            }
+
+            feedback.Ensure(Zone.transform);
+            float now = Time.unscaledTime;
+
+            if (hasSnap && snap.PartIndex >= 0 && snap.PartIndex < parts.Count)
+            {
+                float radius = Mathf.Max(0.05f, NodeRadius(snap));
+                Vector3 node = snap.Pivot + (Vector3.up * (snap.OnTop ? metrics.Bottom : metrics.Top));
+                feedback.ShowSocket(node, radius, valid, now);
+                return;
+            }
+
+            Vector2 xz = new Vector2(pivot.x, pivot.z);
+            if (!BuildMath.FootprintInside(Zone.Polygon, xz, Mathf.Max(metrics.Radius, 0.15f)))
+            {
+                feedback.Hide();
+                return;
+            }
+
+            float padTop = Zone.PadTopYAt(xz);
+            feedback.ShowGround(
+                new Vector3(pivot.x, padTop, pivot.z),
+                Mathf.Max(metrics.Radius, 0.15f), valid, now);
+        }
+
 
         /// <summary>
         /// RCS placement: the reticle aims at a fuel tank hull; the ghost is a full
@@ -2078,6 +2455,17 @@ namespace Galilego.Building
             ghost.Root.transform.localRotation = Quaternion.identity;
             UpdateRcsGhostBlocks(host, count);
             ghost.SetMaterial(blocked ? invalidMaterial : ghostMaterial);
+
+            aim.Visible = true;
+            aim.Valid = !blocked;
+            aim.Connected = false;
+            aim.Fitted = false;
+            aim.CanFit = false;
+            aim.Name = "Блоки РСУ";
+            aim.TargetName = null;
+            aim.Diameter = 0f;
+            aim.NodeDiameter = 0f;
+            aim.Reason = blocked ? "место на баке уже занято" : null;
         }
 
         /// <summary>Rebuild the RCS ghost when the ring size changes (one block visual per slot).</summary>
@@ -2193,31 +2581,60 @@ namespace Galilego.Building
         /// </summary>
         private bool CheckPlacement(Vector3 pivot, PartMetrics metrics, int ignoreIndex, PartKind kind)
         {
+            return CheckPlacement(pivot, metrics, ignoreIndex, kind, out _);
+        }
+
+        /// <summary>
+        /// Same check, but tells the HUD why a spot is blocked. The reason is
+        /// only meaningful when false; it is null on success.
+        /// </summary>
+        private bool CheckPlacement(
+            Vector3 pivot, PartMetrics metrics, int ignoreIndex, PartKind kind, out string reason)
+        {
+            reason = null;
+
             if (!BuildMath.FootprintInside(Zone.Polygon, new Vector2(pivot.x, pivot.z), metrics.Radius))
             {
+                reason = "деталь выходит за площадку";
                 return false;
             }
 
             float padTop = Zone.PadTopYAt(new Vector2(pivot.x, pivot.z));
             float bottom = pivot.y + metrics.Bottom;
-            if (bottom < padTop - 0.05f || bottom - padTop > MaxBuildHeight)
+            if (bottom < padTop - 0.05f)
             {
+                reason = "ниже площадки";
+                return false;
+            }
+
+            if (bottom - padTop > MaxBuildHeight)
+            {
+                reason = "выше предела стройки";
                 return false;
             }
 
             if (OverlapsSiteStructure(pivot, metrics))
             {
+                reason = "мешает конструкция площадки";
                 return false;
             }
 
             if (BuildMath.OverlapsAny(parts, pivot, metrics, ignoreIndex))
             {
+                reason = "пересекается с другой деталью";
                 return false;
             }
 
             // A built fairing shell is a wall too: a payload cannot be pushed through it.
-            return !FairingShellBlocks(pivot, metrics, kind == PartKind.Capsule);
+            if (FairingShellBlocks(pivot, metrics, kind == PartKind.Capsule))
+            {
+                reason = "мешает обтекатель";
+                return false;
+            }
+
+            return true;
         }
+
 
         /// <summary>
         /// Whether the trial part intersects SITE STRUCTURES (desk, trusses,
@@ -2338,9 +2755,12 @@ namespace Galilego.Building
             PartCatalog.EngineTemplate selectedEngine = SelectedPreset.Kind == PartKind.Engine
                 ? EngineFor(SelectedPreset)
                 : null;
+            PartMetrics metrics = lastMetrics.Height > 0f || lastMetrics.Radius > 0f
+                ? lastMetrics
+                : MetricsFor(SelectedPreset);
             PlacedPart part = AddPart(
                 SelectedPreset.Kind,
-                MetricsFor(SelectedPreset),
+                metrics,
                 lastPivot,
                 lastSnapFound ? lastSnap.PartIndex : -1,
                 lastSnapFound && lastSnap.OnTop,
@@ -2397,6 +2817,9 @@ namespace Galilego.Building
         private void HideGhost()
         {
             ghostVisible = false;
+            aim.Visible = false;
+            ghostDisplayInit = false;
+            feedback.Hide();
             HideFairingSectionGhost();
             if (ghost != null && ghost.Root != null)
             {
@@ -2429,10 +2852,10 @@ namespace Galilego.Building
         // ─── Materials ───────────────────────────────────────────────────────
 
         /// <summary>
-        /// Ghost material: OPAQUE single-color with emissive. Runtime
-        /// semi-transparent HDRP materials do not render their color in this
-        /// project, so the ghost is a solid "projection" whose silhouette shows
-        /// the placement spot.
+        /// Ghost material: OPAQUE, very dark base with a strong emissive colour.
+        /// Runtime semi-transparent HDRP materials do not render their colour in
+        /// this project, so the ghost is a solid "projection": the dark base keeps
+        /// the shape readable, the emissive rim reads as a hologram under bloom.
         /// </summary>
         private static Material CreateOverlayMaterial(Color color, string name)
         {
@@ -2449,9 +2872,25 @@ namespace Galilego.Building
             }
 
             var material = new Material(shader) { name = name };
-            material.SetColor("_BaseColor", new Color(color.r, color.g, color.b, 1f));
-            material.SetColor("_EmissiveColor", new Color(color.r * 0.45f, color.g * 0.45f, color.b * 0.55f));
+            var baseColor = new Color(color.r * 0.35f, color.g * 0.35f, color.b * 0.35f, 1f);
+            var emission = new Color(color.r * 0.80f, color.g * 0.80f, color.b * 0.80f, 1f);
+            if (material.HasProperty("_BaseColor"))
+            {
+                material.SetColor("_BaseColor", baseColor);
+            }
+
+            if (material.HasProperty("_EmissiveColor"))
+            {
+                material.SetColor("_EmissiveColor", emission);
+            }
+
+            if (material.HasProperty("_Smoothness"))
+            {
+                material.SetFloat("_Smoothness", 0.45f);
+            }
+
             return material;
         }
+
     }
 }

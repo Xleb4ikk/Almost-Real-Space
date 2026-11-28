@@ -173,16 +173,35 @@ namespace Galilego.Building
         /// <summary>Cursor over the stats column (set by OnGUI): the wheel scrolls it, not the slots.</summary>
         private bool statsHovered;
 
+        /// <summary>Cursor over the vessel scheme list: the wheel scrolls it, not the slots.</summary>
+        private bool schematicHovered;
+
         // Part grid scroll: 8 columns, the rest is scrolled with the wheel.
         private const float GridScrollStep = 70f;
         private float gridScroll;
         private bool gridHovered;
 
         // Inventory tabs and search (reference-style window).
-        private static readonly string[] TabNames = { "ВСЕ", "ДВИГАТЕЛИ", "ТОПЛИВО", "ПРОЧЕЕ" };
+        private static readonly string[] TabNames = { "ВСЕ", "ДВИГАТЕЛИ", "ТОПЛИВО", "ПРОЧЕЕ", "СХЕМА" };
         private int tabIndex;
         private string search = string.Empty;
         private const string SearchControl = "BuilderSearch";
+
+        // Vessel list ("СХЕМА"): current draft rows, top of the stack first.
+        private static int SchematicTab => TabNames.Length - 1;
+        private const float SchematicRowHeight = 54f;
+        private const float SchematicRowGap = 6f;
+        private readonly List<SchematicRow> schematicRows = new List<SchematicRow>();
+        private float schematicScroll;
+
+        // "Took the part under the reticle" feedback above the hotbar.
+        private string pickToast;
+        private float pickToastUntil;
+
+        // On-screen build HUD styles (created lazily; BuilderSkin is rebuilt per frame).
+        private GUIStyle hudTitle;
+        private GUIStyle hudBody;
+        private GUIStyle hudSub;
 
         /// <summary>The search field has keyboard focus: gameplay hotkeys (I, H, 1..9, X, Z) are muted.</summary>
         private bool searchFocused;
@@ -295,6 +314,15 @@ namespace Galilego.Building
             openAnim = Mathf.MoveTowards(openAnim, open ? 1f : 0f, Time.unscaledDeltaTime * 9f);
             TickPreview();
 
+            // Middle mouse — take the part under the reticle into a hotbar slot
+            // (the eyedropper: matching an existing diameter no longer means
+            // hand-editing numbers). The window owns the cursor, so it is
+            // disabled there.
+            if (!open && !Builder.UiOpen && PlayerInput.MouseMiddleDown())
+            {
+                PickAimedPart();
+            }
+
             // Inventory is on I (E is taken by world interactions: chairs, tablet).
             // An expanded tablet also blocks I: two fullscreen interfaces on top
             // of each other are a mess, and there is one cursor.
@@ -358,7 +386,7 @@ namespace Galilego.Building
             // otherwise scrolling sizes would also switch the selected slot.
             // Same over the card grid — its scroll does not touch the slots.
             float scroll = PlayerInput.MouseScroll();
-            if (Mathf.Abs(scroll) > 0.05f && !statsHovered && !gridHovered)
+            if (Mathf.Abs(scroll) > 0.05f && !statsHovered && !gridHovered && !schematicHovered)
             {
                 int step = scroll > 0f ? -1 : 1;
                 SetHotbarIndex(((hotbarIndex + step) % hotbar.Length + hotbar.Length) % hotbar.Length);
@@ -454,6 +482,8 @@ namespace Galilego.Building
 
             ResetDrag();
             statsHovered = false;
+            gridHovered = false;
+            schematicHovered = false;
             statsScrollDrag = false;
             searchFocused = false;
             releaseSearchFocus = true;
@@ -929,6 +959,7 @@ namespace Galilego.Building
             if (buildActive)
             {
                 DrawSummary();
+                DrawBuildHud();
                 if (openAnim <= 0.001f)
                 {
                     DrawHints();                     // the inventory has its own hint line
@@ -939,6 +970,7 @@ namespace Galilego.Building
                 if (!TimeControlPanel.IsOpen)
                 {
                     DrawHotbar();
+                    DrawPickToast();
                 }
 
                 DrawRHold("Включение физики…");
@@ -1108,6 +1140,141 @@ namespace Galilego.Building
             GUI.Label(rect, text, BuilderSkin.PillText);
         }
 
+        // ─── Build aim HUD ───────────────────────────────────────────────────
+
+        /// <summary>
+        /// Compact box beside the reticle: what is in hand, whether it is
+        /// connected, the two contacting diameters, and the next action. This
+        /// is the part that turns snapping from a hidden rule into something the
+        /// player can see and trust.
+        /// </summary>
+        private void DrawBuildHud()
+        {
+            if (openAnim > 0.01f || Builder.UiOpen || TimeControlPanel.IsOpen)
+            {
+                return;
+            }
+
+            SpacecraftBuilder.BuildAimInfo aim = Builder.Aim;
+            if (!aim.Visible || string.IsNullOrEmpty(aim.Name))
+            {
+                return;
+            }
+
+            PartKind kind = Builder.SelectedPreset.Kind;
+            if (kind == PartKind.Fairing || kind == PartKind.HullRing)
+            {
+                return;                              // their own HUDs already own the spot
+            }
+
+            if (hudTitle == null)
+            {
+                hudTitle = new GUIStyle(BuilderSkin.NameText)
+                {
+                    fontSize = 18,
+                    clipping = TextClipping.Clip
+                };
+                hudBody = new GUIStyle(BuilderSkin.Body)
+                {
+                    fontSize = 15,
+                    clipping = TextClipping.Clip
+                };
+                hudSub = new GUIStyle(BuilderSkin.Tiny)
+                {
+                    fontSize = 12,
+                    clipping = TextClipping.Clip
+                };
+            }
+
+            const float h = 112f;
+            float w = Mathf.Min(442f, Mathf.Max(320f, (uiWidth * 0.5f) - 224f));
+            var rect = new Rect((uiWidth * 0.5f) + 74f, (uiHeight * 0.5f) + 18f, w, h);
+
+            SetColor(BuilderSkin.Shadow);
+            GUI.Box(Expand(rect, 10f), GUIContent.none, BuilderSkin.Glow);
+            SetColor(Color.white);
+            GUI.Box(rect, GUIContent.none, BuilderSkin.Plate);
+
+            float x = rect.x + 14f;
+            float textW = rect.width - 28f;
+
+            SetColor(new Color(0.92f, 0.94f, 0.97f, 1f));
+            GUI.Label(new Rect(x, rect.y + 8f, textW, 24f), aim.Name, hudTitle);
+
+            string status;
+            Color statusColor;
+            if (aim.Connected)
+            {
+                status = "● СТЫКОВКА · " + aim.TargetName;
+                statusColor = aim.Valid
+                    ? new Color(0.55f, 0.95f, 0.68f, 1f)
+                    : new Color(1f, 0.55f, 0.45f, 1f);
+            }
+            else if (aim.Valid)
+            {
+                status = kind == PartKind.RcsBlock
+                    ? "● КОЛЬЦО РСУ · " + RcsBlockPlacement.ClampCount(Builder.SelectedPreset.Count) + " бл."
+                    : "● УСТАНОВКА НА ПЛОЩАДКУ";
+                statusColor = new Color(0.62f, 0.82f, 1f, 1f);
+            }
+            else
+            {
+                status = "● НЕЛЬЗЯ · " + aim.Reason;
+                statusColor = new Color(1f, 0.52f, 0.45f, 1f);
+            }
+
+            SetColor(statusColor);
+            GUI.Label(new Rect(x, rect.y + 34f, textW, 22f), status, hudBody);
+
+            if (aim.Connected)
+            {
+                float diff = Mathf.Abs(aim.Diameter - aim.NodeDiameter);
+                string sizes = "Ø " + aim.Diameter.ToString("F2") + " м  →  узел Ø "
+                    + aim.NodeDiameter.ToString("F2") + " м";
+                if (aim.Fitted)
+                {
+                    sizes += "   ·   подогнано";
+                    SetColor(new Color(0.55f, 0.95f, 0.68f, 1f));
+                }
+                else if (aim.CanFit && diff > 0.03f)
+                {
+                    sizes += "   ·   Shift — подогнать";
+                    SetColor(new Color(1f, 0.80f, 0.40f, 1f));
+                }
+                else
+                {
+                    SetColor(new Color(0.62f, 0.65f, 0.70f, 1f));
+                }
+
+                GUI.Label(new Rect(x, rect.y + 58f, textW, 20f), sizes, hudSub);
+            }
+
+            SetColor(new Color(0.62f, 0.65f, 0.70f, 1f));
+            GUI.Label(new Rect(x, rect.y + 84f, textW, 18f),
+                "ПКМ — поставить   ·   Alt+ПКМ — удалить   ·   СКМ — взять деталь", hudSub);
+            SetColor(Color.white);
+        }
+
+        /// <summary>Short "took this part" plate above the hotbar after the middle-click picker.</summary>
+        private void DrawPickToast()
+        {
+            if (string.IsNullOrEmpty(pickToast) || Time.unscaledTime >= pickToastUntil)
+            {
+                return;
+            }
+
+            float fade = Mathf.Clamp01((pickToastUntil - Time.unscaledTime) / 0.35f);
+            Vector2 size = BuilderSkin.PillText.CalcSize(new GUIContent(pickToast));
+            Rect plate = PlateRect();
+            var rect = new Rect(plate.center.x - ((size.x + 34f) * 0.5f), plate.y - 82f,
+                size.x + 34f, 30f);
+
+            SetColor(new Color(1f, 1f, 1f, fade));
+            GUI.Box(rect, GUIContent.none, BuilderSkin.Pill);
+            GUI.Label(rect, pickToast, BuilderSkin.PillText);
+            SetColor(Color.white);
+        }
+
         // ─── Hints and summary ──────────────────────────────────────────────
 
         private void DrawHints()
@@ -1122,9 +1289,11 @@ namespace Galilego.Building
             {
                 new[] { "I" },
                 new[] { "ПКМ" },
+                new[] { "Shift" },
+                new[] { "СКМ" },
                 new[] { "ПКМ", "слот" },
                 new[] { "Alt", "ПКМ" },
-                new[] { "Ctrl", "Z" },
+                new[] { "Ctrl+Z/Y" },
                 new[] { "Колесо" },
                 new[] { "R" },
                 new[] { "Ctrl" },
@@ -1134,11 +1303,13 @@ namespace Galilego.Building
             };
             string[] labels =
             {
-                "Инвентарь",
-                "Поставить деталь",
+                "Инвентарь и схема",
+                "Поставить / соединить",
+                "Подогнать Ø к стыку",
+                "Взять деталь под прицелом",
                 "Размеры слота",
                 "Удалить по прицелу",
-                "Убрать последнюю",
+                "Отменить / повторить",
                 "Выбор слота",
                 "Физика (удерж. 1 с)",
                 "Курсор (удерж.)",
@@ -1148,9 +1319,9 @@ namespace Galilego.Building
             };
 
             const float rowH = 26f;
-            const float col = 92f;
+            const float col = 106f;
             float h = (rowH * labels.Length) + 20f;
-            var panel = new Rect(16f, uiHeight - h - 16f, 268f, h);
+            var panel = new Rect(16f, uiHeight - h - 16f, 330f, h);
             SetColor(BuilderSkin.Shadow);
             GUI.Box(Expand(panel, 14f), GUIContent.none, BuilderSkin.Glow);
             SetColor(new Color(1f, 1f, 1f, 0.98f));
@@ -1334,21 +1505,44 @@ namespace Galilego.Building
             rightW = Mathf.Min(rightW, win.width - 360f);
             float rightX = win.xMax - pad - rightW;
 
-            // Top row: tabs on the left, search over the right column.
+            // Top row: tabs on the left, search (or history controls for the
+            // vessel scheme) over the right column.
             var tabsRow = new Rect(win.x + pad, win.y + pad, rightX - pad - (win.x + pad), TabHeight);
             var searchRect = new Rect(rightX, win.y + pad, rightW, TabHeight);
+            bool schematic = tabIndex == SchematicTab;
             DrawTabs(tabsRow);
-            DrawSearch(searchRect);
+            if (schematic)
+            {
+                GUI.FocusControl(null);
+                searchFocused = false;
+                DrawHistoryButtons(searchRect);
+            }
+            else
+            {
+                DrawSearch(searchRect);
+            }
 
             float bodyY = win.y + pad + TabHeight + 10f;
             float bodyH = win.yMax - pad - bodyY;
             var grid = new Rect(win.x + pad, bodyY, rightX - pad - (win.x + pad), bodyH);
             var stats = new Rect(rightX, bodyY, rightW, bodyH);
 
-            DrawGrid(grid);
-            DrawStats(stats);
+            if (schematic)
+            {
+                DrawSchematic(new Rect(win.x + pad, bodyY, win.width - (pad * 2f), bodyH));
+            }
+            else
+            {
+                schematicHovered = false;
+                DrawGrid(grid);
+                DrawStats(stats);
+            }
+
             DrawFooter(win);
-            DrawCellTooltip();
+            if (!schematic)
+            {
+                DrawCellTooltip();
+            }
 
             uiAlpha = 1f;
             GUI.color = Color.white;
@@ -1400,6 +1594,7 @@ namespace Galilego.Building
                 {
                     tabIndex = i;
                     gridScroll = 0f;
+                    schematicScroll = 0f;
                     e.Use();
                 }
 
@@ -1447,9 +1642,12 @@ namespace Galilego.Building
             var closeRect = new Rect(win.xMax - 160f, win.yMax + 4f, 160f, 40f);
             var clearRect = new Rect(closeRect.x - 12f - 190f, closeRect.y, 190f, 40f);
 
+            string hint = tabIndex == SchematicTab
+                ? "Клик — выделить деталь · × — удалить · Ctrl+Z / Ctrl+Y — отменить / повторить"
+                : "Перетащите деталь в нижнюю панель · двойной клик — в свободный слот      Поставлено: "
+                    + Builder.Parts.Count;
             DrawOutlinedLabel(new Rect(win.x + 6f, win.yMax + 6f, clearRect.x - win.x - 18f, 36f),
-                "Перетащите деталь в нижнюю панель · двойной клик — в свободный слот      Поставлено: "
-                + Builder.Parts.Count, BuilderSkin.Muted);
+                hint, BuilderSkin.Muted);
 
             if (DrawTextButton(clearRect, "Очистить площадку", BuilderSkin.Danger, BuilderSkin.DangerHover, BuilderSkin.DangerButtonText))
             {
@@ -1459,6 +1657,281 @@ namespace Galilego.Building
             if (DrawTextButton(closeRect, "ЗАКРЫТЬ", BuilderSkin.Tab, BuilderSkin.TabHover, BuilderSkin.TabText))
             {
                 SetOpen(false);
+            }
+        }
+
+        // ─── Vessel scheme (management tab) ─────────────────────────────────
+
+        private bool DrawActionButton(Rect rect, string text, bool enabled)
+        {
+            if (!enabled)
+            {
+                GUI.Box(rect, GUIContent.none, BuilderSkin.StepDisabled);
+                GUI.Label(rect, text, BuilderSkin.MutedCenter);
+                return false;
+            }
+
+            return DrawTextButton(rect, text, BuilderSkin.Tab, BuilderSkin.TabHover, BuilderSkin.ButtonText);
+        }
+
+        /// <summary>Undo/redo pair over the right column while the scheme tab is open.</summary>
+        private void DrawHistoryButtons(Rect rect)
+        {
+            float w = (rect.width - 8f) * 0.5f;
+            var undo = new Rect(rect.x, rect.y, w, rect.height);
+            var redo = new Rect(rect.x + w + 8f, rect.y, w, rect.height);
+            if (DrawActionButton(undo, "ОТМЕНИТЬ", Builder.CanUndo))
+            {
+                Builder.Undo();
+            }
+
+            if (DrawActionButton(redo, "ПОВТОРИТЬ", Builder.CanRedo))
+            {
+                Builder.Redo();
+            }
+        }
+
+        private void DrawSchematic(Rect panel)
+        {
+            GUI.Box(panel, GUIContent.none, BuilderSkin.PanelInner);
+            const float pad = 14f;
+
+            System.Collections.Generic.IReadOnlyList<PlacedPart> parts = Builder.Parts;
+            double mass = 0d;
+            float low = float.MaxValue;
+            float high = float.MinValue;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                PlacedPart p = parts[i];
+                mass += p.Metrics.MassKg;
+                low = Mathf.Min(low, p.Pivot.y + p.Metrics.Bottom);
+                high = Mathf.Max(high, p.Pivot.y + p.Metrics.Top);
+            }
+
+            GUI.Label(new Rect(panel.x + pad, panel.y + pad, panel.width * 0.45f, 28f),
+                "СХЕМА АППАРАТА", BuilderSkin.TitleText);
+            string summary = parts.Count + " дет. · " + FormatMass(mass)
+                + (parts.Count > 0 ? " · высота " + (high - low).ToString("F1") + " м" : string.Empty);
+            GUI.Label(new Rect(panel.x + pad, panel.y + pad, panel.width - (pad * 2f), 28f),
+                summary, BuilderSkin.MutedRight);
+
+            var list = new Rect(panel.x + pad, panel.y + 46f, panel.width - (pad * 2f),
+                panel.height - 58f);
+            schematicHovered = list.Contains(Event.current.mousePosition);
+
+            if (parts.Count == 0)
+            {
+                GUI.Label(new Rect(list.x, list.y + 40f, list.width, 28f),
+                    "Пока пусто — выберите деталь и поставьте её на площадку.", BuilderSkin.MutedCenter);
+                return;
+            }
+
+            BuildSchematicRows();
+            float stride = SchematicRowHeight + SchematicRowGap;
+            float content = schematicRows.Count * stride;
+            float maxScroll = Mathf.Max(0f, content - list.height);
+            schematicScroll = Mathf.Clamp(schematicScroll, 0f, maxScroll);
+
+            Event e = Event.current;
+            if (controlsActive && e.type == EventType.ScrollWheel
+                && schematicHovered && maxScroll > 0f)
+            {
+                schematicScroll = Mathf.Clamp(schematicScroll + (e.delta.y * 30f), 0f, maxScroll);
+                e.Use();
+            }
+
+            GUI.BeginGroup(list);
+            for (int i = 0; i < schematicRows.Count; i++)
+            {
+                float y = (i * stride) - schematicScroll;
+                if (y > list.height || (y + SchematicRowHeight) < 0f)
+                {
+                    continue;
+                }
+
+                DrawSchematicRow(schematicRows[i], new Rect(0f, y, list.width, SchematicRowHeight), list, i + 1);
+            }
+
+            GUI.EndGroup();
+
+            if (maxScroll > 0f)
+            {
+                var track = new Rect(list.xMax - 5f, list.y, 4f, list.height);
+                GUI.Box(track, GUIContent.none, BuilderSkin.Track);
+                float thumbHeight = Mathf.Max(34f, list.height * (list.height / content));
+                float t = schematicScroll / maxScroll;
+                var thumb = new Rect(track.x, list.y + ((list.height - thumbHeight) * t), track.width, thumbHeight);
+                DrawSolid(thumb, BuilderSkin.TabLine);
+            }
+        }
+
+        private void DrawSchematicRow(SchematicRow row, Rect local, Rect list, int number)
+        {
+            Event e = Event.current;
+            var global = new Rect(list.x + local.x, list.y + local.y, local.width, local.height);
+            bool hover = controlsActive && global.Contains(e.mousePosition);
+            bool selected = Builder.SelectedIndex == row.Index
+                || (row.Group != 0 && Builder.SelectedIndex >= 0
+                    && Builder.SelectedIndex < Builder.Parts.Count
+                    && Builder.Parts[Builder.SelectedIndex].Group == row.Group);
+
+            GUI.Box(local, GUIContent.none,
+                selected ? BuilderSkin.CardSelected : hover ? BuilderSkin.CardHover : BuilderSkin.Card);
+
+            var badge = new Rect(local.x + 10f, local.y + 12f, 30f, 30f);
+            GUI.Box(badge, GUIContent.none, BuilderSkin.Key);
+            GUI.Label(badge, number.ToString("00"), BuilderSkin.KeyText);
+
+            float textWidth = Mathf.Max(80f, local.width - 320f);
+            GUI.Label(new Rect(local.x + 52f, local.y + 6f, textWidth, 24f), row.Name, BuilderSkin.NameText);
+            GUI.Label(new Rect(local.x + 52f, local.y + 29f, textWidth, 18f), row.Info, BuilderSkin.Tiny);
+
+            GUI.Label(new Rect(local.xMax - 246f, local.y + 6f, 120f, 24f), FormatMass(row.Mass), BuilderSkin.BodyRight);
+            GUI.Label(new Rect(local.xMax - 246f, local.y + 29f, 120f, 18f),
+                row.IsGroup ? row.Count + " шт." : string.Empty, BuilderSkin.TinyRight);
+
+            var del = new Rect(local.xMax - 46f, local.y + 12f, 32f, 30f);
+            bool delHover = hover && del.Contains(new Vector2(e.mousePosition.x - list.x, e.mousePosition.y - list.y));
+            GUI.Box(del, GUIContent.none, delHover ? BuilderSkin.DangerHover : BuilderSkin.Danger);
+            GUI.Label(del, "×", BuilderSkin.DangerButtonText);
+
+            if (!controlsActive || Dragging || e.type != EventType.MouseDown || e.button != 0)
+            {
+                return;
+            }
+
+            var localMouse = new Vector2(e.mousePosition.x - list.x, e.mousePosition.y - list.y);
+            if (del.Contains(localMouse))
+            {
+                if (row.Group != 0)
+                {
+                    Builder.RemoveGroup(row.Group);
+                }
+                else
+                {
+                    Builder.RemoveAt(row.Index);
+                }
+
+                e.Use();
+                return;
+            }
+
+            if (global.Contains(e.mousePosition))
+            {
+                Builder.SelectPart(row.Index);
+                e.Use();
+            }
+        }
+
+        private void BuildSchematicRows()
+        {
+            schematicRows.Clear();
+            System.Collections.Generic.IReadOnlyList<PlacedPart> parts = Builder.Parts;
+            bool[] used = new bool[parts.Count];
+            for (int i = 0; i < parts.Count; i++)
+            {
+                if (used[i])
+                {
+                    continue;
+                }
+
+                PlacedPart p = parts[i];
+                var row = new SchematicRow
+                {
+                    Index = i,
+                    Group = p.Group,
+                    Count = 1,
+                    Y = p.Pivot.y + p.Metrics.Center,
+                    Name = SchematicName(p),
+                    Info = SchematicInfo(p),
+                    Mass = p.Metrics.MassKg,
+                };
+
+                if (p.Group != 0)
+                {
+                    for (int j = i + 1; j < parts.Count; j++)
+                    {
+                        if (parts[j].Group != p.Group)
+                        {
+                            continue;
+                        }
+
+                        used[j] = true;
+                        row.Count++;
+                        row.Mass += parts[j].Metrics.MassKg;
+                    }
+
+                    if (row.Count > 1)
+                    {
+                        row.Name += " ×" + row.Count;
+                        row.Info = "боковая установка · " + row.Count + " шт.";
+                    }
+                }
+
+                schematicRows.Add(row);
+            }
+
+            schematicRows.Sort((a, b) => b.Y.CompareTo(a.Y));
+        }
+
+        private static string SchematicName(PlacedPart p)
+        {
+            if (p.Kind == PartKind.RcsBlock)
+            {
+                return "Блок РСУ";
+            }
+
+            string name = PartCatalog.DisplayName(p.Kind, p.EngineSpec);
+            if (p.Kind == PartKind.FuelTank && p.Form == TankForm.Cone)
+            {
+                name += " · конус";
+            }
+
+            return name;
+        }
+
+        private static string SchematicInfo(PlacedPart p)
+        {
+            switch (p.Kind)
+            {
+                case PartKind.FuelTank:
+                {
+                    string info = "L " + p.SizeB.ToString("F1") + " м · Ø "
+                        + (p.SizeA * 2f).ToString("F2") + " м";
+                    if (p.Form == TankForm.Cone)
+                    {
+                        info += " → " + (p.SizeTop * 2f).ToString("F2");
+                    }
+
+                    return info;
+                }
+
+                case PartKind.Separator:
+                    return "Ø " + (p.SizeA * 2f).ToString("F2") + " м";
+
+                case PartKind.Engine:
+                    return "H " + p.Metrics.Height.ToString("F1") + " м · Ø "
+                        + (p.Metrics.Radius * 2f).ToString("F1") + " м";
+
+                case PartKind.Capsule:
+                    return "Ø " + (p.Metrics.Radius * 2f).ToString("F1") + " м · H "
+                        + p.Metrics.Height.ToString("F1") + " м";
+
+                case PartKind.Fairing:
+                    return p.Fairing != null
+                        ? "обтекатель · " + FairingShell.PetalsLabel(p.Fairing.Petals)
+                            + " · L " + p.Fairing.Height.ToString("F1") + " м"
+                        : "плита обтекателя";
+
+                case PartKind.HullRing:
+                    return "Ø " + (p.SizeA * 2f).ToString("F2") + " м · H "
+                        + p.SizeB.ToString("F2") + " м" + (p.Sealed ? " · запаян" : string.Empty);
+
+                case PartKind.RcsBlock:
+                    return "блок РСУ";
+
+                default:
+                    return string.Empty;
             }
         }
 
@@ -1486,6 +1959,20 @@ namespace Galilego.Building
         /// fit the window, so the window does not grow — the content is scrolled
         /// with the wheel or the thumb at the right edge.
         /// </summary>
+        /// <summary>One line of the vessel scheme: a stack part or a whole RCS ring.</summary>
+        private struct SchematicRow
+        {
+            public int Index;
+            public int Group;
+            public int Count;
+            public float Y;
+            public string Name;
+            public string Info;
+            public double Mass;
+
+            public bool IsGroup => Group != 0 && Count > 1;
+        }
+
         private void DrawStats(Rect r)
         {
             statsHovered = r.Contains(Event.current.mousePosition);
@@ -2476,6 +2963,78 @@ namespace Galilego.Building
 
             AssignPreset(target, StatsPreset());
             SetHotbarIndex(target);
+        }
+
+        // ─── Eyedropper (middle mouse) ───────────────────────────────────────
+
+        /// <summary>
+        /// Middle mouse on a placed part: put an identical preset into a free
+        /// hotbar slot (or into the current one when all are occupied) and select
+        /// it. This is how a player matches an existing stage diameter without
+        /// reading numbers off the stats column.
+        /// </summary>
+        private void PickAimedPart()
+        {
+            if (Builder == null || !Builder.TryGetAimedPart(out PlacedPart part, out string name))
+            {
+                return;
+            }
+
+            int ringSize = part.Group != 0 ? CountGroup(part.Group) : 1;
+            PartPreset preset = PresetForPart(part, ringSize);
+
+            int target = -1;
+            for (int i = 0; i < hotbar.Length; i++)
+            {
+                if (!hotbar[i].Occupied)
+                {
+                    target = i;
+                    break;
+                }
+            }
+
+            if (target < 0)
+            {
+                target = hotbarIndex >= 0 ? hotbarIndex : 0;
+            }
+
+            AssignPreset(target, preset);
+            SetHotbarIndex(target);
+            pickToast = "ВЗЯТО: " + name;
+            pickToastUntil = Time.unscaledTime + 2.4f;
+        }
+
+        private int CountGroup(int group)
+        {
+            int count = 0;
+            System.Collections.Generic.IReadOnlyList<PlacedPart> parts = Builder.Parts;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                if (parts[i].Group == group)
+                {
+                    count++;
+                }
+            }
+
+            return Mathf.Max(1, count);
+        }
+
+        /// <summary>Preset that recreates a placed part with its frozen sizes.</summary>
+        private static PartPreset PresetForPart(PlacedPart part, int ringSize)
+        {
+            return new PartPreset
+            {
+                Kind = part.Kind,
+                Form = part.Form,
+                Radius = part.SizeA,
+                TopRadius = part.SizeTop,
+                Height = part.Kind == PartKind.Separator ? 0f : part.SizeB,
+                Load = part.Metrics.Load,
+                EngineId = part.EngineSpec != null ? part.EngineSpec.Id : null,
+                Count = part.Kind == PartKind.Fairing && part.Fairing != null
+                    ? part.Fairing.Petals
+                    : part.Kind == PartKind.RcsBlock ? ringSize : 0,
+            };
         }
 
         // ─── Drag and drop ──────────────────────────────────────────────────

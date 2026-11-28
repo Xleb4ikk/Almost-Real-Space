@@ -163,6 +163,16 @@ namespace Galilego.Universe
             return !Blocked && mouse != null && mouse.leftButton.isPressed;
         }
 
+        /// <summary>
+        /// Middle mouse click, unbound by the action table: the build mode uses
+        /// it as the "take the part under the reticle" picker.
+        /// </summary>
+        public static bool MouseMiddleDown()
+        {
+            Mouse mouse = Mouse.current;
+            return !Blocked && mouse != null && mouse.middleButton.wasPressedThisFrame;
+        }
+
         /// <summary>Wheel scroll for this frame (positive is away from the user).</summary>
         public static float MouseScroll()
         {
@@ -177,6 +187,12 @@ namespace Galilego.Universe
         public static bool MouseLeftDown() => !Blocked && Input.GetMouseButtonDown(0);
 
         public static bool MouseLeftHeld() => !Blocked && Input.GetMouseButton(0);
+
+        /// <summary>
+        /// Middle mouse click, unbound by the action table: the build mode uses
+        /// it as the "take the part under the reticle" picker.
+        /// </summary>
+        public static bool MouseMiddleDown() => !Blocked && Input.GetMouseButtonDown(2);
 
         public static float MouseScroll() => Blocked ? 0f : Input.mouseScrollDelta.y;
 #endif
