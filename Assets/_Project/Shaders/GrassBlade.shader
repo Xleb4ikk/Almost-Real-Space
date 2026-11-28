@@ -140,13 +140,16 @@ Shader "Galilego/GrassBlade"
                 float sun = _TerrainSun;
                 float3 radialUp = normalize(positionWS - _TerrainBodyCenterWS);
                 float dayLocal = smoothstep(-0.12, 0.08, dot(radialUp, l));
+                // `sun` (the star's pupil) must not scale the moon: _MoonLightColor
+                // already carries the moon's own pupil. See PlanetSurface.shader —
+                // with both, the night ground reached 4.8× noon for hours.
                 float3 light = float3(_NightAmbient, _NightAmbient, _NightAmbient)
                     + (GalilegoSkyAmbient(n) * _TerrainRadianceScale * dayLocal)
                     + (GalilegoMoonAmbient(n) * _TerrainRadianceScale)
                     + (_SunLightColor * (sun * ndl * shadow * cloudShadow) * _TerrainRadianceScale)
                     + (_SunLightColor * (sun * back * shadow * cloudShadow) * _TerrainRadianceScale)
-                    + (_MoonLightColor * (sun * moonNdl * shadow * cloudShadow) * _TerrainRadianceScale)
-                    + (_MoonLightColor * (sun * moonBack * shadow * cloudShadow) * _TerrainRadianceScale);
+                    + (_MoonLightColor * (moonNdl * shadow * cloudShadow) * _TerrainRadianceScale)
+                    + (_MoonLightColor * (moonBack * shadow * cloudShadow) * _TerrainRadianceScale);
 
                 // Blend to the ground colour: the tone comes from the terrain palette
                 // (_ColGrass, set by the renderer) and goes through the same _GroundTint

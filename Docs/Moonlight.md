@@ -101,19 +101,64 @@ ground. `MoonName` pins a specific moon; empty means auto.
 | `_MoonAmbientColor` | small night-sky fill so moon shadows are not pure black |
 | `_MoonShadowActive` | selects the light that owns HDRP's single cascade map |
 
-The custom shaders add the same Lambert term as the sun:
+The custom shaders add the same Lambert term as the sun — but **without** the
+star's pupil:
 
 ```hlsl
-+ (_MoonLightColor * (sun * moonNdl * shadow * cloudShadow) * _TerrainRadianceScale)
++ (_MoonLightColor * (moonNdl * shadow * cloudShadow) * _TerrainRadianceScale)
 ```
 
-`sun` is `_TerrainSun`, which carries the **star's** pupil (`SkyEnvironment.SunEv`,
-0 EV when there is no star light at the eye). The moon's own night gain is folded
-into `_MoonLightColor` by `MoonlightSystem` (`SkyEnvironment.MoonlightGain`), and
-into the HDRP/Lit moon light in the same place — one exposure for the pad, the road
-and the terrain, and the star term stays at 1x at night. Without that split a camera
-just past the terminator in orbit drew a white planet: the ground's sun term was
-multiplied by the 2¹⁴ night opening.
+`_TerrainSun` is the **star's** pupil (`SkyEnvironment.SunEv`) and it multiplies only
+the star's term. The moon's own night gain is folded into `_MoonLightColor` by
+`MoonlightSystem` (`SkyEnvironment.MoonlightGain`), and into the HDRP/Lit moon light
+in the same place — one exposure for the pad, the road and the terrain. Multiplying
+the moon by `sun` as well gave it *two* pupils, and the star's one is not 1 at night
+(see the next section). The other half of that split is what stops a camera just
+past the terminator in orbit from drawing a white planet: the ground's star term
+must not get the 2¹⁴ night opening.
+
+### The moon is never multiplied by the star's pupil (the 2026-11-28 flash)
+
+Report: *"when I accelerate time and wait for night, the Moon at some moments lights
+the whole world very brightly for a couple of moments — roughly when it is 45° above
+the ground."* It reproduced on every night the Moon was up, for hours of simulation
+time: the moonlit ground read **4.8 × noon** (250× the authored night), then snapped
+back and the night was normal again.
+
+Cause: the shaders used `_TerrainSun` as a shared scene scale, so the moon's ground
+term was multiplied by the **star's** pupil on top of its own. `_TerrainSun = 2^SunEv`
+and `SunEv` is *not* 0 at night: `sunIlluminance` includes `AmbientAmount`, the
+single-scatter sky-ambient integral, and that glow never reaches zero at sunset —
+Terra is small (R = 1143 km) with a 100 km atmosphere, so the air at the top of the
+atmosphere still sees the sun down to −23°, and the far limb further. 10⁻⁴…10⁻³ of
+the day sky is bright *for the pupil*: `SunEv` opens to its 8 EV cap, `_TerrainSun`
+reaches **265**, and stays there for ~2 h of simulation time (until the glow finally
+reaches 0 and it snaps 265 → 1).
+
+| t (sim) | sun el | Moon el | `EyeEv` | `SunEv` | `_TerrainSun` | moon ground term |
+|---|---|---|---|---|---|---|
+| 3.0 h | −16.4° | 86.5° | 8.2 | 5.4 | 45 | 0.014 |
+| 3.5 h | −23.8° | 85.9° | 13.0 | 7.9 | 246 | **2.15** |
+| 4.0 h | −31.1° | 79.2° | 14.0 | 8.0 | 265 | **4.71** |
+| 4.5 h | −38.5° | 72.3° | 14.0 | 8.0 | 265 | **4.80** |
+| 5.0 h | −45.9° | 65.4° | 14.0 | 0.0 | 1 | 0.019 |
+
+(Measured with `AgentScripts/MoonFlashProbe.cs` in Play at warp ×1000 from the
+default scene start. The *window* is set by the SUN's elevation, −20…−46°, so which
+Moon elevation it lands on depends on the lunar phase — the report's "45°" is one
+such night; at warp ×1000 the two hours are a couple of real seconds.)
+
+Rule: **each light carries exactly one pupil.** `_TerrainSun` / `_EyeGain` are the
+star's, `_MoonLightColor` is the moon's. The star's pupil legitimately opens at night
+(the upper air is still lit), and its consumers are the star's own term, the sky
+ambient (`dayLocal`-gated to zero after dark) and the discs — none of them is the
+moon. A shared multiplier is exactly how a "harmless" second gain reaches a light it
+does not belong to.
+
+Verification after the fix: at `t = 187 048 s`, `sunEl = −25.1°`, Moon at **34.2°**,
+`EyeEv = 13.98`, `SunEv = 8.0`, **`_TerrainSun` = 264.4** — and the frame is a normal
+moonlit night (`_MoonLightColor` = 0.08, HDRP moon light 0.42), not a day. Screenshot
+recipe: `AgentScripts/MoonNightShot.cs`.
 
 **The camera exposure must not chase the night.** `SkyEnvironment.ExposureVolume` is
 a *fixed-exposure daylight camera* (`StarRenderer` keeps `Exposure.limitMin = −1`).

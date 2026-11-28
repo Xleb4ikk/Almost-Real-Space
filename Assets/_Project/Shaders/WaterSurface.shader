@@ -674,11 +674,14 @@ Shader "Galilego/WaterSurface"
                 float dayLocal = smoothstep(-0.12, 0.08, dot(baseN, sunDir));
                 float3 waterSky = GalilegoSkyAmbient(n) * waterRad * 1.15 * dayLocal;
                 float3 waterMoonSky = GalilegoMoonAmbient(n) * waterRad * 1.15;
+                // `sun` is the star's pupil and scales only the star's terms: the
+                // moon carries its own pupil in _MoonLightColor (see
+                // PlanetSurface.shader). With both, the night water hit 4.8x noon.
                 float3 lightTerm = float3(_NightAmbient, _NightAmbient, _NightAmbient)
                     + waterSky
                     + waterMoonSky
                      + (_SunLightColor * (sun * (ndl * 0.35 + ndlWrap * 0.65) * cloudShadow) * waterRad)
-                     + (_MoonLightColor * (sun * (moonNdl * 0.35 + moonNdlWrap * 0.65) * cloudShadow) * waterRad);
+                     + (_MoonLightColor * ((moonNdl * 0.35 + moonNdlWrap * 0.65) * cloudShadow) * waterRad);
 
                 float cosT = saturate(dot(n, viewDir));
                 float fresnelPow = pow(1.0 - cosT, 5.0);
@@ -713,7 +716,7 @@ Shader "Galilego/WaterSurface"
 
                 color = (waterBase * lightTerm)
                      + (spec * sun * _SunLightColor * waterRad * cloudShadow)
-                     + (moonSpec * sun * _MoonLightColor * waterRad * cloudShadow * 2.0);
+                     + (moonSpec * _MoonLightColor * waterRad * cloudShadow * 2.0);
 
                 // Wave-body glow (SSS approximation as in Crest/NorthStar): looking
                 // through a crest toward the sun, the wave glows turquoise (forward

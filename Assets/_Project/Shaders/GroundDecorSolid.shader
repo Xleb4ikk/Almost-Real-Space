@@ -242,6 +242,9 @@ Shader "Galilego/GroundDecorSolid"
                 // real sun (_TerrainSun, may exceed 1), hemispherical sky
                 // ambient (see GalilegoSkyAmbient: no *ndl, otherwise the
                 // sunset is black); plus foliage translucency (back).
+                // `sun` is the star's pupil and scales only the star: the moon
+                // already carries its own pupil in _MoonLightColor (see
+                // PlanetSurface.shader — with both, the night ground hit 4.8× noon).
                 float sun = _TerrainSun;
                 float3 radialUp = normalize(input.positionWS - _TerrainBodyCenterWS);
                 float dayLocal = smoothstep(-0.12, 0.08, dot(radialUp, l));
@@ -250,8 +253,8 @@ Shader "Galilego/GroundDecorSolid"
                     + (GalilegoMoonAmbient(n) * _TerrainRadianceScale)
                      + (_SunLightColor * (sun * ndl * shadow * cloudShadow) * _TerrainRadianceScale)
                      + (_SunLightColor * (sun * back * shadow * cloudShadow) * _TerrainRadianceScale)
-                     + (_MoonLightColor * (sun * moonNdl * shadow * cloudShadow) * _TerrainRadianceScale)
-                     + (_MoonLightColor * (sun * moonBack * shadow * cloudShadow) * _TerrainRadianceScale);
+                     + (_MoonLightColor * (moonNdl * shadow * cloudShadow) * _TerrainRadianceScale)
+                     + (_MoonLightColor * (moonBack * shadow * cloudShadow) * _TerrainRadianceScale);
                 float3 color = albedo.rgb * light * _GroundTint.rgb;
                 color += _UnderwaterCausticColor.rgb * UnderwaterCausticMask(input.positionWS, n);
                 return float4(color, 1.0);

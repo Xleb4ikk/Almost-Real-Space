@@ -110,13 +110,15 @@ Shader "Galilego/GroundDecorBillboard"
                 float sun = _TerrainSun;
                 float3 radialUp = normalize(input.positionWS - _TerrainBodyCenterWS);
                 float dayLocal = smoothstep(-0.12, 0.08, dot(radialUp, l));
+                // `sun` (the star's pupil) scales only the star: the moon already
+                // carries its own pupil in _MoonLightColor (see PlanetSurface.shader).
                 float3 light = float3(_NightAmbient, _NightAmbient, _NightAmbient)
                     + (GalilegoSkyAmbient(n) * _TerrainRadianceScale * dayLocal)
                     + (GalilegoMoonAmbient(n) * _TerrainRadianceScale)
                      + (_SunLightColor * (sun * ndl * shadow * cloudShadow) * _TerrainRadianceScale)
                      + (_SunLightColor * (sun * back * shadow * cloudShadow) * _TerrainRadianceScale)
-                     + (_MoonLightColor * (sun * moonNdl * shadow * cloudShadow) * _TerrainRadianceScale)
-                     + (_MoonLightColor * (sun * moonBack * shadow * cloudShadow) * _TerrainRadianceScale);
+                     + (_MoonLightColor * (moonNdl * shadow * cloudShadow) * _TerrainRadianceScale)
+                     + (_MoonLightColor * (moonBack * shadow * cloudShadow) * _TerrainRadianceScale);
                 float3 color = albedo * light * _GroundTint.rgb;
                 color += _UnderwaterCausticColor.rgb * UnderwaterCausticMask(input.positionWS, n);
                 return float4(color, 1.0);

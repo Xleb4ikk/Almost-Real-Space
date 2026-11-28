@@ -957,13 +957,27 @@ Shader "Galilego/PlanetSurface"
                 // the surface normal, with photosphere × atmosphere T colour.
                 // At night only _NightAmbient remains (≈0) → almost black. The
                 // sun term can exceed 1; HDRP global tonemapping handles it.
+                //
+                // `sun` is the STAR's pupil (_TerrainSun) and it scales ONLY the
+                // star's term. The moon's pupil is already inside _MoonLightColor
+                // (MoonlightSystem folds SkyEnvironment.MoonlightGain in), so the
+                // moon must not be multiplied by `sun` on top of it: that pupil is
+                // NOT 1 at night. SunEv opens on AmbientAmount, and the twilight
+                // glow of the upper atmosphere keeps it above 10^-4 for hours after
+                // sunset (Terra is small with a 100 km atmosphere — the air is lit
+                // down to -23 deg), so SunEv sits at its 8 EV cap and _TerrainSun
+                // reaches ~265 while the night branch of the pupil is at 14 EV.
+                // The moon's ground term then read 4.8× NOON and snapped back when
+                // the glow died: the "the Moon floods the whole world for a couple
+                // of moments" report of 2026-11-28. Measured at t = 16 000 s
+                // (sun -31°, Moon 79°): _MoonLightColor = 1.8e-2, _TerrainSun = 265.
                 float sun = _TerrainSun;
                 float dayLocal = smoothstep(-0.12, 0.08, dot(radialUp, sunDir));
                 float3 lightTerm = float3(_NightAmbient, _NightAmbient, _NightAmbient)
                     + (GalilegoSkyAmbient(normal) * _TerrainRadianceScale * dayLocal)
                     + (GalilegoMoonAmbient(normal) * _TerrainRadianceScale)
                      + (_SunLightColor * (sun * regolithSun * shadow * cloudShadow * horizonVis) * _TerrainRadianceScale)
-                     + (_MoonLightColor * (sun * moonNdl * shadow * cloudShadow) * _TerrainRadianceScale);
+                     + (_MoonLightColor * (moonNdl * shadow * cloudShadow) * _TerrainRadianceScale);
 
                 // Vacuum shadow: there is no air to scatter light into it, so the
                 // floor is the parent planet's reflected light (earthshine) — 2 % of

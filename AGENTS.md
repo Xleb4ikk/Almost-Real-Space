@@ -56,6 +56,17 @@ it lifted the pad from ~10 to 118/255. HDRP has **one** cascade atlas: the sun
 owns it by day, the Moon by night (`_MoonShadowActive` selects the bias direction).
 Full write-up: **[`Docs/Moonlight.md`](Docs/Moonlight.md)**.
 
+**One pupil per light.** The custom shaders add the moon as
+`_MoonLightColor * moonNdl * … * _TerrainRadianceScale` — *without* `_TerrainSun`.
+`_TerrainSun` is the star's pupil and it is **not 1 at night**: `SkyEnvironment.SunEv`
+opens to its 8 EV cap on the thin twilight glow of the upper atmosphere (Terra is
+small — R = 1143 km, atmosphere 100 km — so the air stays lit down to ~−23° and the
+pupil sits at its cap for most of the night), `_TerrainSun` = 265. Multiplying the moon
+by it as well made the moonlit ground read **4.8 × noon** — the "the Moon floods the
+whole world for a couple of moments at night, ~45° up" report of 2026-11-28. Reproduce
+with `AgentScripts/MoonFlashProbe.cs` (Play, warp ×1000); verify by eye with
+`AgentScripts/MoonNightShot.cs`.
+
 ## Eclipses — one shadow rule for every body
 
 Solar (Moon in front of Sol from Terra), lunar (Artemis in Terra's penumbra) and a
