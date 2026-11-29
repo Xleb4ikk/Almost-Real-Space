@@ -14,7 +14,8 @@ namespace Galilego.Tablet
     /// UI Toolkit view of the navigation tablet. Binds <see cref="NavState"/> to NavTablet.uxml / NavTablet.uss.
     ///
     /// Layout rule: docks, not drawers. The stage (top bar, map, line-length bar) never changes; the side dock shows
-    /// ONE page at a time (bodies / maneuver plan / planner), so no window is ever opened over another one.
+    /// ONE page at a time (bodies / maneuver plan / planner), picked from an icon rail on the dock's right edge,
+    /// so no window is ever opened over another one.
     /// The map HUD (legend, scale, compass, status) is vector UI text in four reserved corners of the map.
     ///
     /// It does not draw the map: a map renderer produces a texture that is passed to <see cref="SetMapTexture"/>
@@ -78,16 +79,32 @@ namespace Galilego.Tablet
             public Button Center, Isk;
         }
 
-        private static readonly string[] TabTitles = { "Тела", "План", "Планировщик" };
+        private sealed class TabDef
+        {
+            public NavTab Id;
+            public string Slug;
+            public string Title;
+            public string Subtitle;
+        }
+
+        // Visual order of the rail. Append a page here and add #tab-<slug> + #page-<slug> to the
+        // UXML; binding is by name, not by enum index, so the rail can grow without a switch.
+        private static readonly TabDef[] Tabs =
+        {
+            new TabDef { Id = NavTab.Frames, Slug = "frames", Title = "Тела", Subtitle = "Центр и системы координат" },
+            new TabDef { Id = NavTab.Plan, Slug = "plan", Title = "План полёта", Subtitle = "Манёвры и отжиги" },
+            new TabDef { Id = NavTab.Planner, Slug = "planner", Title = "Планировщик", Subtitle = "Поиск окон перелёта" },
+        };
 
         private readonly List<Card> cards = new List<Card>();
         private readonly List<FrameRow> frameRows = new List<FrameRow>();
-        private readonly VisualElement[] pages = new VisualElement[3];
-        private readonly Button[] tabButtons = new Button[3];
-        private readonly string[] tabText = new string[3];
+        private readonly Dictionary<NavTab, VisualElement> pages = new Dictionary<NavTab, VisualElement>();
+        private readonly Dictionary<NavTab, Button> tabButtons = new Dictionary<NavTab, Button>();
+        private readonly Dictionary<NavTab, NavTabIcon> tabIcons = new Dictionary<NavTab, NavTabIcon>();
 
         private VisualElement root, mapView, side, stage;
         private Label tip, mission, worldDate, sDv, sBurn, sNext, banner, chipCenterV, chipFrameV, sideToggleLabel;
+        private Label pageTitle, pageSub, pageIndex, planBadge, railTip;
         private VisualElement planEmpty;
         private ScrollView planList, framesList;
         private TextField fForecast, fHistory;
@@ -173,6 +190,8 @@ namespace Galilego.Tablet
         public void ShowTab(NavTab target)
         {
             if (target == NavTab.Planner && planner == null) { return; }
+            if (bound && !pages.ContainsKey(target)) { return; }
+            HideRailTip();
             NavTab old = tab;
             tab = target;
             if (!bound) { return; }
@@ -186,32 +205,69 @@ namespace Galilego.Tablet
 
         private void ApplyTabs()
         {
-            for (int i = 0; i < pages.Length; i++)
+            foreach (KeyValuePair<NavTab, VisualElement> pair in pages)
             {
-                if (pages[i] != null) { pages[i].EnableInClassList("is-hidden", i != (int)tab); }
-                if (tabButtons[i] != null) { tabButtons[i].EnableInClassList("tab--on", i == (int)tab); }
+                if (pair.Value != null) { pair.Value.EnableInClassList("is-hidden", pair.Key != tab); }
             }
 
-            UpdateTabTitles();
+            foreach (KeyValuePair<NavTab, Button> pair in tabButtons)
+            {
+                if (pair.Value == null) { continue; }
+                pair.Value.EnableInClassList("tab--on", pair.Key == tab);
+                NavTabIcon icon;
+                if (tabIcons.TryGetValue(pair.Key, out icon) && icon != null) { icon.MarkDirtyRepaint(); }
+            }
+
+            UpdatePageHead();
+            UpdateTabBadge();
         }
 
-        private void UpdateTabTitles()
+        private static TabDef FindTab(NavTab id)
         {
-            for (int i = 0; i < tabButtons.Length; i++)
+            for (int i = 0; i < Tabs.Length; i++)
             {
-                if (tabButtons[i] == null) { continue; }
-                string text = TabTitles[i];
-                if (i == (int)NavTab.Plan && State.Plan.Count > 0)
-                {
-                    text += " (" + State.Plan.Count.ToString(CultureInfo.InvariantCulture) + ")";
-                }
-
-                if (!string.Equals(text, tabText[i], StringComparison.Ordinal))
-                {
-                    tabText[i] = text;
-                    tabButtons[i].text = text;
-                }
+                if (Tabs[i].Id == id) { return Tabs[i]; }
             }
+
+            return null;
+        }
+
+        private static int TabPosition(NavTab id)
+        {
+            for (int i = 0; i < Tabs.Length; i++)
+            {
+                if (Tabs[i].Id == id) { return i; }
+            }
+
+            return -1;
+        }
+
+        /// <summary>
+        /// The icon alone says the category; the caption says the page. It also keeps the
+        /// rail extensible: a new icon needs no room for a long word next to it.
+        /// </summary>
+        private void UpdatePageHead()
+        {
+            TabDef def = FindTab(tab);
+            if (def == null) { return; }
+            if (pageTitle != null) { pageTitle.text = def.Title; }
+            if (pageSub != null) { pageSub.text = def.Subtitle; }
+            if (pageIndex != null)
+            {
+                int at = TabPosition(tab);
+                pageIndex.text = (at + 1).ToString("00", CultureInfo.InvariantCulture)
+                    + " / " + Tabs.Length.ToString("00", CultureInfo.InvariantCulture);
+            }
+        }
+
+        /// <summary>The plan keeps its count visible while the page is closed (it used to live in the tab text).</summary>
+        private void UpdateTabBadge()
+        {
+            if (planBadge == null) { return; }
+            int count = State.Plan.Count;
+            planBadge.EnableInClassList("is-hidden", count == 0);
+            if (count == 0) { return; }
+            planBadge.text = count > 99 ? "99+" : count.ToString(CultureInfo.InvariantCulture);
         }
 
         private void SetSideVisible(bool visible)
@@ -244,8 +300,10 @@ namespace Galilego.Tablet
 
             // Committed maneuvers show up on the plan page right away: the player sees what the button did.
             planner.Committed += () => ShowTab(NavTab.Plan);
-            pages[(int)NavTab.Planner].Add(planner);
-            if (tabButtons[(int)NavTab.Planner] != null) { tabButtons[(int)NavTab.Planner].SetEnabled(true); }
+            VisualElement page;
+            if (pages.TryGetValue(NavTab.Planner, out page) && page != null) { page.Add(planner); }
+            Button button;
+            if (tabButtons.TryGetValue(NavTab.Planner, out button) && button != null) { button.SetEnabled(true); }
         }
 
         /// <summary>
@@ -316,14 +374,27 @@ namespace Galilego.Tablet
             sideToggleLabel = root.Q<Label>("side-toggle-l");
             root.Q("side-toggle").AddManipulator(new Clickable(() => SetSideVisible(!sideVisible)));
 
-            // dock tabs
-            pages[(int)NavTab.Frames] = root.Q("page-frames");
-            pages[(int)NavTab.Plan] = root.Q("page-plan");
-            pages[(int)NavTab.Planner] = root.Q("page-planner");
-            BindTab(NavTab.Frames, "tab-frames");
-            BindTab(NavTab.Plan, "tab-plan");
-            BindTab(NavTab.Planner, "tab-planner");
-            tabButtons[(int)NavTab.Planner].SetEnabled(false);   // until the planner exists (needs the simulation)
+            // dock page caption and icon rail
+            pageTitle = root.Q<Label>("page-title");
+            pageSub = root.Q<Label>("page-sub");
+            pageIndex = root.Q<Label>("page-index");
+            planBadge = root.Q<Label>("tab-plan-badge");
+            railTip = root.Q<Label>("rail-tip");
+            pages.Clear();
+            tabButtons.Clear();
+            tabIcons.Clear();
+            for (int i = 0; i < Tabs.Length; i++)
+            {
+                TabDef def = Tabs[i];
+                pages[def.Id] = root.Q("page-" + def.Slug);
+                BindTab(def);
+            }
+
+            Button plannerTab;
+            if (tabButtons.TryGetValue(NavTab.Planner, out plannerTab) && plannerTab != null)
+            {
+                plannerTab.SetEnabled(false);   // until the planner exists (needs the simulation)
+            }
 
             // map HUD
             hudLegend = root.Q("hud-legend");
@@ -413,11 +484,58 @@ namespace Galilego.Tablet
             Refresh();
         }
 
-        private void BindTab(NavTab id, string name)
+        private void BindTab(TabDef def)
         {
-            Button button = root.Q<Button>(name);
-            tabButtons[(int)id] = button;
-            button.clicked += () => ShowTab(id);
+            Button button = root.Q<Button>("tab-" + def.Slug);
+            if (button == null) { return; }
+            tabButtons[def.Id] = button;
+            button.clicked += () => ShowTab(def.Id);
+
+            NavTabIcon icon = button.Q<NavTabIcon>();
+            if (icon != null)
+            {
+                tabIcons[def.Id] = icon;
+
+                // The glyph paints from the inherited USS color. Mark it dirty whenever the
+                // key's state may have changed, so hover / press / active never leave a stale icon.
+                button.RegisterCallback<PointerDownEvent>(_ => icon.MarkDirtyRepaint());
+                button.RegisterCallback<PointerUpEvent>(_ => icon.MarkDirtyRepaint());
+            }
+
+            button.RegisterCallback<PointerEnterEvent>(_ =>
+            {
+                if (icon != null) { icon.MarkDirtyRepaint(); }
+                ShowRailTip(def, button);
+            });
+            button.RegisterCallback<PointerLeaveEvent>(_ =>
+            {
+                if (icon != null) { icon.MarkDirtyRepaint(); }
+                HideRailTip();
+            });
+            button.RegisterCallback<FocusInEvent>(_ =>
+            {
+                if (icon != null) { icon.MarkDirtyRepaint(); }
+                ShowRailTip(def, button);
+            });
+            button.RegisterCallback<FocusOutEvent>(_ =>
+            {
+                if (icon != null) { icon.MarkDirtyRepaint(); }
+                HideRailTip();
+            });
+        }
+
+        /// <summary>Names the key next to the rail; the runtime tooltip cannot be styled from the tablet sheet.</summary>
+        private void ShowRailTip(TabDef def, VisualElement key)
+        {
+            if (railTip == null) { return; }
+            railTip.text = def.Title + "\n" + def.Subtitle;
+            railTip.style.top = key.layout.y - 1f;
+            railTip.AddToClassList("rail-tip--on");
+        }
+
+        private void HideRailTip()
+        {
+            if (railTip != null) { railTip.RemoveFromClassList("rail-tip--on"); }
         }
 
         private void ApplyForecastAvailability()
@@ -849,7 +967,7 @@ namespace Galilego.Tablet
 
             if (planEmpty != null) { planEmpty.EnableInClassList("is-hidden", plan.Count > 0); }
             bannerConflict = -2;   // force the banner to be re-evaluated
-            UpdateTabTitles();
+            UpdateTabBadge();
         }
 
         private Card MakeCard(Maneuver m)

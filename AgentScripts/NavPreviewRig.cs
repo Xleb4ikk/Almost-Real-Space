@@ -108,9 +108,9 @@ namespace Galilego.AgentScripts
             view.AttachPlanner(controller, () => double.NaN);
             view.ShowTab(NavTab.Plan);
 
-            // Match the map view's pixel aspect (644 x 453 UI at 1.25 = 805 x 566),
+            // Match the map view's pixel aspect (618 x 451 UI at 1.25 = 772 x 564),
             // so the preview does not stretch the map the way a mismatched texture would.
-            renderer = new NavMapRenderer(805, 566, false);
+            renderer = new NavMapRenderer(772, 564, false);
             DrawMap(runner);
             MethodInfo rebuild = typeof(NavTabletView).GetMethod("RebuildCards", BindingFlags.Instance | BindingFlags.NonPublic);
             if (rebuild != null) { rebuild.Invoke(view, null); }
@@ -193,6 +193,24 @@ namespace Galilego.AgentScripts
             open.Invoke(dd, null);
             await Task.Delay(250);
             return SaveTarget("AgentScripts/out/nav-dropdown.png");
+        }
+
+        /// <summary>Shows the rail caption without a real pointer (the event path is code-driven).</summary>
+        public static async Task<string> ShootRailTip()
+        {
+            if (!Resolve()) { return "rig not built"; }
+            view.ShowTab(NavTab.Plan);
+            await Task.Delay(120);
+            VisualElement root = go.GetComponent<UIDocument>().rootVisualElement;
+            Label tip = root.Q<Label>("rail-tip");
+            if (tip == null) { return "rail-tip not found"; }
+            tip.text = "Планировщик\nПоиск окон перелёта";
+            tip.style.top = 136f;
+            tip.AddToClassList("rail-tip--on");
+            await Task.Delay(150);
+            string saved = SaveTarget("AgentScripts/out/nav-rail-tip.png");
+            tip.RemoveFromClassList("rail-tip--on");
+            return saved;
         }
 
         public static async Task<string> ShootSideHidden()

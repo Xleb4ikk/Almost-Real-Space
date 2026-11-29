@@ -1,7 +1,8 @@
 /* ==========================================================================================
    Navigation tablet — graphite flight-instrument surface.
 
-   Layout: docks, not drawers (map column + side dock, one page at a time).
+   Layout: docks, not drawers (map column + side dock, one page at a time); the dock's
+   tabs are an icon rail on its right edge, the page caption sits above the page.
    Material: raised keys, inset field wells, a recessed map well; the plot sheet carries a
    polar graticule, the turntable a semicircular elevation gauge, the plan/planner pages a
    continuous procedures spine with numbered nodes.
@@ -95,7 +96,7 @@
 .app-title {
     font-size: 14px;
     color: rgb(236, 239, 243);
-    margin-right: 16px;
+    margin-right: 12px;
     padding-left: 9px;
     height: 26px;
     flex-shrink: 0;
@@ -109,7 +110,7 @@
     flex-direction: row;
     align-items: center;
     height: 28px;
-    padding: 0 12px 0 10px;
+    padding: 0 10px 0 8px;
     margin-right: 0;
     background-color: rgba(0, 0, 0, 0);
     border-left-width: 1px;
@@ -133,7 +134,7 @@
 
 .chip-k {
     color: rgb(116, 127, 140);
-    margin-right: 6px;
+    margin-right: 5px;
     flex-shrink: 0;
     font-size: 9.5px;
 }
@@ -152,8 +153,8 @@
 
 .clock-cell {
     align-items: flex-end;
-    padding-left: 12px;
-    margin-left: 12px;
+    padding-left: 10px;
+    margin-left: 10px;
     border-left-width: 1px;
     border-color: rgb(30, 37, 47);
 }
@@ -174,7 +175,7 @@
     align-items: center;
     height: 28px;
     padding: 0 10px;
-    margin-left: 14px;
+    margin-left: 10px;
     background-color: rgb(20, 26, 34);
     border-width: 1px;
     border-color: rgb(50, 60, 73);
@@ -503,9 +504,9 @@
 }
 
 .side {
-    width: 360px;
+    width: 384px;
     flex-shrink: 0;
-    flex-direction: column;
+    flex-direction: row;
     background-color: rgb(12, 16, 22);
     border-width: 0;
     border-left-width: 1px;
@@ -519,47 +520,99 @@
     display: none;
 }
 
-.tabs {
-    flex-direction: row;
+.side-body {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    min-width: 0;
+    flex-direction: column;
+}
+
+/* The page caption exists because the rail is icon-only: the icon says the category,
+   the caption says the page. It sits where the old text tabs sat (48 px). */
+.page-head {
     height: 48px;
     flex-shrink: 0;
-    padding: 0 8px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 14px;
     border-bottom-width: 1px;
     border-color: rgb(30, 37, 47);
 }
 
+.page-head-l {
+    flex-direction: column;
+    flex-shrink: 1;
+    min-width: 0;
+}
+
+.page-title {
+    color: rgb(236, 239, 243);
+    font-size: 12.5px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.page-sub {
+    color: rgb(116, 127, 140);
+    font-size: 9.5px;
+    margin-top: 1px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.page-index {
+    color: rgb(116, 127, 140);
+    font-size: 9.5px;
+    margin-left: 8px;
+    flex-shrink: 0;
+}
+
+/* The rail is the dock's right edge, cut from the darker plate. The keys are raised on
+   hover and the active one takes the page's fill, so the open page reads as pulled out
+   of the rail. */
+.rail {
+    width: 52px;
+    flex-shrink: 0;
+    flex-direction: column;
+    align-items: center;
+    padding: 8px 0;
+    background-color: rgb(5, 7, 10);
+    border-left-width: 1px;
+    border-color: rgb(30, 37, 47);
+}
+
 .tab {
-    flex-grow: 1;
-    flex-basis: 0;
-    margin: 0;
-    padding: 0 4px;
-    height: 47px;
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    margin: 0 0 6px 0;
+    padding: 0;
+    align-items: center;
+    justify-content: center;
     background-color: rgba(0, 0, 0, 0);
-    border-width: 0;
-    border-bottom-width: 2px;
+    border-width: 1px;
     border-color: rgba(0, 0, 0, 0);
-    border-radius: 0;
-    color: rgb(165, 174, 185);
-    font-size: 11px;
-    -unity-text-align: middle-center;
-    transition-property: color, background-color;
+    border-radius: 4px;
+    color: rgb(116, 127, 140);
+    transition-property: background-color, border-color, color, translate;
     transition-duration: 0.1s;
 }
 
-.tab--sep {
-    border-left-width: 1px;
-    border-left-color: rgb(30, 37, 47);
-}
-
 .tab:hover {
+    background-color: rgb(20, 26, 34);
+    border-color: rgb(50, 60, 73);
     color: rgb(236, 239, 243);
-    background-color: rgba(255, 255, 255, 0.02);
-    border-bottom-color: rgba(0, 0, 0, 0);
 }
 
 .tab:active {
-    background-color: rgba(255, 255, 255, 0.04);
-    border-bottom-color: rgba(0, 0, 0, 0);
+    background-color: rgb(14, 19, 25);
+    border-color: rgb(30, 37, 47);
+    translate: 0 1px;
 }
 
 .tab:focus {
@@ -569,15 +622,67 @@
 
 .tab--on,
 .tab--on:hover,
-.tab--on:focus,
-.tab--on:active {
+.tab--on:focus {
+    background-color: rgb(12, 16, 22);
+    border-color: rgb(50, 60, 73);
     color: rgb(103, 199, 220);
-    border-color: rgb(103, 199, 220);
-    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+}
+
+.tab--on:active {
+    background-color: rgb(9, 13, 18);
+    translate: 0 1px;
 }
 
 .tab:disabled {
-    opacity: 0.4;
+    opacity: 0.35;
+}
+
+.tab-icon {
+    width: 20px;
+    height: 20px;
+}
+
+/* A counter plate, not a notification pill: the plan still shows its size when the
+   page is closed. */
+.tab-badge {
+    position: absolute;
+    right: 2px;
+    top: 2px;
+    min-width: 14px;
+    height: 13px;
+    padding: 0 3px;
+    background-color: rgb(20, 26, 34);
+    border-width: 1px;
+    border-color: rgb(79, 159, 178);
+    border-radius: 3px;
+    color: rgb(155, 224, 238);
+    font-size: 8px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+    -unity-text-align: middle-center;
+    white-space: nowrap;
+}
+
+/* The rail's own caption: the runtime tooltip is a theme popup the tablet cannot style,
+   and an icon key needs its name before the player commits to the click. */
+.rail-tip {
+    position: absolute;
+    display: none;
+    left: -176px;
+    top: 0;
+    width: 168px;
+    padding: 6px 9px;
+    background-color: rgb(12, 16, 22);
+    border-width: 1px;
+    border-color: rgb(50, 60, 73);
+    border-radius: 4px;
+    color: rgb(236, 239, 243);
+    font-size: 10px;
+    white-space: normal;
+    -unity-text-align: upper-left;
+}
+
+.rail-tip--on {
+    display: flex;
 }
 
 .page {

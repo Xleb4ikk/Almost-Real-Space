@@ -3,10 +3,12 @@
     <Style src="NavTabletPlanner.uss" />
 
     <!--
-        Layout: two columns, nothing stacked on top of anything.
+        Layout: stage + side dock; the dock's tab rail is its right edge, next to the tablet edge.
           stage = top bar / map (with four HUD corners) / line-length bar
-          side  = one dock with tabs; opening a tab swaps the page, it never opens a window over another
-        The planner page is added to #page-planner from NavTabletView (code-built form).
+          side  = page header + one page / a vertical rail of icon keys
+        Opening a tab swaps the page; it never opens a window over another. The page header
+        carries the name the icon alone cannot. The planner page is added to #page-planner
+        from NavTabletView (code-built form).
     -->
     <ui:VisualElement name="dev" class="dev">
 
@@ -101,57 +103,76 @@
         </ui:VisualElement>
 
         <ui:VisualElement name="side" class="side">
-            <ui:VisualElement class="tabs">
-                <ui:Button name="tab-frames" text="Тела" class="tab" />
-                <ui:Button name="tab-plan" text="План" class="tab tab--sep" />
-                <ui:Button name="tab-planner" text="Планировщик" class="tab tab--sep" />
+            <ui:VisualElement name="side-body" class="side-body">
+                <ui:VisualElement name="page-head" class="page-head">
+                    <ui:VisualElement class="page-head-l">
+                        <ui:Label name="page-title" text="План полёта" class="page-title" />
+                        <ui:Label name="page-sub" text="Манёвры и отжиги" class="page-sub" />
+                    </ui:VisualElement>
+                    <ui:Label name="page-index" text="02 / 03" class="page-index" />
+                </ui:VisualElement>
+
+                <!-- page: bodies (centre of the map, inertial frame, trails) -->
+                <ui:VisualElement name="page-frames" class="page is-hidden">
+                    <ui:Label name="frames-desc" class="help" text="Центр — что держать в середине карты. ИСК — система координат, в которой нарисованы орбиты: центр тела неподвижен, оси не вращаются. Квадрат слева показывает или прячет след тела." />
+                    <ui:VisualElement class="tr tr-head">
+                        <ui:Label text="След" class="tr-trail tr-head-l" />
+                        <ui:Label text="Тело" class="tr-name tr-head-l" />
+                        <ui:VisualElement class="tr-b" />
+                        <ui:VisualElement class="tr-b tr-isk" />
+                    </ui:VisualElement>
+                    <ui:ScrollView name="frames-list" class="frames-list" />
+                </ui:VisualElement>
+
+                <!-- page: maneuver plan -->
+                <ui:VisualElement name="page-plan" class="page">
+                    <ui:VisualElement class="stats">
+                        <ui:VisualElement class="stat stat--first">
+                            <ui:Label text="Суммарный ΔV" class="stat-cap" />
+                            <ui:Label name="s-dv" class="stat-val" />
+                        </ui:VisualElement>
+                        <ui:VisualElement class="stat">
+                            <ui:Label text="Время отжига" class="stat-cap" />
+                            <ui:Label name="s-burn" class="stat-val" />
+                        </ui:VisualElement>
+                        <ui:VisualElement class="stat stat--last">
+                            <ui:Label text="До ближайшего" class="stat-cap" />
+                            <ui:Label name="s-next" class="stat-val" />
+                        </ui:VisualElement>
+                    </ui:VisualElement>
+                    <ui:VisualElement class="field-block">
+                        <ui:Label text="Система координат нового манёвра" class="field-cap" />
+                        <ui:DropdownField name="m-frame" class="dd" />
+                    </ui:VisualElement>
+                    <ui:VisualElement class="btn-row">
+                        <ui:Button name="add" text="Добавить манёвр" class="btn btn-primary btn-wide" />
+                    </ui:VisualElement>
+                    <ui:Label name="banner" class="banner banner--bad is-hidden" />
+                    <ui:VisualElement name="plan-empty" class="empty">
+                        <ui:Label text="Манёвров пока нет" class="empty-k" />
+                        <ui:Label text="Добавьте манёвр вручную или найдите перелёт на вкладке «Планировщик» — он сам заполнит план." class="empty-t" />
+                    </ui:VisualElement>
+                    <ui:ScrollView name="plan-list" class="plan-list" />
+                </ui:VisualElement>
+
+                <!-- page: planner (PlannerView is added here by code) -->
+                <ui:VisualElement name="page-planner" class="page is-hidden" />
             </ui:VisualElement>
 
-            <!-- page: bodies (centre of the map, inertial frame, trails) -->
-            <ui:VisualElement name="page-frames" class="page is-hidden">
-                <ui:Label name="frames-desc" class="help" text="Центр — что держать в середине карты. ИСК — система координат, в которой нарисованы орбиты: центр тела неподвижен, оси не вращаются. Квадрат слева показывает или прячет след тела." />
-                <ui:VisualElement class="tr tr-head">
-                    <ui:Label text="След" class="tr-trail tr-head-l" />
-                    <ui:Label text="Тело" class="tr-name tr-head-l" />
-                    <ui:VisualElement class="tr-b" />
-                    <ui:VisualElement class="tr-b tr-isk" />
-                </ui:VisualElement>
-                <ui:ScrollView name="frames-list" class="frames-list" />
+            <!-- the rail is the dock's right edge: one icon key per page, caption on hover -->
+            <ui:VisualElement name="rail" class="rail">
+                <ui:Button name="tab-frames" class="tab">
+                    <nav:NavTabIcon name="tab-frames-icon" class="tab-icon" glyph="Bodies" />
+                </ui:Button>
+                <ui:Button name="tab-plan" class="tab">
+                    <nav:NavTabIcon name="tab-plan-icon" class="tab-icon" glyph="Plan" />
+                    <ui:Label name="tab-plan-badge" text="0" class="tab-badge is-hidden" picking-mode="Ignore" />
+                </ui:Button>
+                <ui:Button name="tab-planner" class="tab">
+                    <nav:NavTabIcon name="tab-planner-icon" class="tab-icon" glyph="Planner" />
+                </ui:Button>
+                <ui:Label name="rail-tip" class="rail-tip" picking-mode="Ignore" />
             </ui:VisualElement>
-
-            <!-- page: maneuver plan -->
-            <ui:VisualElement name="page-plan" class="page">
-                <ui:VisualElement class="stats">
-                    <ui:VisualElement class="stat stat--first">
-                        <ui:Label text="Суммарный ΔV" class="stat-cap" />
-                        <ui:Label name="s-dv" class="stat-val" />
-                    </ui:VisualElement>
-                    <ui:VisualElement class="stat">
-                        <ui:Label text="Время отжига" class="stat-cap" />
-                        <ui:Label name="s-burn" class="stat-val" />
-                    </ui:VisualElement>
-                    <ui:VisualElement class="stat stat--last">
-                        <ui:Label text="До ближайшего" class="stat-cap" />
-                        <ui:Label name="s-next" class="stat-val" />
-                    </ui:VisualElement>
-                </ui:VisualElement>
-                <ui:VisualElement class="field-block">
-                    <ui:Label text="Система координат нового манёвра" class="field-cap" />
-                    <ui:DropdownField name="m-frame" class="dd" />
-                </ui:VisualElement>
-                <ui:VisualElement class="btn-row">
-                    <ui:Button name="add" text="Добавить манёвр" class="btn btn-primary btn-wide" />
-                </ui:VisualElement>
-                <ui:Label name="banner" class="banner banner--bad is-hidden" />
-                <ui:VisualElement name="plan-empty" class="empty">
-                    <ui:Label text="Манёвров пока нет" class="empty-k" />
-                    <ui:Label text="Добавьте манёвр вручную или найдите перелёт на вкладке «Планировщик» — он сам заполнит план." class="empty-t" />
-                </ui:VisualElement>
-                <ui:ScrollView name="plan-list" class="plan-list" />
-            </ui:VisualElement>
-
-            <!-- page: planner (PlannerView is added here by code) -->
-            <ui:VisualElement name="page-planner" class="page is-hidden" />
         </ui:VisualElement>
 
     </ui:VisualElement>

@@ -7,19 +7,58 @@ dashboard of rounded cards.
 
 ## Layout rule: docks, not drawers
 
-Two columns, nothing stacked on anything:
+Two columns, nothing stacked on anything; the dock carries its own tab rail on the
+tablet's right edge:
 
 ```
-top bar            │  tabs
-map + four HUD     │  one page (bodies / plan / planner)
-corners            │
-line-length bar    │
+top bar            │  page caption                        │
+map + four HUD     │  one page (bodies / plan / planner)  │ tabs
+corners            │                                      │ (icons)
+line-length bar    │                                      │
 ```
 
 Opening a tab swaps the dock page; the map stays visible and keeps updating (slower
 while the planner's n-body refinement runs). The planner used to be a drawer over the
 map; `NavTabletStation` now throttles the map rebuild instead of stopping it
 (`view.PlannerOpen` → interval ≥ 0.75 s, forced edits still rebuild at once).
+
+### The tab rail
+
+The tabs are not a strip above the page: they are a **vertical rail on the right edge**
+of the dock, where the thumb of a hand holding the tablet would reach them. The rail is
+52 px wide (44 px keys, 4 px inset), dark like the map well. A key is a 44×44 raised
+instrument button; its glyph is a 20 px line icon drawn in a 24-unit box with a
+1.5-unit stroke. Solid ink is reserved for the one element that carries the meaning:
+the burn node on the route, the best window in the plot.
+
+The three glyphs say what the page is, not what the widget is:
+
+| tab | glyph | why |
+| --- | --- | --- |
+| Тела | globe | the page is a list of bodies; the centre/frame buttons sit beside each body |
+| План полёта | route with a filled node | a path and one burn node; the plan is a sequence of burns |
+| Планировщик | 3×3 window field with the best cell lit | the page's own porkchop plot, not a calendar or a magnifier |
+
+The active key takes the page's fill and the ice glyph, so the open page reads as pulled
+out of the rail; the inactive keys stay in the darker plate. The plan count is a 13 px
+counter badge on its key — it used to be `(2)` in the old text tab and would otherwise
+disappear when the page is closed.
+
+**An icon alone is ambiguous, so the page names itself.** A 48 px page caption above the
+page carries the title, a one-line subject and `01 / 03`. The rail also shows the same
+name in `.rail-tip` on hover/focus; it is a tablet-owned Label, not the runtime tooltip,
+because the runtime tooltip is a theme popup outside the tablet tree and cannot be
+styled from `NavTablet.uss`.
+
+Adding a page is deliberately a small operation: add the `NavTab` member and a `TabDef`
+to `NavTabletView.Tabs`, add `#tab-<slug>` and `#page-<slug>` to `NavTablet.uxml` (plus
+the content), and the binding by name picks it up. There is no three-element array to
+grow and no switch to edit; only a genuinely new glyph adds a case to `NavTabIcon`.
+
+The icons are `NavTabIcon` (Painter2D), not imported assets: they inherit the key's USS
+`color` and repaint on hover/press/active, so the state is one class on the parent key,
+not a second icon set. The 44 px keys are also the minimum touch target; the dock still
+works with a mouse and a gamepad focus ring.
 
 `NavTab.Planner` exists only after `AttachPlanner`; the tab is disabled until then.
 `PlannerView.Committed` switches the dock to the plan page so the player sees what
@@ -210,12 +249,13 @@ $u = "C:\Users\xleb4ikk\AppData\Local\Unity\bin\unity.exe"
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlanner
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlannerBottom
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootDropdown
+& $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootRailTip
 & $u cmd editor_stop
 ```
 
 The PNGs land in `AgentScripts/out/`. `Status()` prints the resolved font
-(`unityFont=NotoSans-Regular`), the reference layout (1024×576, map 641.6×451.2, side
-360) and the tab. The rig's map renderer is 805×566 to match that map view at 1.25×;
+(`unityFont=NotoSans-Regular`), the reference layout (1024×576, map 617.6×451.2, side
+384) and the tab. The rig's map renderer is 772×564 to match that map view at 1.25×;
 the station itself computes the texture size in `EnsureOverlayAspect`.
 
 **It is a preview only.** One aspect must be checked on the real station: when the
