@@ -32,7 +32,7 @@ MonoBehaviour:
   m_BindingLogLevel: 0
   m_ClearDepthStencil: 0
   m_ClearColor: 0
-  m_ColorClearValue: {r: 0.011764706, g: 0.043137256, b: 0.02745098, a: 1}
+  m_ColorClearValue: {r: 0.019607844, g: 0.02745098, b: 0.039215688, a: 1}
   m_VertexBudget: 0
   m_ExtraVertexChannels: 0
   m_TextureSlotCount: 8

@@ -435,13 +435,13 @@ namespace Galilego.Tablet
             if (!allowForecast && !ForecastValid)
             {
                 Note = surfacePath
-                    ? "АППАРАТ НА ПОВЕРХНОСТИ · ОРБИТА НЕ СТРОИТСЯ"
+                    ? "АППАРАТ НА ПОВЕРХНОСТИ, ОРБИТА НЕ СТРОИТСЯ"
                     : "ПРОГНОЗ ВЫКЛЮЧЕН: НЕТ СВОБОДНОГО ПОЛЁТА (КОНТАКТ/ПОВЕРХНОСТЬ/СТРОЙКА)";
             }
 
             if (HasShip && string.IsNullOrEmpty(Note))
             {
-                Note = ForecastValid ? "БАЛЛИСТИКА · N-BODY + ЭФЕМЕРИДЫ" : "ЭФЕМЕРИДЫ · N-BODY";
+                Note = ForecastValid ? "БАЛЛИСТИКА: N-BODY + ЭФЕМЕРИДЫ" : "ЭФЕМЕРИДЫ: N-BODY";
             }
         }
 
@@ -1030,8 +1030,8 @@ namespace Galilego.Tablet
             ForecastWindowSeconds = line.EndTimeS - time;
             ForecastTruncated = rotationCap || ForecastWindowSeconds < forecastSeconds - 1e-6d;
             Note = rotationCap
-                ? "ПРОГНОЗ СТОЯНКИ · 1 ОБОРОТ"
-                : "ПРОГНОЗ СТОЯНКИ · ВРАЩЕНИЕ + ОРБИТА";
+                ? "ПРОГНОЗ СТОЯНКИ: 1 ОБОРОТ"
+                : "ПРОГНОЗ СТОЯНКИ: ВРАЩЕНИЕ + ОРБИТА";
         }
 
         private void BuildHistory(StarSystem system, OrbitingBody frame, double time, double historySeconds,
@@ -2224,26 +2224,26 @@ namespace Galilego.Tablet
             string text;
             if (planned)
             {
-                text = "БАЛЛИСТИКА + МАНЁВР · N-BODY";
+                text = "БАЛЛИСТИКА + МАНЁВР: N-BODY";
             }
             else if (ForecastTruncated)
             {
-                text = "БАЛЛИСТИКА · N-BODY, ПЕРВЫЕ " + FormatDays(window);
+                text = "БАЛЛИСТИКА: N-BODY, ПЕРВЫЕ " + FormatDays(window);
             }
             else
             {
                 text = revolutionsLimited
-                    ? "БАЛЛИСТИКА · N-BODY, 3 ВИТКА"
-                    : "БАЛЛИСТИКА · N-BODY + ЭФЕМЕРИДЫ";
+                    ? "БАЛЛИСТИКА: N-BODY, 3 ВИТКА"
+                    : "БАЛЛИСТИКА: N-BODY + ЭФЕМЕРИДЫ";
             }
 
             if (PlanConflict)
             {
-                text = "ПЛАН: КОНФЛИКТ · " + text;
+                text = "ПЛАН: КОНФЛИКТ. " + text;
             }
             else if (PlanOutsideWindow)
             {
-                text = "МАНЁВР ЗА ОКНОМ · " + text;
+                text = "МАНЁВР ЗА ОКНОМ. " + text;
             }
 
             return text;

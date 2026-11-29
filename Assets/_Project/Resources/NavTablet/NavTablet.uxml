@@ -1,92 +1,157 @@
 <ui:UXML xmlns:ui="UnityEngine.UIElements" xmlns:nav="Galilego.Tablet" editor-extension-mode="False">
     <Style src="NavTablet.uss" />
     <Style src="NavTabletPlanner.uss" />
+
+    <!--
+        Layout: two columns, nothing stacked on top of anything.
+          stage = top bar / map (with four HUD corners) / line-length bar
+          side  = one dock with tabs; opening a tab swaps the page, it never opens a window over another
+        The planner page is added to #page-planner from NavTabletView (code-built form).
+    -->
     <ui:VisualElement name="dev" class="dev">
 
-        <!-- left column: map + line-length panel -->
-        <ui:VisualElement name="col" class="col">
-            <ui:VisualElement name="map" class="map">
-                <ui:VisualElement name="map-view" class="map-view" />
+        <ui:VisualElement name="stage" class="stage">
 
-                <ui:VisualElement name="clock" class="clock" picking-mode="Ignore">
+            <ui:VisualElement name="topbar" class="topbar">
+                <ui:VisualElement class="topbar-left">
+                    <ui:Label text="Навигация" class="app-title" />
+                    <ui:VisualElement name="chip-center" class="chip">
+                        <ui:Label text="Центр" class="chip-k" picking-mode="Ignore" />
+                        <ui:Label name="chip-center-v" class="chip-v" picking-mode="Ignore" />
+                    </ui:VisualElement>
+                    <ui:VisualElement name="chip-frame" class="chip chip--fit">
+                        <ui:Label text="ИСК" class="chip-k" picking-mode="Ignore" />
+                        <ui:Label name="chip-frame-v" class="chip-v" picking-mode="Ignore" />
+                    </ui:VisualElement>
+                </ui:VisualElement>
+                <ui:VisualElement class="topbar-right">
                     <ui:VisualElement class="clock-cell" picking-mode="Ignore">
-                        <ui:Label text="ВРЕМЯ МИССИИ" class="clock-cap" />
-                        <ui:Label name="mission" class="clock-val" />
+                        <ui:Label text="Время миссии" class="cap" picking-mode="Ignore" />
+                        <ui:Label name="mission" class="val" picking-mode="Ignore" />
                     </ui:VisualElement>
-                    <ui:VisualElement class="clock-cell clock-cell--sep" picking-mode="Ignore">
-                        <ui:Label text="ДАТА МИРА" class="clock-cap" />
-                        <ui:Label name="world-date" class="clock-val" />
+                    <ui:VisualElement class="clock-cell" picking-mode="Ignore">
+                        <ui:Label text="Дата мира" class="cap" picking-mode="Ignore" />
+                        <ui:Label name="world-date" class="val" picking-mode="Ignore" />
                     </ui:VisualElement>
-                </ui:VisualElement>
-
-                <!-- slide-in window: reference frames -->
-                <ui:VisualElement name="frames" class="pn ov collapsed">
-                    <ui:VisualElement name="frames-body" class="pn-body ov-body">
-                        <ui:Label name="frames-desc" class="ds" />
-                        <ui:VisualElement class="tr tr-head">
-                            <ui:Label text="СЛЕД · ТЕЛО" class="tr-name tr-head-l" />
-                            <ui:Label text="ЦЕНТР" class="tr-b tr-head-c" />
-                            <ui:Label text="ИСК" class="tr-b tr-head-c" />
-                        </ui:VisualElement>
-                        <ui:VisualElement name="frames-table" />
-                    </ui:VisualElement>
-                    <ui:VisualElement name="frames-tab" class="tg tg-side">
-                        <ui:Label name="frames-tab-l" class="tg-label" />
+                    <ui:VisualElement name="side-toggle" class="side-toggle">
+                        <ui:Label name="side-toggle-l" text="Скрыть панель" class="side-toggle-l" picking-mode="Ignore" />
                     </ui:VisualElement>
                 </ui:VisualElement>
-
-                <ui:Label name="tip" class="tip" />
             </ui:VisualElement>
 
-            <ui:VisualElement name="time" class="pn pn-time">
-                <ui:VisualElement name="time-tab" class="tg">
-                    <ui:Label name="time-tab-l" class="tg-label" />
+            <ui:VisualElement name="map" class="map">
+                <ui:VisualElement name="map-view" class="map-view" />
+                <nav:NavPlotGrid name="map-plot" class="map-grid" picking-mode="Ignore" />
+
+                <!-- instrument bezel: four corner marks, no full frame -->
+                <ui:VisualElement class="map-corner map-corner--tl" picking-mode="Ignore" />
+                <ui:VisualElement class="map-corner map-corner--tr" picking-mode="Ignore" />
+                <ui:VisualElement class="map-corner map-corner--bl" picking-mode="Ignore" />
+                <ui:VisualElement class="map-corner map-corner--br" picking-mode="Ignore" />
+
+                <!-- HUD: four reserved corners, text is vector UI (crisp at any resolution) -->
+                <ui:VisualElement name="hud-tl" class="hud hud-tl" picking-mode="Ignore">
+                    <ui:VisualElement name="hud-legend" class="hud-card" picking-mode="Ignore">
+                        <ui:Label name="hud-title" class="hud-title" picking-mode="Ignore" />
+                        <ui:VisualElement name="hud-rows" picking-mode="Ignore" />
+                    </ui:VisualElement>
                 </ui:VisualElement>
-                <ui:VisualElement class="pn-body time-body">
-                    <ui:VisualElement class="row">
-                        <ui:Label name="l-forecast" text="ДЛИНА ПРОГНОЗА" class="row-l" />
-                        <nav:RateSliderElement name="sl-forecast" class="row-s" />
-                        <ui:TextField name="f-forecast" class="tf row-f" is-delayed="true" />
+
+                <ui:VisualElement name="hud-tr" class="hud hud-tr" picking-mode="Ignore">
+                    <ui:VisualElement name="hud-compass" class="hud-card hud-compass" picking-mode="Ignore">
+                        <ui:VisualElement class="hud-compass-row" picking-mode="Ignore">
+                            <ui:Label text="↑" class="hud-compass-arrow" picking-mode="Ignore" />
+                            <ui:Label name="hud-north" class="hud-compass-text" picking-mode="Ignore" />
+                        </ui:VisualElement>
+                        <nav:NavTiltGauge name="hud-tilt-gauge" class="hud-gauge" picking-mode="Ignore" />
+                        <ui:Label name="hud-tilt" class="hud-compass-text" picking-mode="Ignore" />
                     </ui:VisualElement>
-                    <ui:VisualElement class="row">
-                        <ui:Label name="l-history" text="ДЛИНА ИСТОРИИ" class="row-l" />
-                        <nav:RateSliderElement name="sl-history" class="row-s" />
-                        <ui:TextField name="f-history" class="tf row-f" is-delayed="true" />
+                    <ui:Button name="map-reset" text="Сбросить вид" class="btn hud-reset" />
+                </ui:VisualElement>
+
+                <ui:VisualElement name="hud-bl" class="hud hud-bl" picking-mode="Ignore">
+                    <ui:VisualElement name="hud-note-card" class="hud-card" picking-mode="Ignore">
+                        <ui:Label name="hud-note" class="hud-note" picking-mode="Ignore" />
                     </ui:VisualElement>
+                    <ui:Label name="hud-hint" text="Тяните карту — вращать. Колесо — масштаб. Двойной щелчок — сбросить вид." class="hud-hint" picking-mode="Ignore" />
+                </ui:VisualElement>
+
+                <ui:VisualElement name="hud-br" class="hud hud-br hud-scale" picking-mode="Ignore">
+                    <ui:Label name="hud-scale-text" class="hud-scale-text" picking-mode="Ignore" />
+                    <ui:VisualElement name="hud-scale-bar" class="hud-scale-bar" picking-mode="Ignore">
+                        <ui:VisualElement class="hud-scale-mid" picking-mode="Ignore" />
+                    </ui:VisualElement>
+                </ui:VisualElement>
+
+                <ui:Label name="tip" class="tip" picking-mode="Ignore" />
+            </ui:VisualElement>
+
+            <ui:VisualElement name="trailbar" class="trailbar">
+                <ui:VisualElement class="tcell">
+                    <ui:Label name="l-forecast" text="Прогноз" class="tcell-l" />
+                    <nav:RateSliderElement name="sl-forecast" class="row-s" />
+                    <ui:TextField name="f-forecast" class="tf row-f row-f--t" is-delayed="true" />
+                </ui:VisualElement>
+                <ui:VisualElement class="tcell tcell--r">
+                    <ui:Label name="l-history" text="История" class="tcell-l" />
+                    <nav:RateSliderElement name="sl-history" class="row-s" />
+                    <ui:TextField name="f-history" class="tf row-f row-f--t" is-delayed="true" />
                 </ui:VisualElement>
             </ui:VisualElement>
         </ui:VisualElement>
 
-        <!-- right column: flight plan -->
-        <ui:VisualElement name="plan" class="pn pn-plan">
-            <ui:VisualElement name="plan-tab" class="tg">
-                <ui:Label name="plan-tab-l" class="tg-label" />
+        <ui:VisualElement name="side" class="side">
+            <ui:VisualElement class="tabs">
+                <ui:Button name="tab-frames" text="Тела" class="tab" />
+                <ui:Button name="tab-plan" text="План" class="tab tab--sep" />
+                <ui:Button name="tab-planner" text="Планировщик" class="tab tab--sep" />
             </ui:VisualElement>
-            <ui:VisualElement class="pn-body plan-body">
-                <ui:VisualElement class="sum">
-                    <ui:VisualElement class="tile">
-                        <ui:Label text="СУММАРНЫЙ ΔV" class="tile-cap" />
-                        <ui:Label name="s-dv" class="tile-val" />
+
+            <!-- page: bodies (centre of the map, inertial frame, trails) -->
+            <ui:VisualElement name="page-frames" class="page is-hidden">
+                <ui:Label name="frames-desc" class="help" text="Центр — что держать в середине карты. ИСК — система координат, в которой нарисованы орбиты: центр тела неподвижен, оси не вращаются. Квадрат слева показывает или прячет след тела." />
+                <ui:VisualElement class="tr tr-head">
+                    <ui:Label text="След" class="tr-trail tr-head-l" />
+                    <ui:Label text="Тело" class="tr-name tr-head-l" />
+                    <ui:VisualElement class="tr-b" />
+                    <ui:VisualElement class="tr-b tr-isk" />
+                </ui:VisualElement>
+                <ui:ScrollView name="frames-list" class="frames-list" />
+            </ui:VisualElement>
+
+            <!-- page: maneuver plan -->
+            <ui:VisualElement name="page-plan" class="page">
+                <ui:VisualElement class="stats">
+                    <ui:VisualElement class="stat stat--first">
+                        <ui:Label text="Суммарный ΔV" class="stat-cap" />
+                        <ui:Label name="s-dv" class="stat-val" />
                     </ui:VisualElement>
-                    <ui:VisualElement class="tile">
-                        <ui:Label text="СУММАРНОЕ ВРЕМЯ ОТЖИГА" class="tile-cap" />
-                        <ui:Label name="s-burn" class="tile-val" />
+                    <ui:VisualElement class="stat">
+                        <ui:Label text="Время отжига" class="stat-cap" />
+                        <ui:Label name="s-burn" class="stat-val" />
                     </ui:VisualElement>
-                    <ui:VisualElement class="tile">
-                        <ui:Label text="ДО БЛИЖАЙШЕГО МАНЁВРА" class="tile-cap" />
-                        <ui:Label name="s-next" class="tile-val" />
-                    </ui:VisualElement>
-                    <ui:VisualElement class="tile">
-                        <ui:Label text="СИСТЕМА КООРДИНАТ МАНЁВРА" class="tile-cap" />
-                        <ui:DropdownField name="m-frame" class="dd" />
+                    <ui:VisualElement class="stat stat--last">
+                        <ui:Label text="До ближайшего" class="stat-cap" />
+                        <ui:Label name="s-next" class="stat-val" />
                     </ui:VisualElement>
                 </ui:VisualElement>
+                <ui:VisualElement class="field-block">
+                    <ui:Label text="Система координат нового манёвра" class="field-cap" />
+                    <ui:DropdownField name="m-frame" class="dd" />
+                </ui:VisualElement>
                 <ui:VisualElement class="btn-row">
-                    <ui:Button name="add" text="+ МАНЁВР" class="btn btn-wide btn-main" />
-                    <ui:Button name="warp" text="УСКОРИТЬ ДО МАНЁВРА" class="btn btn-wide" enabled="false" />
+                    <ui:Button name="add" text="Добавить манёвр" class="btn btn-primary btn-wide" />
+                </ui:VisualElement>
+                <ui:Label name="banner" class="banner banner--bad is-hidden" />
+                <ui:VisualElement name="plan-empty" class="empty">
+                    <ui:Label text="Манёвров пока нет" class="empty-k" />
+                    <ui:Label text="Добавьте манёвр вручную или найдите перелёт на вкладке «Планировщик» — он сам заполнит план." class="empty-t" />
                 </ui:VisualElement>
                 <ui:ScrollView name="plan-list" class="plan-list" />
             </ui:VisualElement>
+
+            <!-- page: planner (PlannerView is added here by code) -->
+            <ui:VisualElement name="page-planner" class="page is-hidden" />
         </ui:VisualElement>
 
     </ui:VisualElement>

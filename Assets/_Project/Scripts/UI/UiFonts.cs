@@ -6,8 +6,9 @@ namespace Galilego.UI
     /// THE game typeface: Noto Sans (SIL OFL, Resources/Fonts). Every IMGUI
     /// surface — builder, inventory, hotbar toast, pause/settings, time panel,
     /// cheat menu, interaction prompt, build hints and debug readouts — takes
-    /// its font from here. The tablets are UI Toolkit and intentionally keep
-    /// their own face.
+    /// its font from here. The tablets are UI Toolkit and load the same face
+    /// through NavTablet.uss and UnityDefaultRuntimeTheme.tss (Docs/NavTablet.md),
+    /// so the game has one typeface.
     ///
     /// Noto is a little wider and taller than the old Arial/Bahnschrift, so the
     /// general surfaces also take Fit(): a 5 % size trim keeps the old layouts

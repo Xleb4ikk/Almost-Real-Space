@@ -4,18 +4,26 @@ using UnityEngine.UIElements;
 namespace Galilego.Tablet
 {
     /// <summary>
-    /// Rate-slider control: rounded track, fill from the centre to the thumb, centre tick, round glowing thumb.
-    /// All behaviour is in <see cref="RateSlider"/>; this element only feeds it pointer positions and draws it.
+    /// Rate-slider control: a flat fader rail with a rounded active fill, a centre tick and a
+    /// lozenge grip (the macOS slider proportion, not a web range input). All behaviour is in
+    /// <see cref="RateSlider"/>; this element only feeds it pointer positions and draws it.
     /// The owner calls <see cref="Model"/>.Tick(dt) every frame and <see cref="Sync"/> to repaint.
     /// </summary>
     [UxmlElement]
     public partial class RateSliderElement : VisualElement
     {
-        private static readonly Color TrackColor = new Color(0.30f, 0.88f, 0.49f, 0.12f);
-        private static readonly Color FillColor = new Color(0.30f, 0.88f, 0.49f, 0.85f);
-        private static readonly Color TickColor = new Color(0.30f, 0.88f, 0.49f, 0.55f);
-        private static readonly Color ThumbColor = new Color(0.30f, 0.88f, 0.49f, 1f);
-        private static readonly Color ThumbActive = new Color(0.89f, 1f, 0.94f, 1f);
+        // Same tokens as NavTablet.uss: neutral rail, ice fill, light lozenge on a dark collar.
+        private static readonly Color TrackColor = new Color32(30, 37, 47, 255);
+        private static readonly Color FillColor = new Color32(103, 199, 220, 255);
+        private static readonly Color TickColor = new Color32(116, 127, 140, 255);
+        private static readonly Color ThumbColor = new Color32(236, 239, 243, 255);
+        private static readonly Color ThumbActive = new Color32(155, 224, 238, 255);
+        private static readonly Color ThumbRing = new Color32(12, 16, 22, 255);
+
+        private const float GripWidth = 9f;
+        private const float GripHeight = 14f;
+        private const float CollarWidth = 13f;
+        private const float CollarHeight = 18f;
 
         /// <summary>Logic object. Replace it to bind the element to an existing slider (e.g. NavState.ForecastSlider).</summary>
         public RateSlider Model { get; set; } = new RateSlider();
@@ -81,19 +89,18 @@ namespace Galilego.Tablet
         {
             float w = contentRect.width;
             float h = contentRect.height;
-            if (w < 10f || h < 4f) { return; }
+            if (w < 24f || h < 10f) { return; }
 
             Painter2D p = ctx.painter2D;
             float cy = h * 0.5f;
-            float r = Mathf.Min(h * 0.43f, 7f);
-            float x0 = r + 1f;
-            float x1 = w - r - 1f;
+            float x0 = (GripWidth * 0.5f) + 3f;
+            float x1 = w - x0;
             float xm = (x0 + x1) * 0.5f;
             float tx = Mathf.Lerp(x0, x1, Model.ThumbPos01);
 
+            // Rail and fill: equal thickness, round caps. A 3 px rail reads as a fader, not a hairline.
             p.lineCap = LineCap.Round;
-
-            p.lineWidth = 4f;
+            p.lineWidth = 3f;
             p.strokeColor = TrackColor;
             p.BeginPath();
             p.MoveTo(new Vector2(x0, cy));
@@ -102,7 +109,6 @@ namespace Galilego.Tablet
 
             if (Mathf.Abs(tx - xm) > 0.5f)
             {
-                p.lineWidth = 2f;
                 p.strokeColor = FillColor;
                 p.BeginPath();
                 p.MoveTo(new Vector2(xm, cy));
@@ -110,26 +116,45 @@ namespace Galilego.Tablet
                 p.Stroke();
             }
 
+            // Centre of the bipolar range.
             p.lineCap = LineCap.Butt;
             p.lineWidth = 1f;
             p.strokeColor = TickColor;
             p.BeginPath();
-            p.MoveTo(new Vector2(xm, cy - r * 0.8f));
-            p.LineTo(new Vector2(xm, cy + r * 0.8f));
+            p.MoveTo(new Vector2(xm, cy - 4f));
+            p.LineTo(new Vector2(xm, cy + 4f));
             p.Stroke();
 
-            // glow: a few translucent discs, then the thumb
-            for (int i = 3; i >= 1; i--)
-            {
-                p.fillColor = new Color(0.30f, 0.88f, 0.49f, 0.07f);
-                p.BeginPath();
-                p.Arc(new Vector2(tx, cy), r + i * 1.6f, Angle.Degrees(0f), Angle.Degrees(360f));
-                p.Fill();
-            }
+            // A lozenge on a dark collar: the collar separates it from the rail, the grip line
+            // gives the eye a texture to catch when it is dragged.
+            RoundRect(p, tx - (CollarWidth * 0.5f), cy - (CollarHeight * 0.5f), CollarWidth, CollarHeight, CollarWidth * 0.5f, ThumbRing);
+            RoundRect(p, tx - (GripWidth * 0.5f), cy - (GripHeight * 0.5f), GripWidth, GripHeight, GripWidth * 0.5f,
+                Model.Dragging ? ThumbActive : ThumbColor);
 
-            p.fillColor = Model.Dragging ? ThumbActive : ThumbColor;
+            p.lineWidth = 1f;
+            p.strokeColor = TrackColor;
             p.BeginPath();
-            p.Arc(new Vector2(tx, cy), r, Angle.Degrees(0f), Angle.Degrees(360f));
+            p.MoveTo(new Vector2(tx, cy - 3f));
+            p.LineTo(new Vector2(tx, cy + 3f));
+            p.Stroke();
+        }
+
+        private static void RoundRect(Painter2D p, float x, float y, float w, float h, float r, Color color)
+        {
+            float right = x + w;
+            float bottom = y + h;
+            p.fillColor = color;
+            p.BeginPath();
+            p.MoveTo(new Vector2(x + r, y));
+            p.LineTo(new Vector2(right - r, y));
+            p.Arc(new Vector2(right - r, y + r), r, Angle.Degrees(270f), Angle.Degrees(360f));
+            p.LineTo(new Vector2(right, bottom - r));
+            p.Arc(new Vector2(right - r, bottom - r), r, Angle.Degrees(0f), Angle.Degrees(90f));
+            p.LineTo(new Vector2(x + r, bottom));
+            p.Arc(new Vector2(x + r, bottom - r), r, Angle.Degrees(90f), Angle.Degrees(180f));
+            p.LineTo(new Vector2(x, y + r));
+            p.Arc(new Vector2(x + r, y + r), r, Angle.Degrees(180f), Angle.Degrees(270f));
+            p.ClosePath();
             p.Fill();
         }
     }

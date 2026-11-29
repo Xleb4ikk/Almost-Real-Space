@@ -27,10 +27,12 @@ identical, the frame offset is not inside the sampled path.
 
 * **Every body with a parent**, in every frame, gets a history and a forecast **subject
   to the per-body dot** in the frames table — not just the centred body. The panel's
-  column is literally `СЛЕД · ТЕЛО`.
-* **Only the slider span**: `now − history … now + forecast`. The history is bright
-  green, the forecast amber dashed; a short-period moon is capped to three revolutions
-  so a multi-day slider does not become a scribble.
+  headers are `След` and `Тело`.
+* **Only the slider span**: `now − history … now + forecast`. History is muted steel
+  blue; the craft's coast forecast is ice cyan, the path after the planned maneuvers is
+  pink dashed, and every other body's forecast is a dimmer steel-blue dashed. A
+  short-period moon is capped to three revolutions so a multi-day slider does not
+  become a scribble.
 * **The selected ISK is part of the geometry**: the frame body's motion over the span
   is subtracted sample by sample (`body(t) − frame(t)`). Switching `SOL ↔ TERRA`
   changes the Moon's trail from a heliocentric segment to a lunar arc and back.
@@ -138,7 +140,7 @@ File.WriteAllBytes(path, ImageConversion.EncodeToPNG(r.Texture));
 
 At `frame = Terra, center = Terra` the Moon must be a short arc near its marker
 (not a closed ellipse). At `frame = Sol` the same 14 h must be a heliocentric segment.
-The legend must read `ИСТОРИЯ 14:00:00` and the lines must change when the slider moves.
+The legend must read `История 14:00:00` and the lines must change when the slider moves.
 
 The plate is checkable on the same texture: `renderer.Hover(pixelOf(artemisMarker), out text)`
 must return exactly two lines — the name and a row beginning with `H ` holding the craft's

@@ -309,6 +309,14 @@ namespace Galilego.Tablet
             RebuildMapIfNeeded(false);
             TickPreviewAnimation();
             TickInteractiveMap();
+
+            // The map HUD (legend, scale, compass, status) is UI text, not bitmap: hand the view the renderer's
+            // HUD description. It is only a reference, the view reads it at its own refresh rate.
+            if (overlayMap != null)
+            {
+                view.SetHud(overlayMap.Hud);
+            }
+
             view.Tick(Time.unscaledDeltaTime, simDt);
         }
 
@@ -627,13 +635,6 @@ namespace Galilego.Tablet
                 return;
             }
 
-            // The drawer covers the map; rebuilding it under the panel only steals
-            // time from the planner. PlannerClosed forces one rebuild on close.
-            if (view.PlannerOpen)
-            {
-                return;
-            }
-
             bool forced = force;
             int calc = view.State.CalcVersion;
             int viewVersion = view.State.ViewVersion;
@@ -654,6 +655,14 @@ namespace Galilego.Tablet
             // on a slow machine; a fast one still gets the full rate.
             float rebuildSeconds = Mathf.Max(0f, lastRebuildMs) * 0.001f;
             interval = Math.Min(1.0d, Math.Max(interval, rebuildSeconds * 3f));
+
+            // The planner page sits NEXT to the map now (it used to be a drawer over it), so the map keeps
+            // updating - just slower, to leave the frame budget to the planner's n-body refinement.
+            // Edits (view / plan / forecast changes) are still applied at once through `forced`.
+            if (view.PlannerOpen)
+            {
+                interval = Math.Max(interval, 0.75d);
+            }
 
             if (!forced && Time.unscaledTime < nextMapBuild)
             {

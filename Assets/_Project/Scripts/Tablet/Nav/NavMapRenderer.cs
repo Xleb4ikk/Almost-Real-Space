@@ -138,13 +138,19 @@ namespace Galilego.Tablet
         private int lastCenterIndex = -1;
         private int lastBodyCount = -1;
 
-        private static readonly Color32 OrbitColorA = TabletTheme.LineHi;
-        private static readonly Color32 OrbitColorB = TabletTheme.Dim;
-        private static readonly Color32 OrbitColorC = TabletTheme.Line;
-        private static readonly Color32 ForecastColor = TabletTheme.Warn;
-        private static readonly Color32 ManeuverForecastColor = TabletTheme.Bright;
-        private static readonly Color32 SurfaceForecastColor = TabletTheme.Main;
-        private static readonly Color32 SurfaceHistoryColor = TabletTheme.Dim;
+        // Colour means function (see NavTheme): the craft's coast path is cyan, the planned
+        // path after the maneuvers is pink and dashed, where the craft has been is a muted
+        // steel blue, the planets' own trails and orbits stay neutral so they never compete
+        // with the craft.
+        private static readonly Color32 OrbitColorA = NavTheme.LineHi;
+        private static readonly Color32 OrbitColorB = NavTheme.OrbitMid;
+        private static readonly Color32 OrbitColorC = NavTheme.Line;
+        private static readonly Color32 ForecastColor = NavTheme.Main;
+        private static readonly Color32 ManeuverForecastColor = NavTheme.Plan;
+        private static readonly Color32 SurfaceForecastColor = NavTheme.Main;
+        private static readonly Color32 SurfaceHistoryColor = NavTheme.Dim;
+        private static readonly Color32 HistoryColor = NavTheme.History;
+        private static readonly Color32 BodyForecastColor = NavTheme.OrbitMid;
 
         /// <summary>Colours of the ship / apsis markers. One set per kind of orbit.</summary>
         private struct MarkerPalette
@@ -157,39 +163,39 @@ namespace Galilego.Tablet
         /// <summary>Ballistic coast: cyan.</summary>
         private static readonly MarkerPalette BallisticMarkers = new MarkerPalette
         {
-            Main = new Color32(70, 205, 255, 255),
-            Light = new Color32(200, 244, 255, 255),
-            Dark = new Color32(5, 40, 60, 255),
+            Main = NavTheme.Main,
+            Light = new Color32(196, 238, 252, 255),
+            Dark = new Color32(4, 34, 50, 255),
         };
 
         /// <summary>Maneuver (engine firing): orange.</summary>
         private static readonly MarkerPalette ManeuverMarkers = new MarkerPalette
         {
-            Main = new Color32(255, 138, 56, 255),
+            Main = NavTheme.Thrust,
             Light = new Color32(255, 226, 184, 255),
             Dark = new Color32(66, 28, 5, 255),
         };
 
         /// <summary>
-        /// Apsides of the PLANNED orbit (after the last burn): violet. Deliberately
-        /// outside the cyan ballistic / orange thrusting pair, so a glance separates
+        /// Apsides of the PLANNED orbit (after the last burn): pink. Deliberately
+        /// outside the cyan ballistic / orange thrusting pair (colour-vision checked), so a glance separates
         /// "where I am going now" from "where the maneuver takes me".
         /// </summary>
         private static readonly MarkerPalette PlannedMarkers = new MarkerPalette
         {
-            Main = new Color32(198, 132, 255, 255),
-            Light = new Color32(236, 218, 255, 255),
-            Dark = new Color32(40, 16, 62, 255),
+            Main = NavTheme.Plan,
+            Light = new Color32(255, 220, 238, 255),
+            Dark = new Color32(58, 12, 38, 255),
         };
 
         /// <summary>
         /// Ground contact of a forecast leg: the HUD warning amber. Outside the cyan /
-        /// orange / violet families on purpose — this is not where the craft is going,
+        /// orange / pink families on purpose — this is not where the craft is going,
         /// it is where the prediction stops.
         /// </summary>
         private static readonly MarkerPalette ImpactMarkers = new MarkerPalette
         {
-            Main = TabletTheme.Warn,
+            Main = NavTheme.Warn,
             Light = new Color32(255, 248, 220, 255),
             Dark = new Color32(58, 40, 6, 255),
         };
@@ -209,10 +215,10 @@ namespace Galilego.Tablet
             Periapsis,
             Ship,
 
-            /// <summary>Apoapsis of the planned (post-burn) orbit: the violet "АП·М" tag.</summary>
+            /// <summary>Apoapsis of the planned (post-burn) orbit: the pink "АП·М" tag.</summary>
             PlannedApoapsis,
 
-            /// <summary>Periapsis of the planned (post-burn) orbit: the violet "ПР·М" tag.</summary>
+            /// <summary>Periapsis of the planned (post-burn) orbit: the pink "ПР·М" tag.</summary>
             PlannedPeriapsis,
 
             /// <summary>Ground contact of a forecast leg: the amber "УДАР" tag.</summary>
@@ -251,6 +257,12 @@ namespace Galilego.Tablet
 
         public Texture2D Texture => texture;
 
+        /// <summary>
+        /// HUD of the last <see cref="Draw"/> for the full-screen overlay (legend, status, scale bar...).
+        /// The overlay shows it as UI text; the bitmap carries no HUD text there.
+        /// </summary>
+        public NavHud Hud { get; } = new NavHud();
+
         public void Dispose()
         {
             if (texture != null)
@@ -262,8 +274,9 @@ namespace Galilego.Tablet
         /// <summary>Redraw the full texture. Call at 1–4 Hz, not every frame.</summary>
         public void Draw(NavMapModel model, NavState state, NavMapInfo info)
         {
-            canvas.Clear(TabletTheme.Bg);
+            canvas.Clear(NavTheme.Bg);
             picks.Clear();
+            Hud.Clear();
 
             if (model == null)
             {
@@ -317,11 +330,11 @@ namespace Galilego.Tablet
             }
             else if (model.ViewMode == NavViewMode.Surface && model.DominantBody != null && model.DominantBody.Terrain != null)
             {
-                DrawSurfaceHud(model, rect: mapRect);
+                BuildSurfaceHud(model, mapRect);
             }
             else
             {
-                DrawHud(model, state, info, mapRect);
+                BuildHud(model, mapRect);
             }
 
             Upload();
@@ -659,13 +672,13 @@ namespace Galilego.Tablet
                 if (line.Kind == NavLineKind.BodyHistory)
                 {
                     DrawPolylineFade(line.Points, Project, rect,
-                        PixelCanvas.Mix(TabletTheme.Main, TabletTheme.Bg, 0.55f), TabletTheme.Main,
+                        PixelCanvas.Mix(HistoryColor, NavTheme.Bg, 0.55f), HistoryColor,
                         false, 2.2f, 1.8f);
                 }
                 else if (line.Kind == NavLineKind.BodyForecast)
                 {
-                    DrawPolylineFade(line.Points, Project, rect, ForecastColor,
-                        PixelCanvas.Mix(ForecastColor, TabletTheme.Bg, 0.55f), true, 2.2f, 1.8f);
+                    DrawPolylineFade(line.Points, Project, rect, BodyForecastColor,
+                        PixelCanvas.Mix(BodyForecastColor, NavTheme.Bg, 0.55f), true, 2.2f, 1.8f);
                 }
             }
 
@@ -678,9 +691,9 @@ namespace Galilego.Tablet
                     // A parked craft's "history" is the site path from the
                     // ephemerides, not a flown orbit: keep it dim and thin.
                     bool surface = model.HasSurfaceHistory;
-                    Color32 trail = surface ? SurfaceHistoryColor : TabletTheme.Main;
+                    Color32 trail = surface ? SurfaceHistoryColor : HistoryColor;
                     DrawPolylineFade(line.Points, Project, rect,
-                        PixelCanvas.Mix(trail, TabletTheme.Bg, 0.60f), trail, false,
+                        PixelCanvas.Mix(trail, NavTheme.Bg, 0.60f), trail, false,
                         surface ? 1.4f : 2.4f, surface ? 1f : 2.2f);
                 }
             }
@@ -696,18 +709,18 @@ namespace Galilego.Tablet
                         // ballistic orbit. A solid amber circle at 4 m AGL reads as
                         // a very low orbit, which is exactly the wrong message.
                         DrawPolylineFade(line.Points, Project, rect, SurfaceForecastColor,
-                            PixelCanvas.Mix(SurfaceForecastColor, TabletTheme.Bg, 0.55f), true, 1.4f, 1f);
+                            PixelCanvas.Mix(SurfaceForecastColor, NavTheme.Bg, 0.55f), true, 1.4f, 1f);
                     }
                     else
                     {
                         DrawPolylineFade(line.Points, Project, rect, ForecastColor,
-                            PixelCanvas.Mix(ForecastColor, TabletTheme.Bg, 0.50f), false, 2.4f, 2.6f);
+                            PixelCanvas.Mix(ForecastColor, NavTheme.Bg, 0.50f), false, 2.4f, 2.6f);
                     }
                 }
                 else if (line.Kind == NavLineKind.ManeuverForecast)
                 {
                     DrawPolylineFade(line.Points, Project, rect, ManeuverForecastColor,
-                        PixelCanvas.Mix(ManeuverForecastColor, TabletTheme.Bg, 0.55f), true, 2.4f, 2.6f);
+                        PixelCanvas.Mix(ManeuverForecastColor, NavTheme.Bg, 0.55f), true, 2.4f, 2.6f);
                 }
             }
 
@@ -739,7 +752,7 @@ namespace Galilego.Tablet
 
                 float bodyRadius = Mathf.Max(2f, (float)trueRadiusMeters);
                 bool centerBody = i == centerIndex;
-                Color32 color = body.IsFrame || centerBody ? TabletTheme.Bright : BodyColor(i);
+                Color32 color = body.IsFrame || centerBody ? NavTheme.Bright : BodyColor(i);
                 DrawPlanetDisk(model, body, p, bodyRadius, screenRight, screenUp, camDir, rect, color);
             }
 
@@ -755,9 +768,9 @@ namespace Galilego.Tablet
                     if (line.Kind == NavLineKind.ShipHistory)
                     {
                         bool surface = model.HasSurfaceHistory;
-                        Color32 trail = surface ? SurfaceHistoryColor : TabletTheme.Main;
+                        Color32 trail = surface ? SurfaceHistoryColor : HistoryColor;
                         DrawPolylineNearFade(line.Points, Project, rect,
-                            PixelCanvas.Mix(trail, TabletTheme.Bg, 0.60f), trail,
+                            PixelCanvas.Mix(trail, NavTheme.Bg, 0.60f), trail,
                             false, surface ? 1.4f : 2.4f,
                             occluderCenter, occluderRadius, screenRight, screenUp, camDir,
                             surface ? 1f : 2.2f);
@@ -767,20 +780,20 @@ namespace Galilego.Tablet
                         if (model.HasSurfaceForecast)
                         {
                             DrawPolylineNearFade(line.Points, Project, rect, SurfaceForecastColor,
-                                PixelCanvas.Mix(SurfaceForecastColor, TabletTheme.Bg, 0.55f), true, 1.4f,
+                                PixelCanvas.Mix(SurfaceForecastColor, NavTheme.Bg, 0.55f), true, 1.4f,
                                 occluderCenter, occluderRadius, screenRight, screenUp, camDir, 1f);
                         }
                         else
                         {
                             DrawPolylineNearFade(line.Points, Project, rect, ForecastColor,
-                                PixelCanvas.Mix(ForecastColor, TabletTheme.Bg, 0.50f), false, 2.4f,
+                                PixelCanvas.Mix(ForecastColor, NavTheme.Bg, 0.50f), false, 2.4f,
                                 occluderCenter, occluderRadius, screenRight, screenUp, camDir, 2.6f);
                         }
                     }
                     else if (line.Kind == NavLineKind.ManeuverForecast)
                     {
                         DrawPolylineNearFade(line.Points, Project, rect, ManeuverForecastColor,
-                            PixelCanvas.Mix(ManeuverForecastColor, TabletTheme.Bg, 0.55f), true, 2.4f,
+                            PixelCanvas.Mix(ManeuverForecastColor, NavTheme.Bg, 0.55f), true, 2.4f,
                             occluderCenter, occluderRadius, screenRight, screenUp, camDir, 2.6f);
                     }
                 }
@@ -804,7 +817,9 @@ namespace Galilego.Tablet
                     Vector2 end = Project(endpoint);
                     Color32 endColor = line.Kind == NavLineKind.ShipForecast && model.HasSurfaceForecast
                         ? SurfaceForecastColor
-                        : ForecastColor;
+                        : line.Kind == NavLineKind.ManeuverForecast
+                            ? ManeuverForecastColor
+                            : line.Kind == NavLineKind.BodyForecast ? BodyForecastColor : ForecastColor;
                     DrawCross(end.x, end.y, 4f, endColor);
                 }
             }
@@ -827,7 +842,7 @@ namespace Galilego.Tablet
                         int sx = Mathf.RoundToInt(start.x);
                         int sy = Mathf.RoundToInt(start.y);
                         canvas.Fill(sx - 1, sy - 1, 3, 3,
-                            model.HasSurfaceHistory ? SurfaceHistoryColor : TabletTheme.Main);
+                            model.HasSurfaceHistory ? SurfaceHistoryColor : HistoryColor);
                     }
                 }
             }
@@ -890,7 +905,8 @@ namespace Galilego.Tablet
                 double trueRadiusMeters = body.RadiusMeters * scale;
                 float bodyRadius = Mathf.Max(2f, (float)trueRadiusMeters);
                 bool centerBody = i == centerIndex;
-                Color32 color = body.IsFrame || centerBody ? TabletTheme.Bright : BodyColor(i);
+                Color32 color = body.IsFrame || centerBody ? NavTheme.Bright : BodyColor(i);
+                Color32 labelColor = body.IsFrame || centerBody ? NavTheme.Bright : NavTheme.Dim;
                 bool centerVisible = Inside(rect, p, 12f);
                 bool isGlobe = trueRadiusMeters >= 5d;
 
@@ -906,7 +922,7 @@ namespace Galilego.Tablet
 
                 if ((body.IsFrame || centerBody) && !isGlobe)
                 {
-                    DrawCircle(p.x, p.y, bodyRadius + 3f, TabletTheme.Main);
+                    DrawCircle(p.x, p.y, bodyRadius + 3f, NavTheme.Main);
                 }
 
                 string name = body.IsFrame ? "[" + body.Name + "]" : body.Name;
@@ -921,7 +937,7 @@ namespace Galilego.Tablet
                     // — the only number a pilot aims with. The body's radius is not a
                     // navigation datum and is deliberately absent: it read as a
                     // kilometre altitude (see BodyHeightLine).
-                    var pal = new MarkerPalette { Main = color, Light = color, Dark = TabletTheme.Bg };
+                    var pal = new MarkerPalette { Main = labelColor, Light = labelColor, Dark = NavTheme.Bg };
                     int tw = Mathf.Max(PixelCanvas.TextWidth(name), PixelCanvas.TextWidth(heightLine)) + 14;
                     const int th = 12 + 3 + PlateRowHeight;
                     int tx = Mathf.RoundToInt(labelX) - 2;
@@ -936,7 +952,7 @@ namespace Galilego.Tablet
                 }
                 else
                 {
-                    labelBox = DrawLabel(labelX, labelY, name, rect, color);
+                    labelBox = DrawLabel(labelX, labelY, name, rect, labelColor);
                 }
 
                 picks.Add(new PickEntry
@@ -1046,7 +1062,7 @@ namespace Galilego.Tablet
             }
 
             // Apsides of the PLANNED orbit: the conic right after the last burn.
-            // Same plates as the ballistic pair, but violet and marked "·М", with
+            // Same plates as the ballistic pair, but pink and marked "·М", with
             // the post-burn numbers. Drawn after them so the maneuver result is the
             // one that stays on top when the two orbits are close.
             if (model.HasPlannedApsides)
@@ -1358,7 +1374,7 @@ namespace Galilego.Tablet
                     {
                         canvas.Line(
                             Mathf.RoundToInt(previous.x), Mathf.RoundToInt(previous.y),
-                            Mathf.RoundToInt(screen.x), Mathf.RoundToInt(screen.y), TabletTheme.Main);
+                            Mathf.RoundToInt(screen.x), Mathf.RoundToInt(screen.y), NavTheme.Main);
                     }
 
                     previous = screen;
@@ -1375,7 +1391,7 @@ namespace Galilego.Tablet
         {
             int x = Mathf.RoundToInt(centerX);
             int y = Mathf.RoundToInt(centerY);
-            Color32 color = TabletTheme.Bright;
+            Color32 color = NavTheme.Bright;
             canvas.Line(x, y - 7, x + 6, y, color);
             canvas.Line(x + 6, y, x, y + 7, color);
             canvas.Line(x, y + 7, x - 6, y, color);
@@ -1390,7 +1406,7 @@ namespace Galilego.Tablet
                 float length = 18f;
                 float ex = x + (float)(east / speed * length);
                 float ey = y - (float)(north / speed * length);
-                canvas.Line(x, y, Mathf.RoundToInt(ex), Mathf.RoundToInt(ey), TabletTheme.Main);
+                canvas.Line(x, y, Mathf.RoundToInt(ex), Mathf.RoundToInt(ey), NavTheme.Main);
                 canvas.Px(Mathf.RoundToInt(ex), Mathf.RoundToInt(ey), color);
             }
 
@@ -1455,30 +1471,20 @@ namespace Galilego.Tablet
                 latitude, slopeEast, slopeNorth, light, polarIce);
         }
 
-        private void DrawSurfaceHud(NavMapModel model, RectInt rect)
+        private void BuildSurfaceHud(NavMapModel model, RectInt rect)
         {
-            string name = model.DominantBody != null ? (model.DominantBody.Name ?? "?").ToUpperInvariant() : "?";
-            int x = rect.x + 10;
-            int y = rect.y + rect.height - 92;
-            canvas.Fill(x - 4, y - 4, 236, 50, TabletTheme.PanelBg);
-            canvas.Frame(x - 4, y - 4, 236, 50, TabletTheme.Line);
-            canvas.Text(x, y, "РЕЛЬЕФ · " + name, TabletTheme.Main);
-            canvas.Text(x, y + 12,
-                "H " + TabletFormat.Dist(model.ShipHeightAboveTerrain) + " AGL", TabletTheme.Bright);
-            canvas.Text(x, y + 22,
-                "Ш " + TabletFormat.Signed(model.ShipLatitudeDegrees, 2) + "\u00B0  Д "
-                + TabletFormat.Num(model.ShipLongitudeDegrees, 2) + "\u00B0", TabletTheme.Dim);
-            canvas.Text(x, y + 32,
-                "ВЕРТ. " + TabletFormat.Signed(model.ShipVerticalSpeedMps, 1) + " М/С", TabletTheme.Dim);
-
-            int nx = rect.x + rect.width - 26;
-            int ny = rect.y + 22;
-            canvas.VLine(nx, ny, 18, TabletTheme.Bright);
-            canvas.Line(nx, ny, nx - 4, ny + 6, TabletTheme.Bright);
-            canvas.Line(nx, ny, nx + 4, ny + 6, TabletTheme.Bright);
-            canvas.Text(nx - 3, ny - 10, "С", TabletTheme.Bright);
-
-            DrawScaleBar(rect, 1d / Math.Max(1e-9d, lastSurfaceMetersPerPixel));
+            string name = model.DominantBody != null ? NavUi.BodyName(model.DominantBody.Name ?? "?") : "?";
+            Hud.Surface = true;
+            Hud.Title = "Рельеф: " + name;
+            Hud.Readouts.Add("Высота над рельефом: " + TabletFormat.Dist(model.ShipHeightAboveTerrain).ToLowerInvariant());
+            Hud.Readouts.Add("Широта " + TabletFormat.Signed(model.ShipLatitudeDegrees, 2) + "°, долгота "
+                + TabletFormat.Num(model.ShipLongitudeDegrees, 2) + "°");
+            Hud.Readouts.Add("Вертикальная скорость: " + TabletFormat.Signed(model.ShipVerticalSpeedMps, 1) + " м/с");
+            Hud.NorthLabel = "Север";
+            Hud.ShowTilt = false;
+            Hud.Note = NavHud.Sentence(model.Note);
+            Hud.NoteWarn = IsWarnNote(model.Note);
+            BuildScale(rect, 1d / Math.Max(1e-9d, lastSurfaceMetersPerPixel));
         }
 
         private double AutoRadius(NavMapModel model, int centerIndex, bool shipCenter)
@@ -1585,7 +1591,7 @@ namespace Galilego.Tablet
                     Vector2 screen = project(p);
                     if (hasPrevious)
                     {
-                        DrawClippedLine(previous, screen, rect, TabletTheme.Line, false);
+                        DrawClippedLine(previous, screen, rect, NavTheme.Line, false);
                     }
 
                     previous = screen;
@@ -1612,7 +1618,7 @@ namespace Galilego.Tablet
                 Vector2 screen = project(point);
                 if (hasPrevious)
                 {
-                    DrawClippedLine(previous, screen, rect, TabletTheme.Line, true, 1);
+                    DrawClippedLine(previous, screen, rect, NavTheme.Line, true, 1);
                 }
 
                 previous = screen;
@@ -2162,13 +2168,13 @@ namespace Galilego.Tablet
             canvas.PxBlend(xi, yi, color, 0.20f);
             canvas.VLine(xi, yi - 4, 9, color);
             canvas.HLine(xi - 4, yi, 9, color);
-            canvas.PxBlend(xi - 1, yi, TabletTheme.Bg, 1f);
-            canvas.PxBlend(xi + 1, yi, TabletTheme.Bg, 1f);
-            canvas.PxBlend(xi, yi - 1, TabletTheme.Bg, 1f);
-            canvas.PxBlend(xi, yi + 1, TabletTheme.Bg, 1f);
+            canvas.PxBlend(xi - 1, yi, NavTheme.Bg, 1f);
+            canvas.PxBlend(xi + 1, yi, NavTheme.Bg, 1f);
+            canvas.PxBlend(xi, yi - 1, NavTheme.Bg, 1f);
+            canvas.PxBlend(xi, yi + 1, NavTheme.Bg, 1f);
             if (Inside(rect, new Vector2(x, y), 10f))
             {
-                canvas.TextHalo(xi + 6, yi - 3, label, color, TabletTheme.Bg);
+                canvas.TextHalo(xi + 6, yi - 3, label, color, NavTheme.Bg);
             }
         }
 
@@ -2655,7 +2661,7 @@ namespace Galilego.Tablet
 
             // Soft circular halo so the marker separates from bright terrain
             // without darkening a visible square around it.
-            DrawGlowDisc(xi, yi, 12f, TabletTheme.Bg, 0.55f);
+            DrawGlowDisc(xi, yi, 12f, NavTheme.Bg, 0.55f);
             DrawCircleBlend(xi, yi, 10f, pal.Main, 0.20f);
 
             // Velocity arrow first, so the body covers its root. The projected length
@@ -3267,7 +3273,7 @@ namespace Galilego.Tablet
                 }
             }
 
-            DrawCircle(center.x, center.y, radius + 2f, TabletTheme.Warn);
+            DrawCircle(center.x, center.y, radius + 2f, NavTheme.Warn);
         }
 
         private NavBodyTexture GetBodyTexture(OrbitingBody planet)
@@ -3302,38 +3308,31 @@ namespace Galilego.Tablet
 
             // A dark 1 px outline instead of a filled box: the name sits on the
             // globe like a map callout, not like a label sticker.
-            canvas.TextHalo(xi, yi, text, color, TabletTheme.Bg);
+            canvas.TextHalo(xi, yi, text, color, NavTheme.Bg);
             return new RectInt(xi - 3, yi - 2, width + 6, 11);
         }
 
         // ─── HUD / preview ────────────────────────────────────────────────────
 
-        private void DrawHud(NavMapModel model, NavState state, NavMapInfo info, RectInt rect)
+        private void BuildHud(NavMapModel model, RectInt rect)
         {
-            int x = rect.x + 10;
-            int y = rect.y + rect.height - 32;
+            Hud.Note = NavHud.Sentence(model.Note);
+            Hud.NoteWarn = IsWarnNote(model.Note);
+            Hud.ShowTilt = true;
+            Hud.TiltDegrees = Mathf.RoundToInt(ElevationRad * Mathf.Rad2Deg);
+            Hud.NorthLabel = "Верх";
 
-            string frame = model.FrameName;
-            canvas.Text(x, y, "СК: " + frame, TabletTheme.Main);
-            canvas.Text(x, y + 10, TabletFormat.Clip(model.Note, rect.width - 20), NoteColor(model.Note));
             if (model.HasSurfaceFrame)
             {
-                canvas.Text(x, y - 10,
-                    "H " + TabletFormat.Dist(model.ShipHeightAboveTerrain) + " AGL   V "
-                    + TabletFormat.Signed(model.ShipVerticalSpeedMps, 1) + " М/С", TabletTheme.Dim);
+                Hud.Readouts.Add("Высота над рельефом: " + TabletFormat.Dist(model.ShipHeightAboveTerrain).ToLowerInvariant());
+                Hud.Readouts.Add("Вертикальная скорость: " + TabletFormat.Signed(model.ShipVerticalSpeedMps, 1) + " м/с");
             }
 
-            int legendX = x;
-            // No full-orbit row: every body's trail is a time-windowed span, not a
-            // full period. The plan row needs one more line; lift the legend while
-            // it is visible so it never collides with the status text at y.
-            int legendY = y - 33 - (model.PlannedWindowSeconds > 0d || model.BurnMarkers.Count > 0 ? 13 : 0);
-            canvas.Line(legendX, legendY + 3, legendX + 16, legendY + 3,
-                model.HasSurfaceHistory ? SurfaceHistoryColor : TabletTheme.Main);
+            // No full-orbit row: every body's trail is a time-windowed span, not a full period.
             string history;
             if (model.HistorySeconds <= 0d)
             {
-                history = "ИСТОРИЯ ВЫКЛ";
+                history = "История выключена";
             }
             else
             {
@@ -3362,7 +3361,7 @@ namespace Galilego.Tablet
                 if (historyLine == null || historyLine.Points.Count < 2
                     || !double.IsFinite(historyLine.StartTimeS))
                 {
-                    history = "ИСТОРИЯ НЕТ";
+                    history = "Истории нет";
                 }
                 else
                 {
@@ -3378,97 +3377,100 @@ namespace Galilego.Tablet
                     }
 
                     history = extent > 1000d
-                        ? "ИСТОРИЯ " + TabletFormat.Time(historyLine.EndTimeS - historyLine.StartTimeS)
-                        : "ИСТОРИЯ БЕЗ ДВИЖЕНИЯ";
+                        ? "История " + TabletFormat.Time(historyLine.EndTimeS - historyLine.StartTimeS).ToLowerInvariant()
+                        : "История: без движения";
                 }
             }
 
-            if (model.HasSurfaceHistory && history.StartsWith("ИСТОРИЯ", StringComparison.Ordinal))
+            if (model.HasSurfaceHistory && history.StartsWith("История ", StringComparison.Ordinal))
             {
-                history = "ИСТОРИЯ СТОЯНКИ" + history.Substring("ИСТОРИЯ".Length);
+                history = "История стоянки" + history.Substring("История".Length);
             }
 
-            canvas.Text(legendX + 20, legendY, history, TabletTheme.Dim);
+            Hud.Legend.Add(new NavHud.LegendItem
+            {
+                Text = history,
+                Color = model.HasSurfaceHistory ? SurfaceHistoryColor : HistoryColor,
+                Dashed = false,
+                Warn = false,
+            });
 
-            // The craft's own path is solid only while it coasts. A standing craft
-            // has a site track (planet rotation), which must not read as an orbit:
-            // same dashed sample and label as the standing note.
-            string ballistic;
+            // The craft's own path is solid only while it coasts. A standing craft has a site
+            // track (planet rotation), which must not read as an orbit: same dashed sample and
+            // label as the standing note.
             if (model.HasSurfaceForecast)
             {
-                DashedHudLine(legendX, legendY + 15, 16, SurfaceForecastColor);
-                ballistic = "ПРОГНОЗ СТОЯНКИ "
-                    + TabletFormat.Time(model.ForecastWindowSeconds);
+                Hud.Legend.Add(new NavHud.LegendItem
+                {
+                    Text = "Прогноз стоянки " + TabletFormat.Time(model.ForecastWindowSeconds).ToLowerInvariant(),
+                    Color = SurfaceForecastColor,
+                    Dashed = true,
+                });
+            }
+            else if (model.ForecastValid)
+            {
+                double span = model.BallisticWindowSeconds > 0d
+                    ? model.BallisticWindowSeconds
+                    : model.ForecastWindowSeconds;
+                Hud.Legend.Add(new NavHud.LegendItem
+                {
+                    Text = "Баллистика " + TabletFormat.Time(span).ToLowerInvariant(),
+                    Color = ForecastColor,
+                    Dashed = false,
+                });
             }
             else
             {
-                canvas.Line(legendX, legendY + 15, legendX + 16, legendY + 15, ForecastColor);
-                if (model.ForecastValid)
+                NavLine bodyForecast = null;
+                for (int i = 0; i < model.Lines.Count; i++)
                 {
-                    double span = model.BallisticWindowSeconds > 0d
-                        ? model.BallisticWindowSeconds
-                        : model.ForecastWindowSeconds;
-                    ballistic = "БАЛЛИСТИКА " + TabletFormat.Time(span);
-                }
-                else
-                {
-                    NavLine bodyForecast = null;
-                    for (int i = 0; i < model.Lines.Count; i++)
+                    if (model.Lines[i].Kind == NavLineKind.BodyForecast)
                     {
-                        if (model.Lines[i].Kind == NavLineKind.BodyForecast)
-                        {
-                            bodyForecast = model.Lines[i];
-                            break;
-                        }
+                        bodyForecast = model.Lines[i];
+                        break;
                     }
-
-                    ballistic = bodyForecast != null
-                        ? "ПРОГНОЗ " + TabletFormat.Time(bodyForecast.EndTimeS - bodyForecast.StartTimeS)
-                        : "ПРОГНОЗ ВЫКЛ";
                 }
-            }
 
-            canvas.Text(legendX + 20, legendY + 12, ballistic,
-                model.ForecastValid ? TabletTheme.Dim : ForecastColor);
+                Hud.Legend.Add(new NavHud.LegendItem
+                {
+                    Text = bodyForecast != null
+                        ? "Прогноз " + TabletFormat.Time(bodyForecast.EndTimeS - bodyForecast.StartTimeS).ToLowerInvariant()
+                        : "Прогноз выключен",
+                    Color = bodyForecast != null ? BodyForecastColor : NavTheme.Warn,
+                    Dashed = bodyForecast != null,
+                    Warn = bodyForecast == null,
+                });
+            }
 
             if (model.PlannedWindowSeconds > 0d)
             {
-                DashedHudLine(legendX, legendY + 28, 16, ManeuverForecastColor);
-                string plan = "МАНЁВР " + Math.Max(1, model.AppliedManeuverCount).ToString();
-                canvas.Text(legendX + 20, legendY + 25, plan, TabletTheme.Dim);
+                Hud.Legend.Add(new NavHud.LegendItem
+                {
+                    Text = "После манёвров",
+                    Color = ManeuverForecastColor,
+                    Dashed = true,
+                });
             }
             else if (model.BurnMarkers.Count > 0)
             {
                 // Time chosen, ΔV not yet: the ignition point is on the coast line,
                 // there is deliberately no second orbit.
-                DashedHudLine(legendX, legendY + 28, 16, ManeuverForecastColor);
-                string plan = "МАНЁВР " + model.BurnMarkers.Count.ToString() + " · ΔV 0";
-                canvas.Text(legendX + 20, legendY + 25, plan, TabletTheme.Dim);
+                Hud.Legend.Add(new NavHud.LegendItem
+                {
+                    Text = "Манёвр " + model.BurnMarkers.Count + ": ΔV пока 0",
+                    Color = ManeuverForecastColor,
+                    Dashed = true,
+                });
             }
 
-            // Orientation and controls. The screen is a turntable: north is always
-            // up, so the corner cue stays in place while the globe turns under it.
-            int hintX = rect.x + 10;
-            int hintY = rect.y + 8;
-            canvas.Text(hintX, hintY, "ЛКМ/ПКМ — ВРАЩ", TabletTheme.Dim);
-            canvas.Text(hintX, hintY + 10, "КОЛЕСО — МАСШТАБ", TabletTheme.Dim);
-            canvas.Text(hintX, hintY + 20, "2 КЛИКА — СБРОС", TabletTheme.Dim);
-
-            int northX = rect.x + rect.width - 16;
-            int northCenter = northX - 18;
-            canvas.TextRight(northX, hintY, "ВЕРХ", TabletTheme.Main);
-            canvas.VLine(northCenter, hintY + 10, 5, TabletTheme.Main);
-            canvas.Line(northCenter, hintY + 10, northCenter - 3, hintY + 14, TabletTheme.Main);
-            canvas.Line(northCenter, hintY + 10, northCenter + 3, hintY + 14, TabletTheme.Main);
-            int tilt = Mathf.RoundToInt(ElevationRad * Mathf.Rad2Deg);
-            canvas.TextRight(northX, hintY + 20, "УГОЛ " + tilt + "°", TabletTheme.Dim);
-
-            DrawScaleBar(rect, lastScale);
+            BuildScale(rect, lastScale);
         }
 
-        private void DrawScaleBar(RectInt rect, double scale)
+        private void BuildScale(RectInt rect, double scale)
         {
-            if (!(scale > 0d) || !double.IsFinite(scale))
+            Hud.ScaleText = string.Empty;
+            Hud.ScaleFraction = 0f;
+            if (!(scale > 0d) || !double.IsFinite(scale) || rect.width <= 0)
             {
                 return;
             }
@@ -3487,138 +3489,128 @@ namespace Galilego.Tablet
             }
 
             int length = Mathf.Max(8, Mathf.RoundToInt((float)(distance * scale)));
-            int x1 = rect.x + rect.width - 12;
-            int x0 = x1 - length;
-            int y = rect.y + rect.height - 18;
-            canvas.HLine(x0, y, length + 1, TabletTheme.Dim);
-            canvas.VLine(x0, y - 3, 7, TabletTheme.Dim);
-            canvas.VLine(x1, y - 3, 7, TabletTheme.Dim);
-            canvas.TextCenter((x0 + x1) / 2, y - 12, TabletFormat.Dist(distance), TabletTheme.Dim);
-        }
-
-        private void DashedHudLine(int x, int y, int length, Color32 color)
-        {
-            for (int i = 0; i < length; i++)
-            {
-                if ((i / 3) % 2 == 0)
-                {
-                    canvas.Px(x + i, y, color);
-                }
-            }
+            Hud.ScaleText = TabletFormat.Dist(distance).ToLowerInvariant();
+            Hud.ScaleFraction = Mathf.Clamp01(length / (float)Mathf.Max(1, Width));   // the bar is drawn over the whole map view, not just the inner rect
         }
 
         private static Color32 NoteColor(string note)
         {
+            return IsWarnNote(note) ? NavTheme.Warn : NavTheme.Dim;
+        }
+
+        /// <summary>Notes that need attention (impact, stop, forecast off, plan conflict, out of window).</summary>
+        private static bool IsWarnNote(string note)
+        {
             if (string.IsNullOrEmpty(note))
             {
-                return TabletTheme.Dim;
+                return false;
             }
 
-            if (note.IndexOf("УДАР", StringComparison.OrdinalIgnoreCase) >= 0
+            return note.IndexOf("УДАР", StringComparison.OrdinalIgnoreCase) >= 0
                 || note.IndexOf("ОСТАНОВ", StringComparison.OrdinalIgnoreCase) >= 0
                 || note.IndexOf("ВЫКЛ", StringComparison.OrdinalIgnoreCase) >= 0
                 || note.IndexOf("КОНФЛИКТ", StringComparison.OrdinalIgnoreCase) >= 0
-                || note.IndexOf("ЗА ОКНОМ", StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-                return TabletTheme.Warn;
-            }
-
-            return TabletTheme.Dim;
+                || note.IndexOf("ЗА ОКНОМ", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         private void DrawPreviewChrome(NavMapModel model, NavState state, NavMapInfo info, RectInt mapRect)
         {
-            canvas.Text(22, 14, "НАВИГАЦИЯ", TabletTheme.Main, 2);
+            canvas.Text(22, 14, "НАВИГАЦИЯ", NavTheme.Main, 2);
             string subtitle = model != null && model.HasSurfaceFrame && model.DominantBody != null
                 ? "ПЛАНЕТА · " + (model.DominantBody.Name ?? "?").ToUpperInvariant()
                 : "КАРТА ОРБИТ · N-BODY";
-            canvas.Text(24, 36, TabletFormat.Clip(subtitle, 300), TabletTheme.Dim);
-            canvas.Frame(mapRect.x - 4, mapRect.y - 4, mapRect.width + 8, mapRect.height + 8, TabletTheme.Line);
+            canvas.Text(24, 36, TabletFormat.Clip(subtitle, 300), NavTheme.Dim);
+            canvas.Frame(mapRect.x - 4, mapRect.y - 4, mapRect.width + 8, mapRect.height + 8, NavTheme.Line);
 
             int panelX = Width - 286;
             int panelY = 18;
             int panelW = 268;
             int panelH = Height - 36;
-            canvas.Fill(panelX, panelY, panelW, panelH, TabletTheme.PanelBg);
-            canvas.Frame(panelX, panelY, panelW, panelH, TabletTheme.Line);
+            canvas.Fill(panelX, panelY, panelW, panelH, NavTheme.PanelBg);
+            canvas.Frame(panelX, panelY, panelW, panelH, NavTheme.Line);
 
-            canvas.Text(panelX + 12, panelY + 12, "ΔV ПЛАНА", TabletTheme.Dim);
+            canvas.Text(panelX + 12, panelY + 12, "ΔV ПЛАНА", NavTheme.Dim);
             canvas.Text(panelX + 12, panelY + 26, TabletFormat.Num(info != null ? info.PlanDeltaVMs : 0d, 0),
-                TabletTheme.Bright, 2);
-            canvas.Text(panelX + panelW - 12 - PixelCanvas.TextWidth("М/С", 1), panelY + 34, "М/С", TabletTheme.Dim);
+                NavTheme.Bright, 2);
+            canvas.Text(panelX + panelW - 12 - PixelCanvas.TextWidth("М/С", 1), panelY + 34, "М/С", NavTheme.Dim);
 
             string maneuvers = info != null && info.ManeuverCount > 0
                 ? "МАНЁВРОВ: " + info.ManeuverCount
                 : "МАНЁВРОВ НЕТ";
-            canvas.Text(panelX + 12, panelY + 56, maneuvers, TabletTheme.Main);
+            canvas.Text(panelX + 12, panelY + 56, maneuvers, NavTheme.Main);
 
             if (info != null)
             {
-                canvas.Text(panelX + 12, panelY + 82, "МАССА", TabletTheme.Dim);
+                canvas.Text(panelX + 12, panelY + 82, "МАССА", NavTheme.Dim);
                 canvas.Text(panelX + panelW - 12 - PixelCanvas.TextWidth(TabletFormat.Mass(info.MassKg)),
-                    panelY + 82, TabletFormat.Mass(info.MassKg), TabletTheme.Main);
-                canvas.Text(panelX + 12, panelY + 94, "СКОРОСТЬ", TabletTheme.Dim);
+                    panelY + 82, TabletFormat.Mass(info.MassKg), NavTheme.Main);
+                canvas.Text(panelX + 12, panelY + 94, "СКОРОСТЬ", NavTheme.Dim);
                 canvas.Text(panelX + panelW - 12 - PixelCanvas.TextWidth(TabletFormat.Speed(info.SpeedMs) + " М/С"),
-                    panelY + 94, TabletFormat.Speed(info.SpeedMs) + " М/С", TabletTheme.Main);
+                    panelY + 94, TabletFormat.Speed(info.SpeedMs) + " М/С", NavTheme.Main);
                 if (info.HasShip)
                 {
-                    canvas.Text(panelX + 12, panelY + 106, "ВЫСОТА AGL", TabletTheme.Dim);
+                    canvas.Text(panelX + 12, panelY + 106, "ВЫСОТА AGL", NavTheme.Dim);
                     canvas.Text(panelX + panelW - 12 - PixelCanvas.TextWidth(TabletFormat.Dist(info.AltitudeMeters)),
-                        panelY + 106, TabletFormat.Dist(info.AltitudeMeters), TabletTheme.Bright);
-                    canvas.Text(panelX + 12, panelY + 118, "ВЕРТ.", TabletTheme.Dim);
+                        panelY + 106, TabletFormat.Dist(info.AltitudeMeters), NavTheme.Bright);
+                    canvas.Text(panelX + 12, panelY + 118, "ВЕРТ.", NavTheme.Dim);
                     canvas.Text(panelX + panelW - 12 - PixelCanvas.TextWidth(TabletFormat.Signed(info.VerticalSpeedMps, 1) + " М/С"),
-                        panelY + 118, TabletFormat.Signed(info.VerticalSpeedMps, 1) + " М/С", TabletTheme.Main);
+                        panelY + 118, TabletFormat.Signed(info.VerticalSpeedMps, 1) + " М/С", NavTheme.Main);
                 }
             }
 
             if (model != null)
             {
-                canvas.Text(panelX + 12, panelY + 132, "СК", TabletTheme.Dim);
+                canvas.Text(panelX + 12, panelY + 132, "СК", NavTheme.Dim);
                 canvas.Text(panelX + panelW - 12 - PixelCanvas.TextWidth(model.FrameName),
-                    panelY + 132, model.FrameName, TabletTheme.Main);
-                canvas.Text(panelX + 12, panelY + 144, "ТЕЛ", TabletTheme.Dim);
+                    panelY + 132, model.FrameName, NavTheme.Main);
+                canvas.Text(panelX + 12, panelY + 144, "ТЕЛ", NavTheme.Dim);
                 canvas.Text(panelX + panelW - 12 - PixelCanvas.TextWidth(model.Bodies.Count.ToString()),
-                    panelY + 144, model.Bodies.Count.ToString(), TabletTheme.Main);
-                canvas.Text(panelX + 12, panelY + 156, "ПРОГНОЗ", TabletTheme.Dim);
+                    panelY + 144, model.Bodies.Count.ToString(), NavTheme.Main);
+                canvas.Text(panelX + 12, panelY + 156, "ПРОГНОЗ", NavTheme.Dim);
                 string forecastText = model.ForecastValid
                     ? TabletFormat.Time(model.ForecastWindowSeconds)
                     : "ВЫКЛ";
                 canvas.Text(panelX + panelW - 12 - PixelCanvas.TextWidth(forecastText),
-                    panelY + 156, forecastText, model.ForecastValid ? TabletTheme.Main : TabletTheme.Warn);
-                canvas.Text(panelX + 12, panelY + 168, "ИСТОРИЯ", TabletTheme.Dim);
+                    panelY + 156, forecastText, model.ForecastValid ? NavTheme.Main : NavTheme.Warn);
+                canvas.Text(panelX + 12, panelY + 168, "ИСТОРИЯ", NavTheme.Dim);
                 string historyText = model.HistorySeconds > 0d
                     ? TabletFormat.Time(model.HistorySeconds)
                     : "ВЫКЛ";
                 canvas.Text(panelX + panelW - 12 - PixelCanvas.TextWidth(historyText),
-                    panelY + 168, historyText, model.HistorySeconds > 0d ? TabletTheme.Main : TabletTheme.Dim);
+                    panelY + 168, historyText, model.HistorySeconds > 0d ? NavTheme.Main : NavTheme.Dim);
             }
 
             string status = info != null && !string.IsNullOrEmpty(info.Status) ? info.Status : (model != null ? model.Note : "НЕТ ДАННЫХ");
             int statusY = panelY + panelH - 64;
-            canvas.HLine(panelX + 12, statusY - 10, panelW - 24, TabletTheme.Line);
+            canvas.HLine(panelX + 12, statusY - 10, panelW - 24, NavTheme.Line);
             canvas.Text(panelX + 12, statusY, TabletFormat.Clip(status, panelW - 24), NoteColor(status));
 
-            canvas.Text(panelX + 12, panelY + panelH - 22, "E — ОТКРЫТЬ", TabletTheme.Main);
+            canvas.Text(panelX + 12, panelY + panelH - 22, "E — ОТКРЫТЬ", NavTheme.Main);
         }
 
         private void DrawPreviewFooter(NavMapModel model, NavState state, NavMapInfo info, RectInt mapRect)
         {
             int x = mapRect.x + 4;
             int y = mapRect.y + mapRect.height + 6;
-            canvas.Text(x, y, TabletTime.Mission(model != null ? model.TimeSeconds : 0d), TabletTheme.Dim);
+            canvas.Text(x, y, TabletTime.Mission(model != null ? model.TimeSeconds : 0d), NavTheme.Dim);
             string frame = model != null ? model.FrameName : "?";
-            canvas.TextRight(mapRect.x + mapRect.width - 4, y, "СК " + frame, TabletTheme.Dim);
+            canvas.TextRight(mapRect.x + mapRect.width - 4, y, "СК " + frame, NavTheme.Dim);
         }
 
         private void DrawDisconnected(NavMapInfo info)
         {
-            canvas.Fill(0, 0, Width, Height, TabletTheme.Bg);
-            canvas.Text(24, 24, "НАВИГАЦИЯ", TabletTheme.Main, 2);
-            canvas.Text(24, 50, "НЕТ СВЯЗИ С СИМУЛЯЦИЕЙ", TabletTheme.Warn);
-            if (Preview)
+            canvas.Fill(0, 0, Width, Height, NavTheme.Bg);
+            if (!Preview)
             {
-                canvas.Text(24, Height - 28, "E — ОТКРЫТЬ", TabletTheme.Line);
+                // The overlay says it with UI text (a status chip), not with bitmap letters.
+                Hud.Note = "Нет связи с симуляцией";
+                Hud.NoteWarn = true;
+                return;
             }
+
+            canvas.Text(24, 24, "НАВИГАЦИЯ", NavTheme.Main, 2);
+            canvas.Text(24, 50, "НЕТ СВЯЗИ С СИМУЛЯЦИЕЙ", NavTheme.Warn);
+            canvas.Text(24, Height - 28, "E — ОТКРЫТЬ", NavTheme.Line);
         }
 
         private void Upload()

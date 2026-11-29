@@ -132,19 +132,39 @@ selected ISK: `point(t) = body(t) − frame(t)` for `t ∈ [now − history, now
 It is not just the centred body's trail (that was the "the Moon has no orbit" bug), and
 it is **not** a full-period rail: a complete ellipse at T+00:43 ignores the sliders and
 is the "green phantom" the player complained about twice. Short-period moons are capped
-to three revolutions. The per-body dot in the frames table toggles that body's trail;
+to three revolutions. The per-body square in the frames table toggles that body's trail;
 the frame body has no trail (its path in its own frame is zero). An `ИСК` press must
-not reset the wheel zoom. Dim is not used for trails: history is bright green, forecast
-amber dashed, the manoeuvre path white. Full write-up and the headless render recipe:
-**[`Docs/NavOrbits.md`](Docs/NavOrbits.md)**.
+not reset the wheel zoom. Dim is not used for trails: history is a muted steel blue,
+the craft's coast forecast ice cyan, the post-maneuver path pink dashed, and every other
+body's forecast a dimmer dashed steel blue. Full write-up and the headless render
+recipe: **[`Docs/NavOrbits.md`](Docs/NavOrbits.md)**.
+
+## Tablet face — Noto Sans on a graphite instrument
+
+The full-screen navigation tablet is UI Toolkit and uses **Noto Sans** (the game face)
+for all of it: `NavTablet.uss` for labels/controls and `UnityDefaultRuntimeTheme.tss`
+for the dropdown popup. The map bitmap keeps its pixel font. The look is a machined
+graphite plate, not a card dashboard: one light from above (raised keys, inset field
+wells, a recessed map well), panels square and controls rounded (4 px fields, 5 px keys,
+7 px primary, 8 px popup), a 2 px ice bar on the title, one ice-cyan accent and meaning
+colours in `NavTheme`. The fader is a 9×14 capsule on a 3 px rail and the scrollbar a
+7 px capsule; no full pills (they read as tags, especially stacked in the frames table).
+The map is a plotting sheet (`NavPlotGrid`: polar graticule + edge ticks), the turntable
+has a semicircular `NavTiltGauge`, and the plan/planner pages hang numbered nodes on a
+continuous procedures spine. Four display traps already paid for — the scroller arrows
+are `RepeatButton`s (a `Q<Button>` misses them), a 9 px hint needs an explicit height,
+a property named `Angle` shadows the `Angle` struct, and per-side border colours are
+drawn as straight slices across rounded corners (use a uniform border on every rounded
+control) — are in **[`Docs/NavTablet.md`](Docs/NavTablet.md)**, together with the
+shape-scale research and the offscreen preview rig.
 
 ### How this was got wrong twice — do not repeat
 
-* **"Orbit" in this UI means the trail over the selected window.** The column is
-  `СЛЕД · ТЕЛО`, the bottom sliders are `ДЛИНА ИСТОРИИ / ПРОГНОЗА`, and the dots under
-  `СЛЕД` toggle the trail. Never draw a full-period conic as the thing those dots turn
-  on, and never label it `ОРБИТА`: at T+00:43 with a 14 h slider a whole 17-day lunar
-  ellipse is a phantom that ignores the sliders.
+* **"Orbit" in this UI means the trail over the selected window.** The column headers
+  are `След` and `Тело`, the bottom sliders are `Прогноз / История`, and the squares
+  under `След` toggle the trail. Never draw a full-period conic as the thing those
+  squares turn on, and never label it `ОРБИТА`: at T+00:43 with a 14 h slider a whole
+  17-day lunar ellipse is a phantom that ignores the sliders.
 * **The original "the Moon has no orbit" bug was a missing loop, not a missing renderer
   pass.** `BuildBodyTrails` built only the centred body's path; with Terra centred the
   Moon's row toggled nothing. Fix the model loop (`SampleBodyPath` per body), not the

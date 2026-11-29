@@ -1,46 +1,217 @@
-/* Navigation tablet вЂ” same look as the HTML prototype (green phosphor, soft rounded panels).
-   USS has no grid / backdrop-filter / box-shadow / gradients: glass and glow are approximated with
-   translucent fills, borders and (for the slider thumb) Painter2D. Assign your font below. */
+/* ==========================================================================================
+   Navigation tablet — graphite flight-instrument surface.
 
-.dev {
-    --bg: rgb(3, 11, 7);
-    --tx: rgb(191, 242, 208);
-    --mu: rgb(111, 184, 138);
-    --br: rgb(228, 255, 240);
-    --ac: rgb(76, 224, 124);
-    --wn: rgb(240, 196, 80);
-    --bad: rgb(255, 92, 92);
-    --ln: rgba(76, 224, 124, 0.2);
-    --gl: rgba(76, 224, 124, 0.08);
-    --pn: rgba(8, 26, 18, 0.93);
-    --field: rgba(0, 0, 0, 0.32);
+   Layout: docks, not drawers (map column + side dock, one page at a time).
+   Material: raised keys, inset field wells, a recessed map well; the plot sheet carries a
+   polar graticule, the turntable a semicircular elevation gauge, the plan/planner pages a
+   continuous procedures spine with numbered nodes.
+   Shape: panels stay 0–2 px; controls are 4–7 px (primary 7), the popup 8 px; the fader is
+   a capsule on a 3 px rail and the scrollbar is a 7 px capsule. No full pills: the controls
+   are soft, the plate is precise.
+   Colour: one ice-cyan interactive accent; state colours live in NavTheme.cs.
+   Type: Noto Sans, sentence case, semibold values.
+   ========================================================================================== */
+
+.unity-label {
+    margin: 0;
+    padding: 0;
+    color: rgb(236, 239, 243);
 }
 
-/* ---------- root / layout ---------- */
+.dev {
+    --ink-0: rgb(5, 7, 10);
+    --ink-1: rgb(12, 16, 22);
+    --ink-2: rgb(20, 26, 34);
+    --ink-3: rgb(28, 35, 45);
+    --field: rgb(7, 10, 14);
+    --line: rgb(30, 37, 47);
+    --line-hi: rgb(50, 60, 73);
+    --tx: rgb(236, 239, 243);
+    --tx2: rgb(165, 174, 185);
+    --tx3: rgb(116, 127, 140);
+    --ac: rgb(103, 199, 220);
+    --ac-hi: rgb(155, 224, 238);
+    --ac-ink: rgb(6, 22, 27);
+    --ac-soft: rgba(103, 199, 220, 0.12);
+    --plan: rgb(217, 135, 176);
+    --thrust: rgb(221, 138, 69);
+    --wn: rgb(227, 180, 94);
+    --wn-soft: rgba(227, 180, 94, 0.1);
+    --bad: rgb(222, 107, 96);
+    --bad-hi: rgb(238, 150, 140);
+    --bad-soft: rgba(222, 107, 96, 0.08);
+    --veil: rgba(5, 7, 10, 0.66);
+}
+
 .dev {
     flex-grow: 1;
     flex-direction: row;
-    padding: 6px;
-    background-color: rgb(3, 11, 7);
-    color: rgb(191, 242, 208);
-    font-size: 9.5px;
-    letter-spacing: 0.3px;
-    /* -unity-font-definition: url("project://database/Assets/Fonts/Inter-Regular SDF.asset"); */
+    padding: 0;
+    background-color: rgb(5, 7, 10);
+    color: rgb(236, 239, 243);
+    font-size: 11px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-Regular.ttf");
+    -unity-font-style: normal;
 }
-.dev Label { color: rgb(191, 242, 208); margin: 0; padding: 0; }
 
-.col { flex-grow: 1; flex-direction: column; margin-right: 6px; }
+.stage {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    min-width: 0;
+    flex-direction: column;
+    padding: 0 10px 10px 10px;
+}
+
+.stage--wide {
+    padding-right: 10px;
+}
+
+.topbar {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    height: 48px;
+    flex-shrink: 0;
+    padding: 0 2px;
+    border-bottom-width: 1px;
+    border-color: rgb(30, 37, 47);
+}
+
+.topbar-left {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.topbar-right {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+}
+
+.app-title {
+    font-size: 14px;
+    color: rgb(236, 239, 243);
+    margin-right: 16px;
+    padding-left: 9px;
+    height: 26px;
+    flex-shrink: 0;
+    border-left-width: 2px;
+    border-left-color: rgb(103, 199, 220);
+    -unity-text-align: middle-left;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+}
+
+.chip {
+    flex-direction: row;
+    align-items: center;
+    height: 28px;
+    padding: 0 12px 0 10px;
+    margin-right: 0;
+    background-color: rgba(0, 0, 0, 0);
+    border-left-width: 1px;
+    border-bottom-width: 1px;
+    border-color: rgb(30, 37, 47);
+    border-bottom-color: rgba(0, 0, 0, 0);
+    border-radius: 0;
+    flex-shrink: 0;
+    transition-property: border-color;
+    transition-duration: 0.1s;
+}
+
+.chip--fit {
+    flex-shrink: 1;
+    min-width: 0;
+}
+
+.chip:hover {
+    border-bottom-color: rgb(103, 199, 220);
+}
+
+.chip-k {
+    color: rgb(116, 127, 140);
+    margin-right: 6px;
+    flex-shrink: 0;
+    font-size: 9.5px;
+}
+
+.chip-v {
+    color: rgb(236, 239, 243);
+    flex-shrink: 1;
+    min-width: 0;
+    max-width: 116px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+}
+
+.clock-cell {
+    align-items: flex-end;
+    padding-left: 12px;
+    margin-left: 12px;
+    border-left-width: 1px;
+    border-color: rgb(30, 37, 47);
+}
+
+.cap {
+    font-size: 9.5px;
+    color: rgb(116, 127, 140);
+}
+
+.val {
+    font-size: 12px;
+    color: rgb(236, 239, 243);
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+}
+
+.side-toggle {
+    flex-direction: row;
+    align-items: center;
+    height: 28px;
+    padding: 0 10px;
+    margin-left: 14px;
+    background-color: rgb(20, 26, 34);
+    border-width: 1px;
+    border-color: rgb(50, 60, 73);
+    border-radius: 5px;
+    transition-property: background-color, border-color;
+    transition-duration: 0.1s;
+}
+
+.side-toggle:hover {
+    background-color: rgb(28, 35, 45);
+    border-color: rgb(76, 89, 105);
+}
+
+.side-toggle-l {
+    color: rgb(165, 174, 185);
+    font-size: 10.5px;
+}
+
+.side-toggle:hover .side-toggle-l {
+    color: rgb(236, 239, 243);
+}
 
 .map {
     flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    min-height: 0;
+    margin-top: 9px;
+    background-color: rgb(5, 7, 10);
     border-width: 1px;
-    border-color: rgba(76, 224, 124, 0.2);
-    border-radius: 14px;
-    background-color: rgb(4, 20, 16);
-    /* No overflow: hidden here on purpose: a rounded mask (overflow + radius)
-       renders as a solid white box in a player build (UI Toolkit stencil masks
-       break outside the editor). The children clip themselves instead. */
+    border-top-color: rgb(5, 7, 10);
+    border-left-color: rgb(16, 22, 29);
+    border-right-color: rgb(40, 48, 60);
+    border-bottom-color: rgb(50, 60, 73);
+    border-radius: 1px;
 }
+
 .map-view {
     position: absolute;
     left: 0;
@@ -48,235 +219,937 @@
     right: 0;
     bottom: 0;
     background-size: 100% 100%;
-    border-radius: 13px;   /* inside the 1px map border */
+    border-radius: 0;
 }
 
-/* ---------- panels ---------- */
-.pn {
-    background-color: rgba(8, 26, 18, 0.93);
-    border-width: 1px;
-    border-color: rgba(76, 224, 124, 0.2);
-    border-radius: 14px;
-    flex-direction: column;
-    /* No overflow: hidden: rounded masks (overflow + radius) turn solid white
-       in a player build. Collapsed bodies are hidden by visibility/opacity. */
-    transition-property: width, height, translate;
-    transition-duration: 0.3s;
-    transition-timing-function: ease-in-out;
-}
-.pn-time { height: 88px; margin-top: 6px; }
-.pn-time.collapsed { height: 18px; }
-.pn-plan { width: 270px; }
-.pn-plan.collapsed { width: 18px; }
-
-.pn-body { flex-shrink: 0; padding: 2px 10px 8px 10px; }
-.plan-body { width: 268px; flex-grow: 1; }
-.time-body { justify-content: center; padding: 0 12px 8px 12px; }
-.collapsed > .pn-body { opacity: 0; visibility: hidden; }
-
-/* tab / header of a panel */
-.tg {
-    height: 18px;
-    flex-shrink: 0;
-    justify-content: center;
-    padding: 0 10px;
-    /* the header paints the panel's hover highlight, so it follows the
-       panel's rounded corners (the panel itself no longer clips children) */
-    border-top-left-radius: 13px;
-    border-top-right-radius: 13px;
-}
-.tg:hover { background-color: rgba(76, 224, 124, 0.08); }
-.tg-label { color: rgb(111, 184, 138); font-size: 8.5px; letter-spacing: 1.2px; white-space: nowrap; }
-.tg:hover > .tg-label { color: rgb(228, 255, 240); }
-
-/* side panel collapsed: label rotated, strip fills the panel */
-.pn-plan.collapsed > .tg { flex-grow: 1; padding: 0; }
-.pn-plan.collapsed > .tg > .tg-label {
-    position: absolute;
-    left: 14px;
-    top: 8px;
-    width: 160px;
-    transform-origin: left top;
-    rotate: 90deg;
-}
-
-/* slide-in overlay (reference frames) */
-.ov {
+.map-grid {
     position: absolute;
     left: 0;
-    top: 44px;
-    flex-direction: row;
-    border-left-width: 0;
-    border-top-left-radius: 0;
-    border-bottom-left-radius: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
 }
-.ov-body { width: 208px; padding: 8px 10px; }
-.ov.collapsed { translate: -208px 0; }
-.ov.collapsed > .pn-body { opacity: 1; visibility: visible; }
-.tg-side {
-    width: 18px;
-    height: auto;
-    padding: 0;
+
+.map-corner {
+    position: absolute;
+    width: 11px;
+    height: 11px;
+    border-color: rgba(150, 165, 180, 0.55);
+}
+
+.map-corner--tl {
+    left: 6px;
+    top: 6px;
     border-left-width: 1px;
-    border-color: rgba(76, 224, 124, 0.2);
-    border-top-left-radius: 0;
-    border-top-right-radius: 14px;
-    border-bottom-right-radius: 14px;
+    border-top-width: 1px;
 }
-.tg-side > .tg-label { position: absolute; left: 14px; top: 8px; width: 160px; transform-origin: left top; rotate: 90deg; }
 
-/* ---------- clock window ---------- */
-.clock {
+.map-corner--tr {
+    right: 6px;
+    top: 6px;
+    border-right-width: 1px;
+    border-top-width: 1px;
+}
+
+.map-corner--bl {
+    left: 6px;
+    bottom: 6px;
+    border-left-width: 1px;
+    border-bottom-width: 1px;
+}
+
+.map-corner--br {
+    right: 6px;
+    bottom: 6px;
+    border-right-width: 1px;
+    border-bottom-width: 1px;
+}
+
+.hud {
     position: absolute;
-    left: 8px;
-    top: 8px;
+    flex-direction: column;
+}
+
+.hud-tl {
+    left: 20px;
+    top: 18px;
+    max-width: 46%;
+}
+
+.hud-tr {
+    right: 20px;
+    top: 18px;
+    align-items: flex-end;
+    max-width: 46%;
+}
+
+.hud-bl {
+    left: 20px;
+    bottom: 18px;
+    max-width: 62%;
+}
+
+.hud-br {
+    right: 20px;
+    bottom: 18px;
+    align-items: flex-end;
+}
+
+.hud-card {
+    padding: 6px 10px;
+    background-color: rgba(5, 7, 10, 0.68);
+}
+
+.hud-tl > .hud-card,
+.hud-bl > .hud-card {
+    border-left-width: 2px;
+    border-left-color: rgb(50, 60, 73);
+}
+
+.hud-tr > .hud-card {
+    border-right-width: 2px;
+    border-right-color: rgb(50, 60, 73);
+}
+
+.hud-title {
+    color: rgb(236, 239, 243);
+    margin-bottom: 4px;
+    font-size: 10.5px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+}
+
+.hud-row {
     flex-direction: row;
-    padding: 4px 0;
-    background-color: rgba(4, 16, 11, 0.7);
-    border-width: 1px;
-    border-color: rgba(76, 224, 124, 0.2);
-    border-radius: 10px;
+    align-items: center;
+    margin-top: 1px;
+    margin-bottom: 1px;
 }
-.clock-cell { padding: 0 10px; }
-.clock-cell--sep { border-left-width: 1px; border-color: rgba(76, 224, 124, 0.2); }
-.clock-cap { font-size: 7px; letter-spacing: 1.2px; color: rgb(111, 184, 138); }
-.clock-val { font-size: 10.5px; color: rgb(228, 255, 240); -unity-font-style: bold; }
 
-/* ---------- tooltip ---------- */
-.tip {
-    position: absolute;
-    display: none;
-    padding: 4px 8px;
-    background-color: rgba(4, 16, 11, 0.95);
-    border-width: 1px;
-    border-color: rgba(76, 224, 124, 0.2);
-    border-radius: 8px;
-    color: rgb(228, 255, 240);
+.hud-sample {
+    flex-direction: row;
+    align-items: center;
+    width: 22px;
+    height: 4px;
+    margin-right: 9px;
+    flex-shrink: 0;
+}
+
+.hud-bar {
+    width: 22px;
+    height: 2px;
+}
+
+.hud-dash {
+    width: 5px;
+    height: 2px;
+    margin-right: 2px;
+}
+
+.hud-text {
+    color: rgb(165, 174, 185);
+    white-space: normal;
+    font-size: 9.5px;
+}
+
+.hud-text--warn {
+    color: rgb(227, 180, 94);
+}
+
+.hud-readout {
+    color: rgb(236, 239, 243);
+    margin-top: 2px;
+    white-space: normal;
+    font-size: 9.5px;
+}
+
+.hud .hud-card--warn {
+    border-left-color: rgb(227, 180, 94);
+    border-right-color: rgb(227, 180, 94);
+}
+
+.hud-note {
+    color: rgb(165, 174, 185);
+    white-space: normal;
+    font-size: 9.5px;
+}
+
+.hud-note--warn {
+    color: rgb(227, 180, 94);
+}
+
+.hud-hint {
+    color: rgb(138, 150, 164);
+    font-size: 9.5px;
+    margin-top: 7px;
+    height: 16px;
+    padding-bottom: 2px;
     white-space: normal;
     -unity-text-align: upper-left;
 }
-.tip--on { display: flex; }
 
-/* ---------- rows: label | slider | field | zero ---------- */
-.row { flex-direction: row; align-items: center; margin-top: 3px; margin-bottom: 3px; }
-.row-l { width: 84px; color: rgb(111, 184, 138); font-size: 9px; white-space: normal; }
-.row-s { flex-grow: 1; height: 14px; }
-.row-f { width: 98px; margin-left: 6px; }
-.row-l--tan { color: rgb(255, 210, 63); }
-.row-l--nrm { color: rgb(63, 224, 255); }
-.row-l--bin { color: rgb(255, 90, 217); }
+.hud-compass {
+    align-items: flex-end;
+}
 
-/* ---------- text fields ---------- */
-.tf { margin: 0; }
+.hud-compass-row {
+    flex-direction: row;
+    align-items: center;
+}
+
+.hud-compass-arrow {
+    font-size: 12px;
+    color: rgb(236, 239, 243);
+    margin-right: 6px;
+}
+
+.hud-compass-text {
+    color: rgb(165, 174, 185);
+    font-size: 9.5px;
+}
+
+.hud-gauge {
+    width: 68px;
+    height: 34px;
+    margin-top: 5px;
+}
+
+.hud-scale {
+    align-items: flex-end;
+}
+
+.hud-scale-text {
+    color: rgb(165, 174, 185);
+    margin-bottom: 3px;
+    font-size: 9.5px;
+    -unity-text-outline-width: 1px;
+    -unity-text-outline-color: rgb(5, 7, 10);
+}
+
+.hud-scale-bar {
+    height: 7px;
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-bottom-width: 1px;
+    border-color: rgb(165, 174, 185);
+    min-width: 8px;
+}
+
+.hud-scale-mid {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    width: 1px;
+    height: 5px;
+    background-color: rgb(165, 174, 185);
+}
+
+.tip {
+    position: absolute;
+    display: none;
+    max-width: 220px;
+    padding: 5px 9px;
+    background-color: rgb(12, 16, 22);
+    border-width: 0;
+    border-left-width: 2px;
+    border-color: rgb(103, 199, 220);
+    border-radius: 4px;
+    color: rgb(236, 239, 243);
+    white-space: normal;
+    font-size: 10px;
+    -unity-text-align: upper-left;
+}
+
+.tip--on {
+    display: flex;
+}
+
+.trailbar {
+    flex-direction: row;
+    align-items: center;
+    height: 46px;
+    flex-shrink: 0;
+    margin-top: 10px;
+    padding: 0 14px;
+    background-color: rgb(12, 16, 22);
+    border-width: 0;
+    border-top-width: 1px;
+    border-bottom-width: 1px;
+    border-top-color: rgb(50, 60, 73);
+    border-bottom-color: rgb(5, 7, 10);
+    border-radius: 0;
+}
+
+.tcell {
+    flex-direction: row;
+    align-items: center;
+    flex-grow: 1;
+    flex-basis: 0;
+    min-width: 0;
+}
+
+.tcell--r {
+    margin-left: 22px;
+}
+
+.tcell-l {
+    width: 60px;
+    flex-shrink: 0;
+    color: rgb(165, 174, 185);
+    font-size: 10px;
+}
+
+.tcell-l--warn {
+    color: rgb(227, 180, 94);
+}
+
+.side {
+    width: 360px;
+    flex-shrink: 0;
+    flex-direction: column;
+    background-color: rgb(12, 16, 22);
+    border-width: 0;
+    border-left-width: 1px;
+    border-top-width: 1px;
+    border-left-color: rgb(30, 37, 47);
+    border-top-color: rgb(28, 35, 45);
+    border-radius: 0;
+}
+
+.side--hidden {
+    display: none;
+}
+
+.tabs {
+    flex-direction: row;
+    height: 48px;
+    flex-shrink: 0;
+    padding: 0 8px;
+    border-bottom-width: 1px;
+    border-color: rgb(30, 37, 47);
+}
+
+.tab {
+    flex-grow: 1;
+    flex-basis: 0;
+    margin: 0;
+    padding: 0 4px;
+    height: 47px;
+    background-color: rgba(0, 0, 0, 0);
+    border-width: 0;
+    border-bottom-width: 2px;
+    border-color: rgba(0, 0, 0, 0);
+    border-radius: 0;
+    color: rgb(165, 174, 185);
+    font-size: 11px;
+    -unity-text-align: middle-center;
+    transition-property: color, background-color;
+    transition-duration: 0.1s;
+}
+
+.tab--sep {
+    border-left-width: 1px;
+    border-left-color: rgb(30, 37, 47);
+}
+
+.tab:hover {
+    color: rgb(236, 239, 243);
+    background-color: rgba(255, 255, 255, 0.02);
+    border-bottom-color: rgba(0, 0, 0, 0);
+}
+
+.tab:active {
+    background-color: rgba(255, 255, 255, 0.04);
+    border-bottom-color: rgba(0, 0, 0, 0);
+}
+
+.tab:focus {
+    border-color: rgb(76, 89, 105);
+    color: rgb(236, 239, 243);
+}
+
+.tab--on,
+.tab--on:hover,
+.tab--on:focus,
+.tab--on:active {
+    color: rgb(103, 199, 220);
+    border-color: rgb(103, 199, 220);
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+}
+
+.tab:disabled {
+    opacity: 0.4;
+}
+
+.page {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    min-height: 0;
+    padding: 14px;
+}
+
+.is-hidden {
+    display: none;
+}
+
+.tf {
+    margin: 0;
+}
+
 .tf > .unity-base-text-field__input {
     margin: 0;
-    padding: 2px 4px;
-    min-height: 0;
-    background-color: rgba(0, 0, 0, 0.32);
+    padding: 3px 7px;
+    min-height: 24px;
+    background-color: rgb(7, 10, 14);
     background-image: none;
     border-width: 1px;
-    border-color: rgba(76, 224, 124, 0.2);
-    border-radius: 7px;
-    color: rgb(191, 242, 208);
-    font-size: 8.5px;
+    border-color: rgb(44, 53, 64);
+    border-radius: 4px;
+    color: rgb(236, 239, 243);
+    font-size: 11px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
     -unity-text-align: middle-right;
-    /* The theme's input is a rounded mask; masks (overflow + radius) turn
-       solid white in a player build, hiding the value. Draw our own box. */
     overflow: visible;
 }
-.tf:focus > .unity-base-text-field__input { border-color: rgb(76, 224, 124); }
 
-/* ---------- buttons ---------- */
-.btn {
+.tf:hover > .unity-base-text-field__input {
+    border-color: rgb(76, 89, 105);
+}
+
+.tf:focus > .unity-base-text-field__input {
+    border-color: rgb(103, 199, 220);
+    background-color: rgb(10, 14, 19);
+}
+
+.dd {
     margin: 0;
-    padding: 2px 6px;
-    background-color: rgba(76, 224, 124, 0.08);
-    border-width: 1px;
-    border-color: rgba(76, 224, 124, 0.2);
-    border-radius: 7px;
-    color: rgb(191, 242, 208);
-    font-size: 9px;
 }
-.btn:hover { background-color: rgba(76, 224, 124, 0.16); border-color: rgba(76, 224, 124, 0.5); }
-.btn:active { background-color: rgba(76, 224, 124, 0.26); }
-.btn:disabled { opacity: 0.5; }
-.btn--on { background-color: rgba(76, 224, 124, 0.22); border-color: rgb(76, 224, 124); color: rgb(228, 255, 240); }
-.btn-wide { flex-grow: 1; margin-right: 4px; }
-.btn-main { background-color: rgba(76, 224, 124, 0.14); border-color: rgba(76, 224, 124, 0.45); }
-.btn-s { padding: 0 7px; margin-left: 4px; border-radius: 7px; }
-.btn-z { width: 18px; height: 18px; padding: 0; margin-left: 4px; border-radius: 9px; font-size: 8.5px; color: rgb(111, 184, 138); -unity-text-align: middle-center; }
 
-/* ---------- flight plan ---------- */
-.sum { flex-direction: row; flex-wrap: wrap; margin-bottom: 4px; }
-.tile {
-    width: 48%;
-    margin: 1%;
-    padding: 4px 8px;
-    background-color: rgba(0, 0, 0, 0.3);
-    border-width: 1px;
-    border-color: rgba(76, 224, 124, 0.12);
-    border-radius: 10px;
-}
-.tile-cap { font-size: 8.5px; color: rgb(111, 184, 138); white-space: normal; }
-.tile-val { font-size: 11px; color: rgb(228, 255, 240); -unity-font-style: bold; }
-.btn-row { flex-direction: row; margin-bottom: 6px; }
-.plan-list { flex-grow: 1; }
-
-.dd { margin: 2px 0 0 0; }
 .dd .unity-base-popup-field__input {
     margin: 0;
-    padding: 1px 4px;
-    background-color: rgba(0, 0, 0, 0.32);
+    padding: 3px 7px;
+    min-height: 24px;
+    background-color: rgb(7, 10, 14);
     background-image: none;
     border-width: 1px;
-    border-color: rgba(76, 224, 124, 0.2);
-    border-radius: 7px;
-    color: rgb(191, 242, 208);
-    font-size: 9px;
-    /* same rounded-mask problem as the text field input */
+    border-color: rgb(44, 53, 64);
+    border-radius: 4px;
+    color: rgb(236, 239, 243);
+    font-size: 11px;
     overflow: visible;
 }
 
-/* ---------- maneuver card ---------- */
-.mc {
-    margin-bottom: 8px;
-    padding: 6px 8px;
-    background-color: rgba(0, 0, 0, 0.25);
+.dd:hover .unity-base-popup-field__input {
+    border-color: rgb(76, 89, 105);
+}
+
+.dd:focus .unity-base-popup-field__input {
+    border-color: rgb(103, 199, 220);
+}
+
+.btn {
+    margin: 0;
+    padding: 3px 12px;
+    min-height: 26px;
+    background-color: rgb(20, 26, 34);
+    background-image: none;
     border-width: 1px;
-    border-color: rgba(76, 224, 124, 0.16);
-    border-radius: 11px;
-}
-.mc-h { flex-direction: row; align-items: center; }
-.mc-title { flex-grow: 1; color: rgb(240, 196, 80); -unity-font-style: bold; }
-.mc .row-l { width: 58px; }
-.mc .row-f { width: 88px; }
-.mc .tf > .unity-base-text-field__input { font-size: 8.5px; }
-.mc-f { flex-direction: row; flex-wrap: wrap; margin-top: 4px; }
-.mc-f-l { color: rgb(111, 184, 138); margin-right: 4px; }
-.mc-f-l--r { margin-left: 8px; }
-.mc-f-v { color: rgb(228, 255, 240); -unity-font-style: bold; }
-.mc--bad { border-color: rgb(255, 92, 92); background-color: rgba(255, 92, 92, 0.07); }
-.mc--bad .mc-title { color: rgb(255, 92, 92); }
-
-/* ---------- reference frame table ---------- */
-.ds { color: rgb(111, 184, 138); margin-bottom: 8px; white-space: normal; }
-.tr { flex-direction: row; align-items: center; margin-top: 4px; margin-bottom: 4px; }
-.tr-name { flex-grow: 1; flex-direction: row; align-items: center; color: rgb(228, 255, 240); }
-.tr-name:hover .dot { border-color: rgb(150, 255, 180); }
-.tr-b { width: 26px; margin-left: 4px; }
-.tr-b.tr-isk { width: 36px; }
-.tr-head-l, .tr-head-c { font-size: 8px; letter-spacing: 1px; color: rgb(111, 184, 138); }
-.tr-head-c { -unity-text-align: middle-center; }
-.dot {
-    width: 9px;
-    height: 9px;
-    margin-right: 7px;
-    border-width: 1.5px;
-    border-color: rgb(76, 224, 124);
+    border-color: rgb(50, 60, 73);
     border-radius: 5px;
+    color: rgb(236, 239, 243);
+    font-size: 11px;
+    -unity-text-align: middle-center;
+    transition-property: background-color, border-color, color, translate;
+    transition-duration: 0.1s;
 }
-.dot--on { background-color: rgb(76, 224, 124); }
-.dot--off { border-color: rgb(62, 96, 74); }
 
-/* ---------- rate slider element (drawn in RateSliderElement.cs) ---------- */
-.rs { min-width: 40px; }
+.btn:hover {
+    background-color: rgb(26, 33, 42);
+    border-color: rgb(76, 89, 105);
+}
+
+.btn:active {
+    background-color: rgb(14, 19, 25);
+    border-color: rgb(30, 37, 47);
+    translate: 0 1px;
+}
+
+.btn:focus {
+    border-color: rgb(76, 89, 105);
+}
+
+.btn:disabled {
+    opacity: 0.42;
+}
+
+.btn--on,
+.btn--on:focus {
+    background-color: rgba(103, 199, 220, 0.1);
+    border-color: rgb(79, 159, 178);
+    color: rgb(155, 224, 238);
+}
+
+.btn--on:hover {
+    background-color: rgba(103, 199, 220, 0.18);
+    border-color: rgb(103, 199, 220);
+}
+
+.btn-primary,
+.btn-primary:focus {
+    background-color: rgb(103, 199, 220);
+    border-color: rgb(168, 230, 241);
+    border-radius: 7px;
+    color: rgb(6, 22, 27);
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+}
+
+.btn-primary:hover {
+    background-color: rgb(126, 212, 230);
+    border-color: rgb(194, 239, 247);
+}
+
+.btn-primary:active {
+    background-color: rgb(78, 182, 203);
+    translate: 0 1px;
+}
+
+.btn-primary:disabled {
+    opacity: 0.4;
+}
+
+.btn-danger,
+.btn-danger:focus {
+    background-color: rgba(222, 107, 96, 0.06);
+    border-color: rgb(222, 107, 96);
+    color: rgb(238, 150, 140);
+}
+
+.btn-danger:hover {
+    background-color: rgba(222, 107, 96, 0.16);
+    border-color: rgb(238, 150, 140);
+}
+
+.btn-wide {
+    flex-grow: 1;
+}
+
+.btn-del:hover {
+    background-color: rgba(222, 107, 96, 0.14);
+    border-color: rgb(222, 107, 96);
+    color: rgb(238, 150, 140);
+}
+
+.hud-reset {
+    margin-top: 6px;
+    min-height: 24px;
+    padding: 2px 11px;
+    background-color: rgba(5, 7, 10, 0.72);
+    border-color: rgb(50, 60, 73);
+    border-radius: 4px;
+    font-size: 9.5px;
+    color: rgb(165, 174, 185);
+}
+
+.hud-reset:hover {
+    background-color: rgb(20, 26, 34);
+    color: rgb(236, 239, 243);
+}
+
+.btn-s {
+    width: 24px;
+    min-height: 24px;
+    height: 24px;
+    padding: 0;
+    margin-left: 4px;
+    border-radius: 4px;
+    font-size: 9px;
+}
+
+.btn-z {
+    width: 22px;
+    min-height: 22px;
+    height: 22px;
+    padding: 0;
+    margin-left: 6px;
+    background-color: rgba(0, 0, 0, 0);
+    border-color: rgba(0, 0, 0, 0);
+    border-radius: 4px;
+    color: rgb(165, 174, 185);
+    font-size: 10.5px;
+}
+
+.btn-z:hover {
+    background-color: rgba(255, 255, 255, 0.03);
+    border-color: rgb(50, 60, 73);
+    color: rgb(236, 239, 243);
+}
+
+.row {
+    flex-direction: row;
+    align-items: center;
+    margin-top: 4px;
+    margin-bottom: 4px;
+}
+
+.row-l {
+    width: 64px;
+    flex-shrink: 0;
+    color: rgb(165, 174, 185);
+    font-size: 10.5px;
+}
+
+.row-s {
+    flex-grow: 1;
+    height: 20px;
+}
+
+.row-f {
+    width: 78px;
+    margin-left: 8px;
+    flex-shrink: 0;
+}
+
+.row-f--t {
+    width: 112px;
+}
+
+.rs {
+    min-width: 40px;
+}
+
+.help {
+    color: rgb(165, 174, 185);
+    white-space: normal;
+    margin-bottom: 12px;
+    font-size: 10.5px;
+}
+
+.help-k {
+    color: rgb(236, 239, 243);
+}
+
+.tr {
+    flex-direction: row;
+    align-items: center;
+    height: 32px;
+    flex-shrink: 0;
+    padding: 0 6px;
+    border-left-width: 2px;
+    border-color: rgba(0, 0, 0, 0);
+}
+
+.tr:hover {
+    background-color: rgba(255, 255, 255, 0.03);
+}
+
+.tr--center {
+    background-color: rgba(103, 199, 220, 0.08);
+    border-left-color: rgb(103, 199, 220);
+}
+
+.tr--center:hover {
+    background-color: rgba(103, 199, 220, 0.12);
+}
+
+.tr-head {
+    height: 26px;
+    padding-bottom: 0;
+    border-bottom-width: 1px;
+    border-color: rgb(30, 37, 47);
+    border-left-color: rgba(0, 0, 0, 0);
+    margin-bottom: 4px;
+}
+
+.tr-head:hover {
+    background-color: rgba(0, 0, 0, 0);
+}
+
+.tr-head .tr-head-l {
+    color: rgb(116, 127, 140);
+    font-size: 9.5px;
+}
+
+.tr-trail {
+    width: 34px;
+    flex-shrink: 0;
+    align-items: flex-start;
+}
+
+.tr-name {
+    flex-grow: 1;
+    flex-direction: row;
+    align-items: center;
+    min-width: 0;
+    color: rgb(236, 239, 243);
+}
+
+.tr-name-l {
+    color: rgb(236, 239, 243);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+}
+
+.tr-name--ship {
+    color: rgb(155, 224, 238);
+}
+
+.tr-b {
+    width: 58px;
+    margin-left: 6px;
+    flex-shrink: 0;
+    padding: 2px 0;
+    min-height: 24px;
+    font-size: 9.5px;
+}
+
+.tr-b.tr-isk {
+    width: 48px;
+}
+
+.sw {
+    width: 14px;
+    height: 14px;
+    border-width: 1px;
+    border-color: rgb(44, 53, 64);
+    border-radius: 3px;
+    background-color: rgb(7, 10, 14);
+}
+
+.sw-knob {
+    position: absolute;
+    left: 3px;
+    top: 3px;
+    width: 6px;
+    height: 6px;
+    border-radius: 2px;
+    background-color: rgb(116, 127, 140);
+}
+
+.sw--on {
+    background-color: rgba(103, 199, 220, 0.14);
+    border-color: rgb(103, 199, 220);
+}
+
+.sw--on > .sw-knob {
+    background-color: rgb(155, 224, 238);
+}
+
+.sw--na {
+    opacity: 0.3;
+}
+
+.frames-list {
+    flex-grow: 1;
+    flex-basis: 0;
+    min-height: 0;
+}
+
+.stats {
+    flex-direction: row;
+    margin-bottom: 14px;
+    flex-shrink: 0;
+    border-top-width: 1px;
+    border-bottom-width: 1px;
+    border-color: rgb(30, 37, 47);
+}
+
+.stat {
+    flex-grow: 1;
+    flex-basis: 0;
+    min-width: 0;
+    padding: 8px 12px;
+    border-right-width: 1px;
+    border-color: rgb(30, 37, 47);
+}
+
+.stat--first {
+    padding-left: 0;
+}
+
+.stat--last {
+    margin-right: 0;
+    border-right-width: 0;
+    padding-right: 0;
+}
+
+.stat-cap {
+    font-size: 9.5px;
+    color: rgb(116, 127, 140);
+    white-space: normal;
+}
+
+.stat-val {
+    font-size: 13px;
+    color: rgb(236, 239, 243);
+    margin-top: 2px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+}
+
+.field-block {
+    margin-bottom: 12px;
+    flex-shrink: 0;
+}
+
+.field-cap {
+    color: rgb(165, 174, 185);
+    margin-bottom: 5px;
+    font-size: 10.5px;
+}
+
+.btn-row {
+    flex-direction: row;
+    margin-bottom: 12px;
+    flex-shrink: 0;
+}
+
+.banner {
+    flex-shrink: 0;
+    margin-bottom: 12px;
+    padding: 8px 11px;
+    border-width: 0;
+    border-left-width: 2px;
+    white-space: normal;
+    font-size: 10px;
+}
+
+.banner--bad {
+    background-color: rgba(222, 107, 96, 0.08);
+    border-color: rgb(222, 107, 96);
+    color: rgb(238, 150, 140);
+}
+
+.banner--warn {
+    background-color: rgba(227, 180, 94, 0.1);
+    border-color: rgb(227, 180, 94);
+    color: rgb(227, 180, 94);
+}
+
+.plan-list {
+    flex-grow: 1;
+    flex-basis: 0;
+    min-height: 0;
+}
+
+.empty {
+    color: rgb(116, 127, 140);
+    white-space: normal;
+    margin-top: 14px;
+}
+
+.empty-t {
+    color: rgb(116, 127, 140);
+    white-space: normal;
+    font-size: 10.5px;
+    margin-top: 4px;
+}
+
+.empty-k {
+    color: rgb(165, 174, 185);
+    margin-bottom: 4px;
+    font-size: 11.5px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+}
+
+.mc {
+    margin-bottom: 0;
+    padding: 10px 0 12px 12px;
+    border-width: 0;
+    border-top-width: 1px;
+    border-left-width: 1px;
+    border-color: rgb(30, 37, 47);
+    background-color: rgba(0, 0, 0, 0);
+}
+
+.mc-h {
+    flex-direction: row;
+    align-items: center;
+    min-height: 22px;
+    margin-bottom: 3px;
+}
+
+.mc-num {
+    width: 22px;
+    height: 22px;
+    margin-left: -12px;
+    margin-right: 9px;
+    flex-shrink: 0;
+    color: rgb(236, 239, 243);
+    background-color: rgb(20, 26, 34);
+    border-width: 1px;
+    border-color: rgb(50, 60, 73);
+    border-radius: 5px;
+    font-size: 12px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+    -unity-text-align: middle-center;
+}
+
+.mc--bad .mc-num {
+    color: rgb(238, 150, 140);
+    border-color: rgb(222, 107, 96);
+}
+
+.mc-title {
+    flex-grow: 1;
+    color: rgb(236, 239, 243);
+    font-size: 12px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+}
+
+.mc-sub {
+    color: rgb(116, 127, 140);
+    margin-bottom: 5px;
+    white-space: normal;
+    font-size: 9.5px;
+}
+
+.mc-sub--warn {
+    color: rgb(227, 180, 94);
+}
+
+.mc-f {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-top: 9px;
+    padding-top: 8px;
+    border-top-width: 1px;
+    border-color: rgb(30, 37, 47);
+}
+
+.mc-f-l {
+    color: rgb(116, 127, 140);
+    margin-right: 5px;
+    font-size: 9.5px;
+}
+
+.mc-f-l--r {
+    margin-left: 14px;
+}
+
+.mc-f-v {
+    color: rgb(236, 239, 243);
+    font-size: 10px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+}
+
+.mc-planner {
+    flex-direction: row;
+    align-items: center;
+    margin-top: 7px;
+}
+
+.mc-planner .dd {
+    flex-grow: 1;
+    flex-basis: 0;
+    min-width: 0;
+    margin-right: 6px;
+}
+
+.mc--bad {
+    border-color: rgb(222, 107, 96);
+}
+
+.mc--bad .mc-title {
+    color: rgb(238, 150, 140);
+}

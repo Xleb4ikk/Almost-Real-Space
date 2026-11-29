@@ -1,16 +1,24 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text;
 using UnityEngine;
 using UnityEngine.UIElements;
 
 namespace Galilego.Tablet
 {
+    /// <summary>Pages of the side dock.</summary>
+    public enum NavTab { Frames = 0, Plan = 1, Planner = 2 }
+
     /// <summary>
-    /// UI Toolkit view of the navigation tablet. Binds <see cref="NavState"/> to NavTablet.uxml / NavTablet.uss:
-    /// panels with slide animation, reference-frame table, rate sliders, time fields, maneuver cards, clock.
-    /// It does not draw the map: a map camera renders into a RenderTexture that is passed to <see cref="SetMapTexture"/>,
-    /// and the map controller listens to the Map* events (drag, zoom, hover).
+    /// UI Toolkit view of the navigation tablet. Binds <see cref="NavState"/> to NavTablet.uxml / NavTablet.uss.
+    ///
+    /// Layout rule: docks, not drawers. The stage (top bar, map, line-length bar) never changes; the side dock shows
+    /// ONE page at a time (bodies / maneuver plan / planner), so no window is ever opened over another one.
+    /// The map HUD (legend, scale, compass, status) is vector UI text in four reserved corners of the map.
+    ///
+    /// It does not draw the map: a map renderer produces a texture that is passed to <see cref="SetMapTexture"/>
+    /// and its HUD description to <see cref="SetHud"/>; the map controller listens to the Map* events (drag, zoom, hover).
     /// </summary>
     public sealed class NavTabletView : MonoBehaviour
     {
@@ -42,33 +50,46 @@ namespace Galilego.Tablet
         public event Action<Vector2> MapHovered;         // cursor position in map (for picking planets / markers)
         public event Action MapPointerLeft;
         public event Action PlannerClosed;
-        public event Action MapReset;                    // double-click: back to the default view
+        public event Action MapReset;                    // double-click or the "reset view" button: back to the default view
 
         private sealed class Card
         {
             public Maneuver M;
-            public VisualElement Root;
-            public Label Title, Dv, Burn;
+            public VisualElement Root;   // TemplateContainer returned by Instantiate()
+            public VisualElement Box;    // the card itself (.mc) inside it: planner extras and the conflict outline go here
+            public Label Num, Title, Dv, Burn;
             public TextField FieldT;
             public readonly TextField[] FieldDv = new TextField[3];
             public RateSliderElement SlT;
             public readonly RateSliderElement[] SlDv = new RateSliderElement[3];
 
             // Строка манёвра планировщика (создаётся кодом, в карточке UXML её нет): подпись, СК манёвра, «вернуть решение».
-            public VisualElement PlannerRow;
             public Label PlannerInfo;
+            public VisualElement PlannerRow;
             public DropdownField PlannerFrame;
             public Button PlannerRestore;
         }
 
-        private readonly List<Card> cards = new List<Card>();
-        private readonly VisualElement[] panelRoots = new VisualElement[3];
-        private readonly Label[] panelLabels = new Label[3];
-        private static readonly string[] PanelTitles = { "СИСТЕМЫ ОТСЧЁТА", "ВРЕМЯ ЛИНИЙ", "ПЛАН ПОЛЁТА" };
+        private sealed class FrameRow
+        {
+            public int Id;
+            public bool CanToggle;
+            public VisualElement Root, Switch;
+            public Button Center, Isk;
+        }
 
-        private VisualElement root, mapView, mapRoot, devRoot, framesTable, clock;
-        private Label tip, mission, worldDate, framesDesc, sDv, sBurn, sNext;
-        private ScrollView planList;
+        private static readonly string[] TabTitles = { "Тела", "План", "Планировщик" };
+
+        private readonly List<Card> cards = new List<Card>();
+        private readonly List<FrameRow> frameRows = new List<FrameRow>();
+        private readonly VisualElement[] pages = new VisualElement[3];
+        private readonly Button[] tabButtons = new Button[3];
+        private readonly string[] tabText = new string[3];
+
+        private VisualElement root, mapView, side, stage;
+        private Label tip, mission, worldDate, sDv, sBurn, sNext, banner, chipCenterV, chipFrameV, sideToggleLabel;
+        private VisualElement planEmpty;
+        private ScrollView planList, framesList;
         private TextField fForecast, fHistory;
         private RateSliderElement slForecast, slHistory;
         private DropdownField mFrame;
@@ -76,12 +97,22 @@ namespace Galilego.Tablet
         private PlannerController plannerController;
         private PlannerView planner;
         private Func<double> plannerShipDv;
-        private VisualElement plannerTab;
         private bool bound;
         private float refreshTimer;
         private Texture lastMapTexture;
         private Label lForecast;
         private bool forecastAvailable = true;
+        private NavTab tab = NavTab.Plan;
+        private bool sideVisible = true;
+        private int bannerConflict = -2;
+
+        // map HUD
+        private VisualElement hudLegend, hudRows, hudCompass, hudNoteCard, hudScaleHost, hudScaleBar;
+        private Label hudTitle, hudNorth, hudTilt, hudNote, hudScaleText;
+        private NavTiltGauge hudGauge;
+        private NavHud hudSource;
+        private string hudSignature = string.Empty;
+        private float hudScalePx = -1f;
 
         /// <summary>
         /// False when there is nothing to predict (no ship / no support point): the
@@ -130,11 +161,72 @@ namespace Galilego.Tablet
             if (planner != null) { planner.Tick(); }
         }
 
-        // ------------------------------------------------------------------ planner window
+        // ------------------------------------------------------------------ side dock
+
+        /// <summary>The dock page that is on screen.</summary>
+        public NavTab CurrentTab { get { return tab; } }
 
         /// <summary>
-        /// Подключает планировщик (вызывает станция после создания мира: нужны StarSystem и корабль). Окно строится кодом
-        /// при ближайшей возможности; кнопка «ПЛАНИРОВЩИК» добавляется над списком манёвров.
+        /// Shows a dock page. Leaving the planner page closes the planner view (the map frame it changed is restored);
+        /// the page swap never stacks one window on another. Choosing a page also reveals a hidden dock.
+        /// </summary>
+        public void ShowTab(NavTab target)
+        {
+            if (target == NavTab.Planner && planner == null) { return; }
+            NavTab old = tab;
+            tab = target;
+            if (!bound) { return; }
+
+            if (!sideVisible) { SetSideVisible(true); }
+            ApplyTabs();
+            if (planner == null) { return; }
+            if (old == NavTab.Planner && target != NavTab.Planner) { planner.Close(); }
+            else if (old != NavTab.Planner && target == NavTab.Planner) { planner.Open(); }
+        }
+
+        private void ApplyTabs()
+        {
+            for (int i = 0; i < pages.Length; i++)
+            {
+                if (pages[i] != null) { pages[i].EnableInClassList("is-hidden", i != (int)tab); }
+                if (tabButtons[i] != null) { tabButtons[i].EnableInClassList("tab--on", i == (int)tab); }
+            }
+
+            UpdateTabTitles();
+        }
+
+        private void UpdateTabTitles()
+        {
+            for (int i = 0; i < tabButtons.Length; i++)
+            {
+                if (tabButtons[i] == null) { continue; }
+                string text = TabTitles[i];
+                if (i == (int)NavTab.Plan && State.Plan.Count > 0)
+                {
+                    text += " (" + State.Plan.Count.ToString(CultureInfo.InvariantCulture) + ")";
+                }
+
+                if (!string.Equals(text, tabText[i], StringComparison.Ordinal))
+                {
+                    tabText[i] = text;
+                    tabButtons[i].text = text;
+                }
+            }
+        }
+
+        private void SetSideVisible(bool visible)
+        {
+            sideVisible = visible;
+            if (side != null) { side.EnableInClassList("side--hidden", !visible); }
+            if (stage != null) { stage.EnableInClassList("stage--wide", !visible); }
+            if (sideToggleLabel != null) { sideToggleLabel.text = visible ? "Скрыть панель" : "Показать панель"; }
+        }
+
+        // ------------------------------------------------------------------ planner page
+
+        /// <summary>
+        /// Подключает планировщик (вызывает станция после создания мира: нужны StarSystem и корабль). Форма строится кодом
+        /// при ближайшей возможности и живёт на странице «Планировщик» боковой панели.
         /// </summary>
         public void AttachPlanner(PlannerController controller, Func<double> shipDvAvailable)
         {
@@ -148,56 +240,16 @@ namespace Galilego.Tablet
             if (!bound || plannerController == null || planner != null) { return; }
             planner = new PlannerView(plannerController, () => State.Plan, plannerShipDv, SetViewFrame,
                 () => new[] { State.FrameIndex, State.CenterIndex }, RebuildCards);
-            // Both menus live on the map; opening one closes the other so the
-            // overlay never covers the panel the player is reading.
-            planner.Opened += () =>
-            {
-                if (State.Panels[(int)NavPanel.Frames].Open)
-                {
-                    State.Panels[(int)NavPanel.Frames].Open = false;
-                    ApplyPanel(NavPanel.Frames);
-                }
-            };
             planner.Closed += () => { if (PlannerClosed != null) { PlannerClosed(); } };
-            VisualElement host = devRoot != null ? devRoot : root;
-            host.Add(planner);
 
-            plannerTab = new VisualElement { name = "planner-tab" };
-            plannerTab.AddToClassList("planner-rail-tab");
-            var plannerLabel = new Label("ПЛАНИРОВЩИК");
-            plannerLabel.AddToClassList("planner-rail-label");
-            plannerTab.Add(plannerLabel);
-            plannerTab.tooltip = "Планировщик манёвров: открыть/закрыть";
-            plannerTab.AddManipulator(new Clickable(TogglePlanner));
-            VisualElement tabHost = mapRoot != null ? mapRoot : root;
-            tabHost.Add(plannerTab);
-            VisualElement framesPanel = panelRoots[(int)NavPanel.Frames];
-            if (framesPanel != null) { framesPanel.RegisterCallback<GeometryChangedEvent>(_ => PositionPlannerTab()); }
-            if (mapRoot != null) { mapRoot.RegisterCallback<GeometryChangedEvent>(_ => PositionPlannerTab()); }
-            PositionPlannerTab();
+            // Committed maneuvers show up on the plan page right away: the player sees what the button did.
+            planner.Committed += () => ShowTab(NavTab.Plan);
+            pages[(int)NavTab.Planner].Add(planner);
+            if (tabButtons[(int)NavTab.Planner] != null) { tabButtons[(int)NavTab.Planner].SetEnabled(true); }
         }
 
         /// <summary>
-        /// The planner tab is the second entry in the left menu rail: it sits
-        /// directly under the reference-frame panel, whatever its height is.
-        /// </summary>
-        private void PositionPlannerTab()
-        {
-            if (plannerTab == null || mapRoot == null) { return; }
-            VisualElement framesPanel = panelRoots[(int)NavPanel.Frames];
-            float top = framesPanel != null ? framesPanel.layout.yMax + 6f : 300f;
-            float maxTop = Mathf.Max(44f, mapRoot.layout.height - 94f);
-            plannerTab.style.top = Mathf.Min(top, maxTop);
-        }
-
-        private void TogglePlanner()
-        {
-            if (planner == null) { return; }
-            if (planner.IsOpen) { planner.Close(); } else { planner.Open(); }
-        }
-
-        /// <summary>
-        /// Система отсчёта и центр карты — тем же путём, что и клик «ИСК»/«⌖» в таблице систем отсчёта (события
+        /// Система отсчёта и центр карты — тем же путём, что и клик «ИСК»/«Центр» на странице тел (события
         /// FrameChanged/CenterChanged доходят до карты). Планировщик переключает вид на родителя общего уровня и
         /// возвращает прежний, если игрок не менял его сам.
         /// </summary>
@@ -213,14 +265,17 @@ namespace Galilego.Tablet
             }
             finally { FrameChangeFromPlanner = false; }
 
-            RebuildFrames();
+            RefreshFrameRows();
         }
 
         /// <summary>true на время события FrameChanged, вызванного планировщиком (станция не закрепляет такую СК за игроком).</summary>
         public bool FrameChangeFromPlanner { get; private set; }
 
-        /// <summary>Окно планировщика открыто: автовыбор системы отсчёта карты не должен перебивать его вид.</summary>
-        public bool PlannerOpen { get { return planner != null && planner.IsOpen; } }
+        /// <summary>Страница планировщика открыта: автовыбор системы отсчёта карты не должен перебивать его вид.</summary>
+        /// <summary>The planner page is open AND on screen (a hidden dock does not hold the map frame or throttle the map).</summary>
+        public bool PlannerOpen { get { return planner != null && planner.IsOpen && sideVisible; } }
+
+        // ------------------------------------------------------------------ binding
 
         private void TryBind()
         {
@@ -237,23 +292,63 @@ namespace Galilego.Tablet
 
             root = tree;
             mapView = root.Q("map-view");
-            mapRoot = root.Q("map");
-            devRoot = root.Q("dev");
+            stage = root.Q("stage");
+            side = root.Q("side");
 
             tip = root.Q<Label>("tip");
             mission = root.Q<Label>("mission");
             worldDate = root.Q<Label>("world-date");
-            framesDesc = root.Q<Label>("frames-desc");
-            framesTable = root.Q("frames-table");
             sDv = root.Q<Label>("s-dv");
             sBurn = root.Q<Label>("s-burn");
             sNext = root.Q<Label>("s-next");
+            banner = root.Q<Label>("banner");
+            planEmpty = root.Q("plan-empty");
             planList = root.Q<ScrollView>("plan-list");
+            framesList = root.Q<ScrollView>("frames-list");
+            NavUi.KeepStyled(planList);
+            NavUi.KeepStyled(framesList);
 
-            BindPanel(NavPanel.Frames, "frames", "frames-tab", "frames-tab-l");
-            BindPanel(NavPanel.Time, "time", "time-tab", "time-tab-l");
-            BindPanel(NavPanel.Plan, "plan", "plan-tab", "plan-tab-l");
+            // top bar: chips open the bodies page, the toggle hides the dock
+            chipCenterV = root.Q<Label>("chip-center-v");
+            chipFrameV = root.Q<Label>("chip-frame-v");
+            root.Q("chip-center").AddManipulator(new Clickable(() => ShowTab(NavTab.Frames)));
+            root.Q("chip-frame").AddManipulator(new Clickable(() => ShowTab(NavTab.Frames)));
+            sideToggleLabel = root.Q<Label>("side-toggle-l");
+            root.Q("side-toggle").AddManipulator(new Clickable(() => SetSideVisible(!sideVisible)));
 
+            // dock tabs
+            pages[(int)NavTab.Frames] = root.Q("page-frames");
+            pages[(int)NavTab.Plan] = root.Q("page-plan");
+            pages[(int)NavTab.Planner] = root.Q("page-planner");
+            BindTab(NavTab.Frames, "tab-frames");
+            BindTab(NavTab.Plan, "tab-plan");
+            BindTab(NavTab.Planner, "tab-planner");
+            tabButtons[(int)NavTab.Planner].SetEnabled(false);   // until the planner exists (needs the simulation)
+
+            // map HUD
+            hudLegend = root.Q("hud-legend");
+            hudRows = root.Q("hud-rows");
+            hudTitle = root.Q<Label>("hud-title");
+            hudCompass = root.Q("hud-compass");
+            hudNorth = root.Q<Label>("hud-north");
+            hudTilt = root.Q<Label>("hud-tilt");
+            hudNoteCard = root.Q("hud-note-card");
+            hudNote = root.Q<Label>("hud-note");
+            hudGauge = root.Q<NavTiltGauge>("hud-tilt-gauge");
+            if (hudGauge != null) { hudGauge.style.display = DisplayStyle.None; }
+            hudScaleHost = root.Q("hud-br");
+            hudScaleText = root.Q<Label>("hud-scale-text");
+            hudScaleBar = root.Q("hud-scale-bar");
+            SetShown(hudLegend, false);
+            SetShown(hudNoteCard, false);
+            SetShown(hudScaleHost, false);
+            root.Q<Button>("map-reset").clicked += () =>
+            {
+                HideTip();
+                if (MapReset != null) { MapReset(); }
+            };
+
+            // line lengths
             slForecast = root.Q<RateSliderElement>("sl-forecast");
             slHistory = root.Q<RateSliderElement>("sl-history");
             slForecast.Model = State.ForecastSlider;
@@ -264,6 +359,7 @@ namespace Galilego.Tablet
             fForecast.RegisterValueChangedCallback(e => { double t; if (TabletTime.TryParse(e.newValue, out t)) { State.SetForecast(t); } });
             fHistory.RegisterValueChangedCallback(e => { double t; if (TabletTime.TryParse(e.newValue, out t)) { State.SetHistory(t); } });
 
+            // maneuver plan
             mFrame = root.Q<DropdownField>("m-frame");
             mFrame.RegisterValueChangedCallback(e => { maneuverFrame = Mathf.Max(0, mFrame.index); State.Plan.SetFrameBody(maneuverFrame); });
 
@@ -307,12 +403,21 @@ namespace Galilego.Tablet
                 e.StopPropagation();
             });
 
-            for (int i = 0; i < 3; i++) { ApplyPanel((NavPanel)i); }
             bound = true;
+            SetSideVisible(true);
+            ApplyTabs();
             SetBodies(State.BodyNames);
             RebuildCards();
             ApplyForecastAvailability();
             EnsurePlanner();
+            Refresh();
+        }
+
+        private void BindTab(NavTab id, string name)
+        {
+            Button button = root.Q<Button>(name);
+            tabButtons[(int)id] = button;
+            button.clicked += () => ShowTab(id);
         }
 
         private void ApplyForecastAvailability()
@@ -322,33 +427,30 @@ namespace Galilego.Tablet
                 return;
             }
 
+            const string Why = "Прогноз недоступен: нет аппарата или опорной точки";
             if (lForecast != null)
             {
-                lForecast.text = forecastAvailable ? "ДЛИНА ПРОГНОЗА" : "ПРОГНОЗ ВЫКЛ";
-                lForecast.EnableInClassList("row-l--tan", !forecastAvailable);
+                lForecast.text = forecastAvailable ? "Прогноз" : "Прогноз выкл.";
+                lForecast.EnableInClassList("tcell-l--warn", !forecastAvailable);
             }
 
             float opacity = forecastAvailable ? 1f : 0.45f;
             if (slForecast != null)
             {
                 slForecast.style.opacity = opacity;
-                slForecast.tooltip = forecastAvailable
-                    ? null
-                    : "Прогноз недоступен: нет аппарата или опорной точки";
+                slForecast.tooltip = forecastAvailable ? null : Why;
             }
 
             if (fForecast != null)
             {
                 fForecast.style.opacity = opacity;
-                fForecast.tooltip = forecastAvailable
-                    ? null
-                    : "Прогноз недоступен: нет аппарата или опорной точки";
+                fForecast.tooltip = forecastAvailable ? null : Why;
             }
         }
 
         // ------------------------------------------------------------------ public API
 
-        /// <summary>Body list from the simulation (names as shown on screen). Call once after the universe is loaded.</summary>
+        /// <summary>Body list from the simulation (names as the simulation gives them). Call once after the universe is loaded.</summary>
         public void SetBodies(string[] names, bool[] orbitAvailable = null)
         {
             State.SetBodies(names, orbitAvailable);
@@ -357,11 +459,13 @@ namespace Galilego.Tablet
                 return;
             }
 
-            var choices = new List<string>(State.BodyNames);
+            var choices = new List<string>(State.BodyNames.Length);
+            for (int i = 0; i < State.BodyNames.Length; i++) { choices.Add(NavUi.BodyName(State.BodyNames[i])); }
             mFrame.choices = choices;
             maneuverFrame = Mathf.Clamp(maneuverFrame, 0, Mathf.Max(0, choices.Count - 1));
             if (choices.Count > 0) { mFrame.SetValueWithoutNotify(choices[maneuverFrame]); }
             RebuildFrames();
+            UpdateChips();
         }
 
         /// <summary>Map camera output.</summary>
@@ -381,6 +485,15 @@ namespace Galilego.Tablet
             {
                 mapView.style.backgroundImage = new StyleBackground(t2d);
             }
+        }
+
+        /// <summary>
+        /// What the map HUD says (legend, scale, compass, status). The reference is kept and read at the UI refresh
+        /// rate, so it is cheap to call every frame; the renderer owns and refills the object.
+        /// </summary>
+        public void SetHud(NavHud hud)
+        {
+            hudSource = hud;
         }
 
         /// <summary>Current map view size in UI pixels (the texture is stretched to it).</summary>
@@ -428,9 +541,12 @@ namespace Galilego.Tablet
         public void ShowTip(string richText, Vector2 mapPos)
         {
             tip.text = richText;
-            float maxX = Mathf.Max(0f, mapView.resolvedStyle.width - 180f);
+
+            // The tip never leaves the map: it is clamped on both axes (it used to run out below the map).
+            float maxX = Mathf.Max(0f, mapView.resolvedStyle.width - 232f);
+            float maxY = Mathf.Max(0f, mapView.resolvedStyle.height - 72f);
             tip.style.left = Mathf.Min(mapPos.x + 12f, maxX);
-            tip.style.top = mapPos.y + 12f;
+            tip.style.top = Mathf.Min(mapPos.y + 12f, maxY);
             tip.AddToClassList("tip--on");
         }
 
@@ -470,120 +586,251 @@ namespace Galilego.Tablet
             }
         }
 
-        // ------------------------------------------------------------------ panels
+        // ------------------------------------------------------------------ top bar
 
-        private void BindPanel(NavPanel id, string panelName, string tabName, string labelName)
+        private string BodyLabel(int index)
         {
-            int i = (int)id;
-            panelRoots[i] = root.Q(panelName);
-            panelLabels[i] = root.Q<Label>(labelName);
-            root.Q(tabName).AddManipulator(new Clickable(() =>
+            if (index == State.ShipId) { return "Аппарат"; }
+            if (index >= 0 && index < State.BodyNames.Length) { return NavUi.BodyName(State.BodyNames[index]); }
+            return "—";
+        }
+
+        private void UpdateChips()
+        {
+            if (chipCenterV == null) { return; }
+            chipCenterV.text = BodyLabel(State.CenterIndex);
+            chipFrameV.text = State.BodyCount > 0 ? BodyLabel(State.FrameIndex) : "—";
+        }
+
+        // ------------------------------------------------------------------ map HUD
+
+        private static void SetShown(VisualElement e, bool shown)
+        {
+            if (e != null) { e.style.display = shown ? DisplayStyle.Flex : DisplayStyle.None; }
+        }
+
+        private static string HudSignature(NavHud h)
+        {
+            var sb = new StringBuilder(160);
+            sb.Append(h.Surface ? 'S' : 'O').Append('|').Append(h.Title).Append('|').Append(h.NorthLabel).Append('|');
+            sb.Append(h.ShowTilt ? h.TiltDegrees : -999).Append('|').Append(h.Note).Append(h.NoteWarn ? "!" : "").Append('|');
+            for (int i = 0; i < h.Legend.Count; i++)
             {
-                State.TogglePanel(id);
-                ApplyPanel(id);
-                if (id == NavPanel.Frames && State.Panels[(int)NavPanel.Frames].Open && planner != null)
-                {
-                    planner.Close();
-                }
-            }));
+                NavHud.LegendItem it = h.Legend[i];
+                sb.Append(it.Text).Append(it.Dashed ? 'd' : 's').Append(it.Warn ? 'w' : 'n')
+                    .Append(it.Color.r).Append(',').Append(it.Color.g).Append(',').Append(it.Color.b).Append(';');
+            }
+
+            sb.Append('|');
+            for (int i = 0; i < h.Readouts.Count; i++) { sb.Append(h.Readouts[i]).Append(';'); }
+            return sb.ToString();
         }
 
-        private void ApplyPanel(NavPanel id)
+        private void ApplyHud()
         {
-            int i = (int)id;
-            bool open = State.Panels[i].Open;
-            panelRoots[i].EnableInClassList("collapsed", !open);
-            panelLabels[i].text = (open ? "▾ " : "▸ ") + PanelTitles[i];
+            NavHud h = hudSource;
+            if (h == null || hudRows == null) { return; }
+
+            string signature = HudSignature(h);
+            if (!string.Equals(signature, hudSignature, StringComparison.Ordinal))
+            {
+                hudSignature = signature;
+                RebuildHud(h);
+            }
+
+            bool hasScale = !string.IsNullOrEmpty(h.ScaleText) && h.ScaleFraction > 0f;
+            SetShown(hudScaleHost, hasScale);
+            if (!hasScale) { return; }
+
+            hudScaleText.text = h.ScaleText;
+            float mapWidth = mapView.resolvedStyle.width;
+            if (float.IsNaN(mapWidth) || mapWidth < 8f) { return; }
+            float px = Mathf.Max(8f, Mathf.Round(h.ScaleFraction * mapWidth));
+            if (Mathf.Abs(px - hudScalePx) >= 1f)
+            {
+                hudScalePx = px;
+                hudScaleBar.style.width = px;
+            }
         }
 
-        // ------------------------------------------------------------------ reference frames table
+        private void RebuildHud(NavHud h)
+        {
+            hudRows.Clear();
+            bool hasTitle = !string.IsNullOrEmpty(h.Title);
+            hudTitle.text = h.Title;
+            SetShown(hudTitle, hasTitle);
+            for (int i = 0; i < h.Legend.Count; i++) { hudRows.Add(MakeLegendRow(h.Legend[i])); }
+            for (int i = 0; i < h.Readouts.Count; i++)
+            {
+                var readout = new Label(h.Readouts[i]);
+                readout.AddToClassList("hud-readout");
+                readout.pickingMode = PickingMode.Ignore;
+                hudRows.Add(readout);
+            }
 
+            SetShown(hudLegend, hasTitle || h.Legend.Count > 0 || h.Readouts.Count > 0);
+
+            hudNorth.text = string.IsNullOrEmpty(h.NorthLabel) ? "Верх" : h.NorthLabel;
+            hudTilt.text = h.ShowTilt ? "Наклон " + h.TiltDegrees.ToString(CultureInfo.InvariantCulture) + "°" : string.Empty;
+            SetShown(hudTilt, h.ShowTilt);
+            if (hudGauge != null)
+            {
+                SetShown(hudGauge, h.ShowTilt);
+                if (h.ShowTilt) { hudGauge.TiltDegrees = h.TiltDegrees; }
+            }
+
+            bool hasNote = !string.IsNullOrEmpty(h.Note);
+            hudNote.text = h.Note;
+            hudNote.EnableInClassList("hud-note--warn", h.NoteWarn);
+            hudNoteCard.EnableInClassList("hud-card--warn", h.NoteWarn);
+            SetShown(hudNoteCard, hasNote);
+        }
+
+        private static VisualElement MakeLegendRow(NavHud.LegendItem item)
+        {
+            var row = new VisualElement { pickingMode = PickingMode.Ignore };
+            row.AddToClassList("hud-row");
+
+            var sample = new VisualElement { pickingMode = PickingMode.Ignore };
+            sample.AddToClassList("hud-sample");
+            Color color = (Color)item.Color;
+            if (item.Dashed)
+            {
+                for (int i = 0; i < 3; i++)
+                {
+                    var dash = new VisualElement { pickingMode = PickingMode.Ignore };
+                    dash.AddToClassList("hud-dash");
+                    dash.style.backgroundColor = color;
+                    if (i == 2) { dash.style.marginRight = 0f; }
+                    sample.Add(dash);
+                }
+            }
+            else
+            {
+                var bar = new VisualElement { pickingMode = PickingMode.Ignore };
+                bar.AddToClassList("hud-bar");
+                bar.style.backgroundColor = color;
+                sample.Add(bar);
+            }
+
+            row.Add(sample);
+            var text = new Label(item.Text) { pickingMode = PickingMode.Ignore };
+            text.AddToClassList("hud-text");
+            if (item.Warn) { text.AddToClassList("hud-text--warn"); }
+            row.Add(text);
+            return row;
+        }
+
+        // ------------------------------------------------------------------ bodies page
+
+        /// <summary>Builds the body rows (when the body list changes); everything else only restyles them.</summary>
         private void RebuildFrames()
         {
-            if (framesTable == null) { return; }
-            framesTable.Clear();
-            if (State.BodyCount > 0)
-            {
-                framesDesc.text = "ИНЕРЦИАЛЬНАЯ СК: " + State.BodyNames[State.FrameIndex] + "\nЦЕНТР ТЕЛА НЕПОДВИЖЕН\nСИСТЕМА НЕ ВРАЩАЕТСЯ";
-            }
-
+            if (framesList == null) { return; }
+            framesList.Clear();
+            frameRows.Clear();
             for (int id = 0; id <= State.ShipId; id++)
             {
-                framesTable.Add(MakeFrameRow(id));
+                FrameRow row = MakeFrameRow(id);
+                frameRows.Add(row);
+                framesList.Add(row.Root);
             }
+
+            RefreshFrameRows();
         }
 
-        private VisualElement MakeFrameRow(int id)
+        private FrameRow MakeFrameRow(int id)
         {
             bool ship = id == State.ShipId;
-            string name = ship ? "АППАРАТ" : State.BodyNames[id];
+            var fr = new FrameRow
+            {
+                Id = id,
+                CanToggle = id < State.OrbitAvailable.Length && State.OrbitAvailable[id],
+            };
 
-            var row = new VisualElement();
-            row.AddToClassList("tr");
+            fr.Root = new VisualElement();
+            fr.Root.AddToClassList("tr");
 
-            var nm = new VisualElement();
-            nm.AddToClassList("tr-name");
-            bool canToggle = id < State.OrbitAvailable.Length && State.OrbitAvailable[id];
-            nm.tooltip = !canToggle
+            // trail switch: show / hide the body's trail (history and forecast)
+            var trail = new VisualElement();
+            trail.AddToClassList("tr-trail");
+            fr.Switch = new VisualElement();
+            fr.Switch.AddToClassList("sw");
+            var knob = new VisualElement();
+            knob.AddToClassList("sw-knob");
+            fr.Switch.Add(knob);
+            fr.Switch.tooltip = !fr.CanToggle
                 ? "У этого тела нет орбиты вокруг родителя"
-                : (ship ? "Показать/скрыть траекторию аппарата" : "Показать/скрыть след (историю и прогноз)");
-            var dot = new VisualElement();
-            dot.AddToClassList("dot");
-            dot.EnableInClassList("dot--on", canToggle && State.OrbitVisible[id]);
-            dot.EnableInClassList("dot--off", !canToggle || !State.OrbitVisible[id]);
-            if (!canToggle)
+                : (ship ? "Показать или спрятать траекторию аппарата" : "Показать или спрятать след (историю и прогноз)");
+            if (fr.CanToggle)
             {
-                dot.style.opacity = 0.35f;
-            }
-
-            nm.Add(dot);
-            nm.Add(new Label(name));
-            if (canToggle)
-            {
-                nm.RegisterCallback<ClickEvent>(e =>
+                fr.Switch.AddManipulator(new Clickable(() =>
                 {
                     State.ToggleOrbit(id);
                     if (OrbitToggled != null) { OrbitToggled(id); }
-                    RebuildFrames();
-                    e.StopPropagation();
-                });
+                    RefreshFrameRows();
+                }));
             }
-            row.Add(nm);
 
-            var center = new Button(() =>
+            trail.Add(fr.Switch);
+            fr.Root.Add(trail);
+
+            var name = new VisualElement();
+            name.AddToClassList("tr-name");
+            var nameLabel = new Label(ship ? "Аппарат" : NavUi.BodyName(State.BodyNames[id]));
+            nameLabel.AddToClassList("tr-name-l");
+            if (ship) { nameLabel.AddToClassList("tr-name--ship"); }
+            name.Add(nameLabel);
+            fr.Root.Add(name);
+
+            fr.Center = new Button(() =>
             {
                 State.SetCenter(id);
                 if (CenterChanged != null) { CenterChanged(id); }
-                RebuildFrames();
-            }) { text = "⌖" };
-            center.AddToClassList("btn");
-            center.AddToClassList("tr-b");
-            center.EnableInClassList("btn--on", State.CenterIndex == id);
-            row.Add(center);
+                RefreshFrameRows();
+            }) { text = "Центр" };
+            fr.Center.AddToClassList("btn");
+            fr.Center.AddToClassList("tr-b");
+            fr.Root.Add(fr.Center);
 
             if (!ship)
             {
-                var isk = new Button(() =>
+                fr.Isk = new Button(() =>
                 {
                     State.SetFrame(id);
                     if (FrameChanged != null) { FrameChanged(id); }
-                    RebuildFrames();
+                    RefreshFrameRows();
                 }) { text = "ИСК" };
-                isk.AddToClassList("btn");
-                isk.AddToClassList("tr-b");
-                isk.AddToClassList("tr-isk");
-                isk.EnableInClassList("btn--on", State.FrameIndex == id);
-                row.Add(isk);
+                fr.Isk.AddToClassList("btn");
+                fr.Isk.AddToClassList("tr-b");
+                fr.Isk.AddToClassList("tr-isk");
+                fr.Root.Add(fr.Isk);
             }
             else
             {
                 var spacer = new VisualElement();
                 spacer.AddToClassList("tr-b");
                 spacer.AddToClassList("tr-isk");
-                row.Add(spacer);   // the ship is never a reference frame
+                fr.Root.Add(spacer);   // the ship is never a reference frame
             }
 
-            return row;
+            return fr;
+        }
+
+        private void RefreshFrameRows()
+        {
+            for (int i = 0; i < frameRows.Count; i++)
+            {
+                FrameRow fr = frameRows[i];
+                bool on = fr.CanToggle && fr.Id < State.OrbitVisible.Length && State.OrbitVisible[fr.Id];
+                fr.Switch.EnableInClassList("sw--on", on);
+                fr.Switch.EnableInClassList("sw--na", !fr.CanToggle);
+                fr.Root.EnableInClassList("tr--center", State.CenterIndex == fr.Id);
+                fr.Center.EnableInClassList("btn--on", State.CenterIndex == fr.Id);
+                if (fr.Isk != null) { fr.Isk.EnableInClassList("btn--on", State.FrameIndex == fr.Id); }
+            }
+
+            UpdateChips();
         }
 
         // ------------------------------------------------------------------ maneuver cards
@@ -599,12 +846,18 @@ namespace Galilego.Tablet
                 cards.Add(MakeCard(plan[i]));
                 planList.Add(cards[i].Root);
             }
+
+            if (planEmpty != null) { planEmpty.EnableInClassList("is-hidden", plan.Count > 0); }
+            bannerConflict = -2;   // force the banner to be re-evaluated
+            UpdateTabTitles();
         }
 
         private Card MakeCard(Maneuver m)
         {
             var c = new Card { M = m, Root = maneuverCard.Instantiate() };
             VisualElement r = c.Root;
+            c.Box = r.Q(className: "mc") ?? r;
+            c.Num = r.Q<Label>("num");
             c.Title = r.Q<Label>("title");
             c.Dv = r.Q<Label>("dv");
             c.Burn = r.Q<Label>("burn");
@@ -643,20 +896,27 @@ namespace Galilego.Tablet
         }
 
         /// <summary>
-        /// Манёвр решения планировщика: подпись роли, ВЫПАДАЮЩИЙ СПИСОК СК этого манёвра и «ВЕРНУТЬ РЕШЕНИЕ». Смена СК здесь
-        /// пересчитывает T/N/B так, что физический импульс остаётся прежним (общий селектор СК такие манёвры не трогает).
-        /// Правка времени и T/N/B обычными полями работает как у любого манёвра; отклонение от решения помечается в заголовке.
+        /// Манёвр решения планировщика: подпись «решение планировщика / изменён вручную» под заголовком и строка СК манёвра
+        /// (выпадающий список) с кнопкой «Вернуть решение». Смена СК здесь пересчитывает T/N/B так, что физический импульс
+        /// остаётся прежним (общий селектор СК такие манёвры не трогает). Правка времени и T/N/B обычными полями
+        /// работает как у любого манёвра; отклонение от решения помечается в подписи.
         /// </summary>
         private void BuildPlannerRow(Card c)
         {
-            var row = new VisualElement();
-            row.style.flexDirection = FlexDirection.Row;
-            row.style.alignItems = Align.Center;
             c.PlannerInfo = new Label();
-            c.PlannerInfo.style.flexGrow = 1;
-            row.Add(c.PlannerInfo);
+            c.PlannerInfo.AddToClassList("mc-sub");
+            c.Box.Insert(1, c.PlannerInfo);
 
-            c.PlannerFrame = new DropdownField(new List<string>(State.BodyNames), Mathf.Clamp(c.M.FrameBody, 0, Mathf.Max(0, State.BodyNames.Length - 1)));
+            var row = new VisualElement();
+            row.AddToClassList("mc-planner");
+            var caption = new Label("СК");
+            caption.AddToClassList("mc-f-l");
+            row.Add(caption);
+
+            var names = new List<string>(State.BodyNames.Length);
+            for (int i = 0; i < State.BodyNames.Length; i++) { names.Add(NavUi.BodyName(State.BodyNames[i])); }
+            c.PlannerFrame = new DropdownField(names, Mathf.Clamp(c.M.FrameBody, 0, Mathf.Max(0, names.Count - 1)));
+            c.PlannerFrame.AddToClassList("dd");
             c.PlannerFrame.tooltip = "СК манёвра (импульс сохраняется)";
             c.PlannerFrame.RegisterValueChangedCallback(e =>
             {
@@ -664,29 +924,29 @@ namespace Galilego.Tablet
                 int body = c.PlannerFrame.index;
                 var bodies = plannerController != null ? plannerController.World as IBodyStateSource : null;
                 if (idx < 0 || State.Plan.ReframeManeuver(idx, body, bodies)) { return; }
-                c.PlannerFrame.SetValueWithoutNotify(State.BodyNames[Mathf.Clamp(c.M.FrameBody, 0, State.BodyNames.Length - 1)]);   // no node state yet (forecast not built) — roll back
+                c.PlannerFrame.SetValueWithoutNotify(names[Mathf.Clamp(c.M.FrameBody, 0, names.Count - 1)]);   // no node state yet (forecast not built) — roll back
             });
             row.Add(c.PlannerFrame);
 
-            c.PlannerRestore = new Button(() => State.Plan.RestorePlanned(State.Plan.Items.IndexOf(c.M))) { text = "ВЕРНУТЬ" };
+            c.PlannerRestore = new Button(() => State.Plan.RestorePlanned(State.Plan.Items.IndexOf(c.M))) { text = "Вернуть решение" };
             c.PlannerRestore.AddToClassList("btn");
             c.PlannerRestore.tooltip = "Вернуть время и импульс решения планировщика";
             row.Add(c.PlannerRestore);
 
             c.PlannerRow = row;
-            c.Root.Add(row);
+            c.Box.Add(row);
         }
 
         private static string RoleTitle(ManeuverRole role)
         {
             switch (role)
             {
-                case ManeuverRole.PrepOrbit: return "ПОДГОТОВКА ОРБИТЫ";
-                case ManeuverRole.Departure: return "ОТЛЁТ";
-                case ManeuverRole.FlybyBurn: return "ПЕРИАПСИС ГРАВ. МАНЁВРА";
-                case ManeuverRole.Capture: return "ЗАХВАТ";
-                case ManeuverRole.Correction: return "КОРРЕКЦИЯ";
-                default: return "МАНЁВР";
+                case ManeuverRole.PrepOrbit: return "Подготовка орбиты";
+                case ManeuverRole.Departure: return "Отлёт";
+                case ManeuverRole.FlybyBurn: return "Периапсис грав. манёвра";
+                case ManeuverRole.Capture: return "Захват";
+                case ManeuverRole.Correction: return "Коррекция";
+                default: return "Манёвр";
             }
         }
 
@@ -728,6 +988,8 @@ namespace Galilego.Tablet
         {
             mission.text = TabletTime.Mission(MissionSeconds);
             worldDate.text = TabletTime.WorldDate(UniverseSeconds, State.WorldEpochUtc);
+            RefreshFrameRows();
+            ApplyHud();
 
             SetField(fForecast, TabletTime.Field(State.ForecastS));
             SetField(fHistory, TabletTime.Field(State.HistoryS));
@@ -737,30 +999,57 @@ namespace Galilego.Tablet
             for (int i = 0; i < cards.Count; i++)
             {
                 Card c = cards[i];
-                c.Root.EnableInClassList("mc--bad", i == conflict);
+                c.Box.EnableInClassList("mc--bad", i == conflict);
                 bool fromPlanner = c.M.PlannerId != 0;
-                c.Title.text = (fromPlanner ? RoleTitle(c.M.Role) : "МАНЁВР") + " " + (i + 1).ToString(CultureInfo.InvariantCulture);
+                c.Num.text = (i + 1).ToString("D2", CultureInfo.InvariantCulture);
+                c.Title.text = fromPlanner ? RoleTitle(c.M.Role) : "Манёвр";
                 if (fromPlanner)
                 {
                     bool edited = plan.IsEdited(c.M);
-                    c.PlannerInfo.text = edited ? "ИЗМЕНЁН ВРУЧНУЮ" : "РЕШЕНИЕ ПЛАНИРОВЩИКА";
-                    c.PlannerInfo.style.color = edited ? (Color)TabletTheme.Warn : (Color)TabletTheme.Dim;
+                    c.PlannerInfo.text = edited ? "Изменён вручную" : "Решение планировщика";
+                    c.PlannerInfo.EnableInClassList("mc-sub--warn", edited);
                     c.PlannerRestore.SetEnabled(edited);
                     if (c.PlannerFrame.index != c.M.FrameBody && c.M.FrameBody >= 0 && c.M.FrameBody < State.BodyNames.Length)
                     {
-                        c.PlannerFrame.SetValueWithoutNotify(State.BodyNames[c.M.FrameBody]);
+                        c.PlannerFrame.SetValueWithoutNotify(NavUi.BodyName(State.BodyNames[c.M.FrameBody]));
                     }
                 }
 
                 SetField(c.FieldT, TabletTime.Field(c.M.TimeToStartS));
                 for (int a = 0; a < 3; a++) { SetField(c.FieldDv[a], c.M.GetDv(a).ToString("F2", CultureInfo.InvariantCulture)); }
-                c.Dv.text = c.M.DvMagnitude.ToString("F2", CultureInfo.InvariantCulture) + " М/С";
-                c.Burn.text = c.M.BurnTimeS.ToString("F1", CultureInfo.InvariantCulture) + " С";
+                c.Dv.text = c.M.DvMagnitude.ToString("F2", CultureInfo.InvariantCulture) + " м/с";
+                c.Burn.text = c.M.BurnTimeS.ToString("F1", CultureInfo.InvariantCulture) + " с";
             }
 
-            sDv.text = plan.TotalDv.ToString("F2", CultureInfo.InvariantCulture) + " М/С";
-            sBurn.text = plan.TotalBurnS.ToString("F1", CultureInfo.InvariantCulture) + " С";
+            UpdateBanner(plan, conflict);
+            sDv.text = plan.TotalDv.ToString("F2", CultureInfo.InvariantCulture) + " м/с";
+            sBurn.text = plan.TotalBurnS.ToString("F1", CultureInfo.InvariantCulture) + " с";
             sNext.text = plan.Count > 0 ? TabletTime.Countdown(plan.NextStartS) : TabletFormat.Dash;
+        }
+
+        /// <summary>
+        /// A maneuver that starts later than the next one cuts the forecast line there. The map only shows a line that
+        /// stops, so the plan page says why and what to do about it.
+        /// </summary>
+        private void UpdateBanner(ManeuverPlan plan, int conflict)
+        {
+            if (banner == null || conflict == bannerConflict) { return; }
+            bannerConflict = conflict;
+            if (conflict < 0)
+            {
+                banner.EnableInClassList("is-hidden", true);
+                banner.text = string.Empty;
+                return;
+            }
+
+            string first = (conflict + 1).ToString(CultureInfo.InvariantCulture);
+            string second = (conflict + 2).ToString(CultureInfo.InvariantCulture);
+            string used = conflict == 0
+                ? "В прогноз «после манёвров» не вошёл ни один манёвр."
+                : "В прогноз «после манёвров» вошли только манёвры 1–" + conflict.ToString(CultureInfo.InvariantCulture) + ".";
+            banner.text = "Манёвр " + first + " стартует позже манёвра " + second + ". " + used
+                + " Поменяйте их местами стрелками ▲▼ или измените время старта.";
+            banner.EnableInClassList("is-hidden", false);
         }
 
         private static void SetField(TextField f, string text)
