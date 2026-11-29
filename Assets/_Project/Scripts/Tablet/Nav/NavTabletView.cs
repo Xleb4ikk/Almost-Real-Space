@@ -7,16 +7,18 @@ using UnityEngine.UIElements;
 
 namespace Galilego.Tablet
 {
-    /// <summary>Pages of the side dock.</summary>
+    /// <summary>Floating windows of the navigation tablet.</summary>
     public enum NavTab { Frames = 0, Plan = 1, Planner = 2 }
 
     /// <summary>
     /// UI Toolkit view of the navigation tablet. Binds <see cref="NavState"/> to NavTablet.uxml / NavTablet.uss.
     ///
-    /// Layout rule: docks, not drawers. The stage (top bar, map, line-length bar) never changes; the side dock shows
-    /// ONE page at a time (bodies / maneuver plan / planner), picked from an icon rail on the dock's right edge,
-    /// so no window is ever opened over another one.
-    /// The map HUD (legend, scale, compass, status) is vector UI text in four reserved corners of the map.
+    /// Layout rule: a full-bleed map with floating tool windows over the tablet screen. The stage (top bar, map,
+    /// line-length bar) always fills the screen; the map never gives width to a dock. The right-edge rail
+    /// toggles each window (bodies / maneuver plan / planner), several windows can be open at once,
+    /// they are dragged by their title bar, resized from any edge/corner, keep their last position and size
+    /// and stack in the order they were touched. The map HUD (legend, scale, compass, status) is vector UI
+    /// in four reserved map corners.
     ///
     /// It does not draw the map: a map renderer produces a texture that is passed to <see cref="SetMapTexture"/>
     /// and its HUD description to <see cref="SetHud"/>; the map controller listens to the Map* events (drag, zoom, hover).
@@ -85,26 +87,62 @@ namespace Galilego.Tablet
             public string Slug;
             public string Title;
             public string Subtitle;
+            public float Width;
+            public float Height;
         }
 
-        // Visual order of the rail. Append a page here and add #tab-<slug> + #page-<slug> to the
-        // UXML; binding is by name, not by enum index, so the rail can grow without a switch.
+        // Visual order of the rail. Append a window here and add #tab-<slug> + #win-<slug>
+        // (with its #page-<slug>) to the UXML; binding is by name, not by enum index, so the
+        // rail can grow without a switch.
         private static readonly TabDef[] Tabs =
         {
-            new TabDef { Id = NavTab.Frames, Slug = "frames", Title = "Тела", Subtitle = "Центр и системы координат" },
-            new TabDef { Id = NavTab.Plan, Slug = "plan", Title = "План полёта", Subtitle = "Манёвры и отжиги" },
-            new TabDef { Id = NavTab.Planner, Slug = "planner", Title = "Планировщик", Subtitle = "Поиск окон перелёта" },
+            new TabDef { Id = NavTab.Frames, Slug = "frames", Title = "Тела", Subtitle = "Центр и системы координат", Width = 320f, Height = 300f },
+            new TabDef { Id = NavTab.Plan, Slug = "plan", Title = "План полёта", Subtitle = "Манёвры и отжиги", Width = 340f, Height = 300f },
+            new TabDef { Id = NavTab.Planner, Slug = "planner", Title = "Планировщик", Subtitle = "Поиск окон перелёта", Width = 400f, Height = 300f },
         };
+
+        private const float WindowMinWidth = 280f;
+        private const float WindowMinHeight = 280f;
+        private const float ResizeEdgePx = 7f;
+        private const float ResizeCornerPx = 16f;
+        private const float RailWidth = 52f;
+
+        [Flags]
+        private enum ResizeSide
+        {
+            None = 0,
+            Left = 1,
+            Right = 2,
+            Top = 4,
+            Bottom = 8,
+        }
+
+        /// <summary>A floating window over the map: chrome, remembered position and drag state.</summary>
+        private sealed class NavWindow
+        {
+            public NavTab Tab;
+            public VisualElement Element;
+            public VisualElement Bar;
+            public bool Open;
+            public bool Positioned;
+            public Vector2 Pos;
+            public float Width;
+            public float Height;
+            public float FittedWidth;
+            public float FittedHeight;
+            public int Cascade;
+        }
 
         private readonly List<Card> cards = new List<Card>();
         private readonly List<FrameRow> frameRows = new List<FrameRow>();
         private readonly Dictionary<NavTab, VisualElement> pages = new Dictionary<NavTab, VisualElement>();
         private readonly Dictionary<NavTab, Button> tabButtons = new Dictionary<NavTab, Button>();
         private readonly Dictionary<NavTab, NavTabIcon> tabIcons = new Dictionary<NavTab, NavTabIcon>();
+        private readonly Dictionary<NavTab, NavWindow> windows = new Dictionary<NavTab, NavWindow>();
 
-        private VisualElement root, mapView, side, stage;
+        private VisualElement root, mapView, mapRoot, side, windowsHost, cursorSurface;
         private Label tip, mission, worldDate, sDv, sBurn, sNext, banner, chipCenterV, chipFrameV, sideToggleLabel;
-        private Label pageTitle, pageSub, pageIndex, planBadge, railTip;
+        private Label planBadge, railTip;
         private VisualElement planEmpty;
         private ScrollView planList, framesList;
         private TextField fForecast, fHistory;
@@ -122,6 +160,15 @@ namespace Galilego.Tablet
         private NavTab tab = NavTab.Plan;
         private bool sideVisible = true;
         private int bannerConflict = -2;
+        private NavWindow focusedWindow;
+        private NavWindow draggingWindow;
+        private int dragPointerId = -1;
+        private NavWindow resizingWindow;
+        private ResizeSide resizeSides;
+        private int resizePointerId = -1;
+        private Vector2 resizeStartPointer;
+        private Vector2 resizeStartPos;
+        private Vector2 resizeStartSize;
 
         // map HUD
         private VisualElement hudLegend, hudRows, hudCompass, hudNoteCard, hudScaleHost, hudScaleBar;
@@ -163,6 +210,22 @@ namespace Galilego.Tablet
             TryBind();
         }
 
+        private void OnDisable()
+        {
+            NavCursor.Reset();
+        }
+
+        private void OnDestroy()
+        {
+            NavCursor.Reset();
+        }
+
+        /// <summary>The tablet overlay is closing or another screen took the cursor: restore the game cursor.</summary>
+        public void ResetCursor()
+        {
+            NavCursor.Reset();
+        }
+
         private void Start()
         {
             TryBind();
@@ -178,58 +241,471 @@ namespace Galilego.Tablet
             if (planner != null) { planner.Tick(); }
         }
 
-        // ------------------------------------------------------------------ side dock
+        // ------------------------------------------------------------------ floating windows
 
-        /// <summary>The dock page that is on screen.</summary>
+        /// <summary>The window that was touched last (kept for the rail's own state).</summary>
         public NavTab CurrentTab { get { return tab; } }
 
-        /// <summary>
-        /// Shows a dock page. Leaving the planner page closes the planner view (the map frame it changed is restored);
-        /// the page swap never stacks one window on another. Choosing a page also reveals a hidden dock.
-        /// </summary>
+        /// <summary>Opens a window and brings it to the front. It never closes an open window.</summary>
         public void ShowTab(NavTab target)
         {
             if (target == NavTab.Planner && planner == null) { return; }
-            if (bound && !pages.ContainsKey(target)) { return; }
+            NavWindow window;
+            if (!windows.TryGetValue(target, out window)) { return; }
             HideRailTip();
-            NavTab old = tab;
-            tab = target;
-            if (!bound) { return; }
+            SetWindowOpen(window, true, true);
+        }
 
-            if (!sideVisible) { SetSideVisible(true); }
+        /// <summary>A rail key: shows the window when it is closed, hides it when it is open.</summary>
+        public void ToggleTab(NavTab target)
+        {
+            if (target == NavTab.Planner && planner == null) { return; }
+            NavWindow window;
+            if (!windows.TryGetValue(target, out window)) { return; }
+            HideRailTip();
+            SetWindowOpen(window, !window.Open, true);
+        }
+
+        /// <summary>Closes every window; their positions are kept for the next opening.</summary>
+        public void CloseAllTabs()
+        {
+            var all = new NavWindow[windows.Count];
+            windows.Values.CopyTo(all, 0);
+            for (int i = 0; i < all.Length; i++) { SetWindowOpen(all[i], false, false); }
+        }
+
+        private void SetWindowOpen(NavWindow window, bool open, bool focus)
+        {
+            if (window == null) { return; }
+            if (open == window.Open)
+            {
+                if (open && focus) { FocusWindow(window); }
+                return;
+            }
+
+            if (open)
+            {
+                if (!sideVisible) { SetSideVisible(true); }
+                FitWindowToHost(window);
+                if (!window.Positioned)
+                {
+                    // First opening: a right-aligned cascade. Afterwards the window keeps
+                    // wherever the player dragged it, also across closing and reopening.
+                    window.Pos = DefaultWindowPos(window);
+                    window.Positioned = true;
+                }
+
+                window.Pos = ClampWindowPos(window, window.Pos);
+                ApplyWindowPos(window);
+                window.Element.RemoveFromClassList("is-hidden");
+                window.Open = true;
+                if (window.Tab == NavTab.Planner && planner != null) { planner.Open(); }
+                if (focus) { FocusWindow(window); }
+            }
+            else
+            {
+                window.Open = false;
+                if (resizingWindow == window) { FinishResize(window); }
+                if (window.Tab == NavTab.Planner && planner != null) { planner.Close(); }
+                window.Element.AddToClassList("is-hidden");
+                if (focusedWindow == window)
+                {
+                    focusedWindow = null;
+                    FocusTopWindow();
+                }
+            }
+
             ApplyTabs();
-            if (planner == null) { return; }
-            if (old == NavTab.Planner && target != NavTab.Planner) { planner.Close(); }
-            else if (old != NavTab.Planner && target == NavTab.Planner) { planner.Open(); }
         }
 
         private void ApplyTabs()
         {
-            foreach (KeyValuePair<NavTab, VisualElement> pair in pages)
-            {
-                if (pair.Value != null) { pair.Value.EnableInClassList("is-hidden", pair.Key != tab); }
-            }
-
             foreach (KeyValuePair<NavTab, Button> pair in tabButtons)
             {
                 if (pair.Value == null) { continue; }
-                pair.Value.EnableInClassList("tab--on", pair.Key == tab);
+                NavWindow window;
+                bool on = windows.TryGetValue(pair.Key, out window) && window.Open;
+                pair.Value.EnableInClassList("tab--on", on);
                 NavTabIcon icon;
                 if (tabIcons.TryGetValue(pair.Key, out icon) && icon != null) { icon.MarkDirtyRepaint(); }
             }
 
-            UpdatePageHead();
             UpdateTabBadge();
         }
 
-        private static TabDef FindTab(NavTab id)
+        private void FocusWindow(NavWindow window)
         {
-            for (int i = 0; i < Tabs.Length; i++)
+            if (window == null || !window.Open) { return; }
+            focusedWindow = window;
+            tab = window.Tab;
+            VisualElement parent = window.Element.parent;
+            if (parent != null && parent.IndexOf(window.Element) != parent.childCount - 1)
             {
-                if (Tabs[i].Id == id) { return Tabs[i]; }
+                window.Element.BringToFront();
+            }
+
+            foreach (KeyValuePair<NavTab, NavWindow> pair in windows)
+            {
+                if (pair.Value == null) { continue; }
+                pair.Value.Element.EnableInClassList("win--focus", pair.Value == window);
+                RepaintWindowChrome(pair.Value);
+            }
+        }
+
+        /// <summary>
+        /// The grip and resize marks are Painter2D elements: an inherited <c>color</c> change does
+        /// not repaint custom content by itself (the same reason NavTabIcon repaints on rail changes).
+        /// </summary>
+        private static void RepaintWindowChrome(NavWindow window)
+        {
+            if (window == null) { return; }
+            NavWindowGrip grip = window.Element.Q<NavWindowGrip>();
+            if (grip != null) { grip.MarkDirtyRepaint(); }
+            NavResizeGrip resize = window.Element.Q<NavResizeGrip>();
+            if (resize != null) { resize.MarkDirtyRepaint(); }
+        }
+
+        private void FocusTopWindow()
+        {
+            NavWindow top = null;
+            if (windowsHost != null)
+            {
+                for (int i = windowsHost.childCount - 1; i >= 0 && top == null; i--)
+                {
+                    VisualElement child = windowsHost[i];
+                    foreach (NavWindow candidate in windows.Values)
+                    {
+                        if (candidate.Open && candidate.Element == child) { top = candidate; break; }
+                    }
+                }
+            }
+
+            focusedWindow = null;
+            foreach (NavWindow candidate in windows.Values)
+            {
+                candidate.Element.EnableInClassList("win--focus", candidate == top);
+                RepaintWindowChrome(candidate);
+            }
+
+            if (top != null) { tab = top.Tab; }
+        }
+
+        private Vector2 DefaultWindowPos(NavWindow window)
+        {
+            float hostWidth = windowsHost != null ? windowsHost.resolvedStyle.width : 1024f;
+            if (!(hostWidth > 1f)) { hostWidth = 1024f; }
+            float hostTop = windowsHost != null ? windowsHost.worldBound.y : 0f;
+            float mapTop = mapView != null && mapView.worldBound.height > 1f ? mapView.worldBound.y : 57f;
+
+            // Start just left of the rail and inside the map well; after that the window is free.
+            float x = hostWidth - RailWidth - 12f - (window.Cascade * 26f) - window.FittedWidth;
+            float y = mapTop + 12f + (window.Cascade * 24f) - hostTop;
+            return new Vector2(x, y);
+        }
+
+        /// <summary>
+        /// A window has a preferred size, but it must never be larger than the screen:
+        /// on a short (ultra-wide) panel the plate shrinks instead of painting off-screen.
+        /// </summary>
+        private void FitWindowToHost(NavWindow window)
+        {
+            float hostWidth = windowsHost != null ? windowsHost.resolvedStyle.width : 0f;
+            float hostHeight = windowsHost != null ? windowsHost.resolvedStyle.height : 0f;
+            float width = Mathf.Max(window.Width, WindowMinWidth);
+            float height = Mathf.Max(window.Height, WindowMinHeight);
+            if (hostWidth > 1f) { width = Mathf.Min(width, hostWidth); }
+            if (hostHeight > 1f) { height = Mathf.Min(height, hostHeight); }
+            if (Mathf.Approximately(window.FittedWidth, width) && Mathf.Approximately(window.FittedHeight, height))
+            {
+                return;
+            }
+
+            window.FittedWidth = width;
+            window.FittedHeight = height;
+            window.Element.style.width = width;
+            window.Element.style.height = height;
+        }
+
+        private Vector2 ClampWindowPos(NavWindow window, Vector2 pos)
+        {
+            float hostWidth = windowsHost != null ? windowsHost.resolvedStyle.width : 0f;
+            float hostHeight = windowsHost != null ? windowsHost.resolvedStyle.height : 0f;
+            if (!(hostWidth > 1f) || !(hostHeight > 1f))
+            {
+                return new Vector2(Mathf.Max(0f, pos.x), Mathf.Max(0f, pos.y));
+            }
+
+            float maxX = Mathf.Max(0f, hostWidth - window.FittedWidth);
+            float maxY = Mathf.Max(0f, hostHeight - window.FittedHeight);
+            return new Vector2(Mathf.Clamp(pos.x, 0f, maxX), Mathf.Clamp(pos.y, 0f, maxY));
+        }
+
+        private static void ApplyWindowPos(NavWindow window)
+        {
+            window.Element.style.left = window.Pos.x;
+            window.Element.style.top = window.Pos.y;
+        }
+
+        private void OnWindowBarDown(NavWindow window, PointerDownEvent e)
+        {
+            if (e.button != 0 || !window.Open) { return; }
+
+            // The bar is the drag handle; a control inside it (if one is added later) must not
+            // start a drag.
+            var target = e.target as VisualElement;
+            if (target != null && (target is Button || target.GetFirstAncestorOfType<Button>() != null)) { return; }
+
+            FocusWindow(window);
+            HideRailTip();
+            draggingWindow = window;
+            dragPointerId = e.pointerId;
+            window.Bar.CapturePointer(e.pointerId);
+            e.StopPropagation();
+        }
+
+        private void OnWindowBarMove(NavWindow window, PointerMoveEvent e)
+        {
+            if (draggingWindow != window || dragPointerId != e.pointerId) { return; }
+            if (!window.Bar.HasPointerCapture(e.pointerId)) { return; }
+            window.Pos = ClampWindowPos(window, window.Pos + (Vector2)e.deltaPosition);
+            ApplyWindowPos(window);
+            NavCursor.Apply(NavCursorKind.Move);
+            e.StopPropagation();
+        }
+
+        private void OnWindowBarUp(NavWindow window, PointerUpEvent e)
+        {
+            if (window.Bar.HasPointerCapture(e.pointerId)) { window.Bar.ReleasePointer(e.pointerId); }
+            if (draggingWindow != window) { return; }
+            draggingWindow = null;
+            dragPointerId = -1;
+            window.Pos = ClampWindowPos(window, window.Pos);
+            ApplyWindowPos(window);
+            UpdateCursor(e.target as VisualElement, e.position);
+        }
+
+        /// <summary>
+        /// The window root sees the pointer first: it raises the plate on every click and starts
+        /// a resize when the pointer is inside the edge band. A child (scrollbar, field, bar)
+        /// only gets the event when no resize started.
+        /// </summary>
+        private void OnWindowPointerDown(NavWindow window, PointerDownEvent e)
+        {
+            if (window == null) { return; }
+            FocusWindow(window);
+            if (e.button != 0 || !window.Open || resizingWindow != null) { return; }
+
+            ResizeSide sides = HitResizeSide(window, e.position);
+            if (sides == ResizeSide.None) { return; }
+
+            resizingWindow = window;
+            resizeSides = sides;
+            resizePointerId = e.pointerId;
+            resizeStartPointer = e.position;
+            resizeStartPos = window.Pos;
+            resizeStartSize = new Vector2(window.FittedWidth, window.FittedHeight);
+            window.Element.CapturePointer(e.pointerId);
+            e.StopPropagation();
+        }
+
+        private static ResizeSide HitResizeSide(NavWindow window, Vector2 panelPoint)
+        {
+            Rect bounds = window.Element.worldBound;
+            bool nearLeft = panelPoint.x <= bounds.xMin + ResizeCornerPx;
+            bool nearRight = panelPoint.x >= bounds.xMax - ResizeCornerPx;
+            bool nearTop = panelPoint.y <= bounds.yMin + ResizeCornerPx;
+            bool nearBottom = panelPoint.y >= bounds.yMax - ResizeCornerPx;
+
+            // The visible 14x14 corner grip is a bigger target than the 7 px edge band.
+            if (nearLeft && nearTop) { return ResizeSide.Left | ResizeSide.Top; }
+            if (nearRight && nearTop) { return ResizeSide.Right | ResizeSide.Top; }
+            if (nearLeft && nearBottom) { return ResizeSide.Left | ResizeSide.Bottom; }
+            if (nearRight && nearBottom) { return ResizeSide.Right | ResizeSide.Bottom; }
+
+            ResizeSide sides = ResizeSide.None;
+            if (panelPoint.x <= bounds.xMin + ResizeEdgePx) { sides |= ResizeSide.Left; }
+            else if (panelPoint.x >= bounds.xMax - ResizeEdgePx) { sides |= ResizeSide.Right; }
+            if (panelPoint.y <= bounds.yMin + ResizeEdgePx) { sides |= ResizeSide.Top; }
+            else if (panelPoint.y >= bounds.yMax - ResizeEdgePx) { sides |= ResizeSide.Bottom; }
+            return sides;
+        }
+
+        private void OnWindowResizeMove(NavWindow window, PointerMoveEvent e)
+        {
+            if (resizingWindow != window || resizePointerId != e.pointerId) { return; }
+            if (!window.Element.HasPointerCapture(e.pointerId)) { return; }
+            ResizeWindow(window, (Vector2)e.position - resizeStartPointer);
+            NavCursor.Apply(CursorForResize(resizeSides));
+            e.StopPropagation();
+        }
+
+        private void OnWindowResizeUp(NavWindow window, PointerUpEvent e)
+        {
+            if (resizingWindow != window) { return; }
+            FinishResize(window);
+            if (window.Element.HasPointerCapture(e.pointerId)) { window.Element.ReleasePointer(e.pointerId); }
+            e.StopPropagation();
+            UpdateCursor(e.target as VisualElement, e.position);
+        }
+
+        private void UpdateCursor(VisualElement target, Vector2 panelPosition)
+        {
+            if (resizingWindow != null)
+            {
+                NavCursor.Apply(CursorForResize(resizeSides));
+                return;
+            }
+
+            if (draggingWindow != null)
+            {
+                NavCursor.Apply(NavCursorKind.Move);
+                return;
+            }
+
+            NavWindow window = FindWindow(target);
+            if (window != null)
+            {
+                ResizeSide sides = HitResizeSide(window, panelPosition);
+                if (sides != ResizeSide.None)
+                {
+                    NavCursor.Apply(CursorForResize(sides));
+                    return;
+                }
+
+                if (window.Bar != null && window.Bar.worldBound.Contains(panelPosition))
+                {
+                    NavCursor.Apply(NavCursorKind.Move);
+                    return;
+                }
+            }
+
+            NavCursor.Apply(CursorForTarget(target));
+        }
+
+        private NavWindow FindWindow(VisualElement target)
+        {
+            for (VisualElement element = target; element != null; element = element.parent)
+            {
+                foreach (NavWindow window in windows.Values)
+                {
+                    if (window.Element == element) { return window; }
+                }
             }
 
             return null;
+        }
+
+        private static NavCursorKind CursorForResize(ResizeSide sides)
+        {
+            bool left = (sides & ResizeSide.Left) != 0;
+            bool right = (sides & ResizeSide.Right) != 0;
+            bool top = (sides & ResizeSide.Top) != 0;
+            bool bottom = (sides & ResizeSide.Bottom) != 0;
+
+            if ((left || right) && (top || bottom))
+            {
+                return (left && top) || (right && bottom)
+                    ? NavCursorKind.ResizeNWSE
+                    : NavCursorKind.ResizeNESW;
+            }
+
+            if (left || right) { return NavCursorKind.ResizeHorizontal; }
+            if (top || bottom) { return NavCursorKind.ResizeVertical; }
+            return NavCursorKind.Move;
+        }
+
+        /// <summary>Which cursor an interactive tablet element deserves. Widgets win over their containers.</summary>
+        private NavCursorKind CursorForTarget(VisualElement target)
+        {
+            for (VisualElement element = target; element != null; element = element.parent)
+            {
+                if (element is Button) { return NavCursorKind.Hand; }
+                if (element is TextField) { return NavCursorKind.Text; }
+                if (element is DropdownField) { return NavCursorKind.Hand; }
+                if (element is RateSliderElement) { return NavCursorKind.ResizeHorizontal; }
+                if (element is Scroller || element is Slider) { return NavCursorKind.ResizeVertical; }
+
+                if (element.ClassListContains("sw")
+                    || element.ClassListContains("chip")
+                    || element.ClassListContains("side-toggle")
+                    || element.ClassListContains("planner-heat")
+                    || element.ClassListContains("unity-base-dropdown__item"))
+                {
+                    return NavCursorKind.Hand;
+                }
+            }
+
+            return NavCursorKind.Default;
+        }
+
+        private void ResizeWindow(NavWindow window, Vector2 delta)
+        {
+            float hostWidth = windowsHost != null ? windowsHost.resolvedStyle.width : 0f;
+            float hostHeight = windowsHost != null ? windowsHost.resolvedStyle.height : 0f;
+            if (!(hostWidth > 1f)) { hostWidth = 1024f; }
+            if (!(hostHeight > 1f)) { hostHeight = 576f; }
+
+            float minWidth = Mathf.Min(WindowMinWidth, hostWidth);
+            float minHeight = Mathf.Min(WindowMinHeight, hostHeight);
+            float x = resizeStartPos.x;
+            float y = resizeStartPos.y;
+            float width = resizeStartSize.x;
+            float height = resizeStartSize.y;
+
+            if ((resizeSides & ResizeSide.Left) != 0)
+            {
+                float right = resizeStartPos.x + resizeStartSize.x;
+                x = Mathf.Clamp(resizeStartPos.x + delta.x, 0f, Mathf.Max(0f, right - minWidth));
+                width = Mathf.Max(minWidth, right - x);
+            }
+            else if ((resizeSides & ResizeSide.Right) != 0)
+            {
+                width = Mathf.Clamp(resizeStartSize.x + delta.x, minWidth, Mathf.Max(minWidth, hostWidth - resizeStartPos.x));
+            }
+
+            if ((resizeSides & ResizeSide.Top) != 0)
+            {
+                float bottom = resizeStartPos.y + resizeStartSize.y;
+                y = Mathf.Clamp(resizeStartPos.y + delta.y, 0f, Mathf.Max(0f, bottom - minHeight));
+                height = Mathf.Max(minHeight, bottom - y);
+            }
+            else if ((resizeSides & ResizeSide.Bottom) != 0)
+            {
+                height = Mathf.Clamp(resizeStartSize.y + delta.y, minHeight, Mathf.Max(minHeight, hostHeight - resizeStartPos.y));
+            }
+
+            window.Pos = new Vector2(x, y);
+            window.FittedWidth = width;
+            window.FittedHeight = height;
+            window.Element.style.left = x;
+            window.Element.style.top = y;
+            window.Element.style.width = width;
+            window.Element.style.height = height;
+        }
+
+        private void FinishResize(NavWindow window)
+        {
+            if (window == null || resizingWindow != window) { return; }
+            resizingWindow = null;
+            resizeSides = ResizeSide.None;
+            resizePointerId = -1;
+            window.Width = window.FittedWidth;
+            window.Height = window.FittedHeight;
+            window.Pos = ClampWindowPos(window, window.Pos);
+            ApplyWindowPos(window);
+        }
+
+        private void OnWindowsGeometryChanged(GeometryChangedEvent e)
+        {
+            // The panel is scale-to-fit and an ultra-wide screen grows the workspace:
+            // pull remembered positions and sizes back inside the new bounds.
+            foreach (NavWindow window in windows.Values)
+            {
+                if (!window.Open || resizingWindow == window) { continue; }
+                FitWindowToHost(window);
+                window.Pos = ClampWindowPos(window, window.Pos);
+                ApplyWindowPos(window);
+            }
         }
 
         private static int TabPosition(NavTab id)
@@ -242,25 +718,7 @@ namespace Galilego.Tablet
             return -1;
         }
 
-        /// <summary>
-        /// The icon alone says the category; the caption says the page. It also keeps the
-        /// rail extensible: a new icon needs no room for a long word next to it.
-        /// </summary>
-        private void UpdatePageHead()
-        {
-            TabDef def = FindTab(tab);
-            if (def == null) { return; }
-            if (pageTitle != null) { pageTitle.text = def.Title; }
-            if (pageSub != null) { pageSub.text = def.Subtitle; }
-            if (pageIndex != null)
-            {
-                int at = TabPosition(tab);
-                pageIndex.text = (at + 1).ToString("00", CultureInfo.InvariantCulture)
-                    + " / " + Tabs.Length.ToString("00", CultureInfo.InvariantCulture);
-            }
-        }
-
-        /// <summary>The plan keeps its count visible while the page is closed (it used to live in the tab text).</summary>
+        /// <summary>The plan keeps its count visible while its window is closed.</summary>
         private void UpdateTabBadge()
         {
             if (planBadge == null) { return; }
@@ -274,7 +732,7 @@ namespace Galilego.Tablet
         {
             sideVisible = visible;
             if (side != null) { side.EnableInClassList("side--hidden", !visible); }
-            if (stage != null) { stage.EnableInClassList("stage--wide", !visible); }
+            if (mapRoot != null) { mapRoot.EnableInClassList("map--bare", !visible); }
             if (sideToggleLabel != null) { sideToggleLabel.text = visible ? "Скрыть панель" : "Показать панель"; }
         }
 
@@ -282,7 +740,7 @@ namespace Galilego.Tablet
 
         /// <summary>
         /// Подключает планировщик (вызывает станция после создания мира: нужны StarSystem и корабль). Форма строится кодом
-        /// при ближайшей возможности и живёт на странице «Планировщик» боковой панели.
+        /// при ближайшей возможности и живёт в отдельном плавающем окне «Планировщик».
         /// </summary>
         public void AttachPlanner(PlannerController controller, Func<double> shipDvAvailable)
         {
@@ -298,12 +756,15 @@ namespace Galilego.Tablet
                 () => new[] { State.FrameIndex, State.CenterIndex }, RebuildCards);
             planner.Closed += () => { if (PlannerClosed != null) { PlannerClosed(); } };
 
-            // Committed maneuvers show up on the plan page right away: the player sees what the button did.
+            // Committed maneuvers show up in the plan window right away: the player sees what the button did.
             planner.Committed += () => ShowTab(NavTab.Plan);
             VisualElement page;
             if (pages.TryGetValue(NavTab.Planner, out page) && page != null) { page.Add(planner); }
             Button button;
             if (tabButtons.TryGetValue(NavTab.Planner, out button) && button != null) { button.SetEnabled(true); }
+
+            NavWindow window;
+            if (windows.TryGetValue(NavTab.Planner, out window) && window.Open) { planner.Open(); }
         }
 
         /// <summary>
@@ -329,8 +790,10 @@ namespace Galilego.Tablet
         /// <summary>true на время события FrameChanged, вызванного планировщиком (станция не закрепляет такую СК за игроком).</summary>
         public bool FrameChangeFromPlanner { get; private set; }
 
-        /// <summary>Страница планировщика открыта: автовыбор системы отсчёта карты не должен перебивать его вид.</summary>
-        /// <summary>The planner page is open AND on screen (a hidden dock does not hold the map frame or throttle the map).</summary>
+        /// <summary>
+        /// The planner window is open AND the workspace is visible: the map's automatic frame must not
+        /// override the view it chose, and its rebuild is throttled while the n-body refinement runs.
+        /// </summary>
         public bool PlannerOpen { get { return planner != null && planner.IsOpen && sideVisible; } }
 
         // ------------------------------------------------------------------ binding
@@ -350,8 +813,22 @@ namespace Galilego.Tablet
 
             root = tree;
             mapView = root.Q("map-view");
-            stage = root.Q("stage");
+            mapRoot = root.Q("map");
             side = root.Q("side");
+            windowsHost = root.Q("windows");
+            if (windowsHost != null) { windowsHost.RegisterCallback<GeometryChangedEvent>(OnWindowsGeometryChanged); }
+
+            // The tablet owns the pointer while it is open: update the OS cursor from what is
+            // under it, and restore the game cursor when the pointer/overlay leaves. Register
+            // on the panel root so the dropdown popup (built outside this tree) is covered too.
+            cursorSurface = root.panel != null ? root.panel.visualTree : root;
+            cursorSurface.RegisterCallback<PointerMoveEvent>(e => UpdateCursor(e.target as VisualElement, e.position));
+            cursorSurface.RegisterCallback<PointerEnterEvent>(e => UpdateCursor(e.target as VisualElement, e.position));
+            cursorSurface.RegisterCallback<PointerDownEvent>(e => UpdateCursor(e.target as VisualElement, e.position), TrickleDown.TrickleDown);
+            cursorSurface.RegisterCallback<PointerLeaveEvent>(e =>
+            {
+                if (e.target == cursorSurface) { NavCursor.Reset(); }
+            });
 
             tip = root.Q<Label>("tip");
             mission = root.Q<Label>("mission");
@@ -366,7 +843,7 @@ namespace Galilego.Tablet
             NavUi.KeepStyled(planList);
             NavUi.KeepStyled(framesList);
 
-            // top bar: chips open the bodies page, the toggle hides the dock
+            // top bar: the chips open the bodies window, the toggle hides the whole workspace
             chipCenterV = root.Q<Label>("chip-center-v");
             chipFrameV = root.Q<Label>("chip-frame-v");
             root.Q("chip-center").AddManipulator(new Clickable(() => ShowTab(NavTab.Frames)));
@@ -374,20 +851,19 @@ namespace Galilego.Tablet
             sideToggleLabel = root.Q<Label>("side-toggle-l");
             root.Q("side-toggle").AddManipulator(new Clickable(() => SetSideVisible(!sideVisible)));
 
-            // dock page caption and icon rail
-            pageTitle = root.Q<Label>("page-title");
-            pageSub = root.Q<Label>("page-sub");
-            pageIndex = root.Q<Label>("page-index");
+            // floating windows and the icon rail that toggles them
             planBadge = root.Q<Label>("tab-plan-badge");
             railTip = root.Q<Label>("rail-tip");
             pages.Clear();
             tabButtons.Clear();
             tabIcons.Clear();
+            windows.Clear();
             for (int i = 0; i < Tabs.Length; i++)
             {
                 TabDef def = Tabs[i];
                 pages[def.Id] = root.Q("page-" + def.Slug);
                 BindTab(def);
+                BindWindow(def);
             }
 
             Button plannerTab;
@@ -477,6 +953,8 @@ namespace Galilego.Tablet
             bound = true;
             SetSideVisible(true);
             ApplyTabs();
+            NavWindow planWindow;
+            if (windows.TryGetValue(NavTab.Plan, out planWindow)) { SetWindowOpen(planWindow, true, true); }
             SetBodies(State.BodyNames);
             RebuildCards();
             ApplyForecastAvailability();
@@ -489,7 +967,7 @@ namespace Galilego.Tablet
             Button button = root.Q<Button>("tab-" + def.Slug);
             if (button == null) { return; }
             tabButtons[def.Id] = button;
-            button.clicked += () => ShowTab(def.Id);
+            button.clicked += () => ToggleTab(def.Id);
 
             NavTabIcon icon = button.Q<NavTabIcon>();
             if (icon != null)
@@ -522,6 +1000,60 @@ namespace Galilego.Tablet
                 if (icon != null) { icon.MarkDirtyRepaint(); }
                 HideRailTip();
             });
+        }
+
+        /// <summary>
+        /// Binds one window shell: its caption, remembered position/size, title-bar drag and
+        /// edge/corner resize. The page inside is bound by the existing page code, so a window
+        /// is only chrome around it.
+        /// </summary>
+        private void BindWindow(TabDef def)
+        {
+            VisualElement element = root.Q("win-" + def.Slug);
+            if (element == null) { return; }
+
+            Label title = element.Q<Label>(className: "win-title");
+            if (title != null) { title.text = def.Title; }
+            Label sub = element.Q<Label>(className: "win-sub");
+            if (sub != null) { sub.text = def.Subtitle; }
+
+            var window = new NavWindow
+            {
+                Tab = def.Id,
+                Element = element,
+                Bar = element.Q(className: "win-bar"),
+                Width = def.Width,
+                Height = def.Height,
+                FittedWidth = def.Width,
+                FittedHeight = def.Height,
+                Cascade = Mathf.Max(0, TabPosition(def.Id)),
+            };
+
+            element.style.width = def.Width;
+            element.style.height = def.Height;
+
+            // The window root sees the pointer before any child: it raises the plate and, within
+            // the edge band, starts a resize instead of letting a scrollbar or the bar act.
+            element.RegisterCallback<PointerDownEvent>(e => OnWindowPointerDown(window, e), TrickleDown.TrickleDown);
+            element.RegisterCallback<PointerMoveEvent>(e => OnWindowResizeMove(window, e));
+            element.RegisterCallback<PointerUpEvent>(e => OnWindowResizeUp(window, e));
+            element.RegisterCallback<PointerCaptureOutEvent>(_ => FinishResize(window));
+            // Keyboard focus (Tab) raises it too, so a focused field is never hidden behind another plate.
+            element.RegisterCallback<FocusInEvent>(_ => FocusWindow(window));
+
+            if (window.Bar != null)
+            {
+                window.Bar.RegisterCallback<PointerDownEvent>(e => OnWindowBarDown(window, e));
+                window.Bar.RegisterCallback<PointerMoveEvent>(e => OnWindowBarMove(window, e));
+                window.Bar.RegisterCallback<PointerUpEvent>(e => OnWindowBarUp(window, e));
+                window.Bar.RegisterCallback<PointerCaptureOutEvent>(_ =>
+                {
+                    if (draggingWindow == window) { draggingWindow = null; dragPointerId = -1; }
+                });
+            }
+
+            element.EnableInClassList("win--focus", false);
+            windows[def.Id] = window;
         }
 
         /// <summary>Names the key next to the rail; the runtime tooltip cannot be styled from the tablet sheet.</summary>

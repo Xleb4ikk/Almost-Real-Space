@@ -656,9 +656,9 @@ namespace Galilego.Tablet
             float rebuildSeconds = Mathf.Max(0f, lastRebuildMs) * 0.001f;
             interval = Math.Min(1.0d, Math.Max(interval, rebuildSeconds * 3f));
 
-            // The planner page sits NEXT to the map now (it used to be a drawer over it), so the map keeps
-            // updating - just slower, to leave the frame budget to the planner's n-body refinement.
-            // Edits (view / plan / forecast changes) are still applied at once through `forced`.
+            // The planner window floats over the map, so the map keeps updating - just slower,
+            // to leave the frame budget to the planner's n-body refinement. Edits (view / plan /
+            // forecast changes) are still applied at once through `forced`.
             if (view.PlannerOpen)
             {
                 interval = Math.Max(interval, 0.75d);
@@ -1052,6 +1052,7 @@ namespace Galilego.Tablet
             overlay = on;
             NavOverlayState.Open = on;
             document.rootVisualElement.style.display = on ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!on && view != null) { view.ResetCursor(); }
             // Opening/closing swaps which texture is visible: redraw the one that
             // just became active immediately, not on the next low-rate tick.
             RebuildMap(true);
@@ -1161,6 +1162,7 @@ namespace Galilego.Tablet
         private void OnDestroy()
         {
             NavOverlayState.Open = false;
+            if (view != null) { view.ResetCursor(); }
 
             if (screenMaterial != null)
             {

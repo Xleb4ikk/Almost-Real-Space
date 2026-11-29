@@ -23,7 +23,7 @@ namespace Galilego.Tablet
     {
         // Surfaces
         public static readonly Color32 Bg = new Color32(5, 7, 10, 255);            // #05070A map canvas
-        public static readonly Color32 PanelBg = new Color32(12, 16, 22, 255);     // #0C1016 dock plates, panels
+        public static readonly Color32 PanelBg = new Color32(12, 16, 22, 255);     // #0C1016 window plates, panels
         public static readonly Color32 Raised = new Color32(20, 26, 34, 255);      // #141A22 keys, selected rows
 
         // Lines and text

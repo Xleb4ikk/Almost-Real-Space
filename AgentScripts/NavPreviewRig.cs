@@ -108,9 +108,9 @@ namespace Galilego.AgentScripts
             view.AttachPlanner(controller, () => double.NaN);
             view.ShowTab(NavTab.Plan);
 
-            // Match the map view's pixel aspect (618 x 451 UI at 1.25 = 772 x 564),
-            // so the preview does not stretch the map the way a mismatched texture would.
-            renderer = new NavMapRenderer(772, 564, false);
+            // Match the map view's pixel aspect (1002 x 451 UI at 1.25 = 1253 x 564), so the
+            // preview does not stretch the map the way a mismatched texture would.
+            renderer = new NavMapRenderer(1253, 564, false);
             DrawMap(runner);
             MethodInfo rebuild = typeof(NavTabletView).GetMethod("RebuildCards", BindingFlags.Instance | BindingFlags.NonPublic);
             if (rebuild != null) { rebuild.Invoke(view, null); }
@@ -158,7 +158,7 @@ namespace Galilego.AgentScripts
             sb.AppendLine("bound=" + view.Bound + " tab=" + view.CurrentTab);
             sb.AppendLine("root=" + root.resolvedStyle.width + "x" + root.resolvedStyle.height
                 + " map=" + root.Q("map-view").resolvedStyle.width + "x" + root.Q("map-view").resolvedStyle.height
-                + " side=" + root.Q("side").resolvedStyle.width);
+                + " windows=" + root.Q("windows").resolvedStyle.width + "x" + root.Q("windows").resolvedStyle.height);
             sb.AppendLine("mission='" + mission.text + "' size=" + mission.resolvedStyle.fontSize);
             sb.AppendLine("unityFont=" + (mission.resolvedStyle.unityFont != null ? mission.resolvedStyle.unityFont.name : "null")
                 + " style=" + mission.resolvedStyle.unityFontStyleAndWeight);
@@ -169,9 +169,23 @@ namespace Galilego.AgentScripts
         public static Task<string> ShootFrames() { return Shoot(NavTab.Frames, "AgentScripts/out/nav-frames.png"); }
         public static Task<string> ShootPlanner() { return Shoot(NavTab.Planner, "AgentScripts/out/nav-planner.png"); }
 
+        /// <summary>All three windows open at once, cascaded: the floating-workspace picture.</summary>
+        public static async Task<string> ShootWindows()
+        {
+            if (!Resolve()) { return "rig not built"; }
+            view.CloseAllTabs();
+            view.ShowTab(NavTab.Frames);
+            view.ShowTab(NavTab.Plan);
+            view.ShowTab(NavTab.Planner);
+            view.Tick(0.25f, 0d);
+            await Task.Delay(250);
+            return SaveTarget("AgentScripts/out/nav-windows.png");
+        }
+
         public static async Task<string> ShootPlannerBottom()
         {
             if (!Resolve()) { return "rig not built"; }
+            view.CloseAllTabs();
             view.ShowTab(NavTab.Planner);
             await Task.Delay(120);
             var scroll = go.GetComponent<UIDocument>().rootVisualElement.Q<ScrollView>(className: "planner-scroll");
@@ -184,6 +198,7 @@ namespace Galilego.AgentScripts
         public static async Task<string> ShootDropdown()
         {
             if (!Resolve()) { return "rig not built"; }
+            view.CloseAllTabs();
             view.ShowTab(NavTab.Plan);
             await Task.Delay(120);
             var dd = go.GetComponent<UIDocument>().rootVisualElement.Q<DropdownField>("m-frame");
@@ -199,6 +214,7 @@ namespace Galilego.AgentScripts
         public static async Task<string> ShootRailTip()
         {
             if (!Resolve()) { return "rig not built"; }
+            view.CloseAllTabs();
             view.ShowTab(NavTab.Plan);
             await Task.Delay(120);
             VisualElement root = go.GetComponent<UIDocument>().rootVisualElement;
@@ -216,6 +232,7 @@ namespace Galilego.AgentScripts
         public static async Task<string> ShootSideHidden()
         {
             if (!Resolve()) { return "rig not built"; }
+            view.CloseAllTabs();
             view.ShowTab(NavTab.Plan);
             MethodInfo setSide = typeof(NavTabletView).GetMethod("SetSideVisible", BindingFlags.Instance | BindingFlags.NonPublic);
             if (setSide == null) { return "SetSideVisible not found"; }
@@ -231,6 +248,7 @@ namespace Galilego.AgentScripts
         {
             if (!Resolve()) { return "rig not built"; }
 
+            view.CloseAllTabs();
             view.ShowTab(tab);
             view.Tick(0.25f, 0d);
 

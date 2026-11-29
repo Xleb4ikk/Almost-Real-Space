@@ -9,10 +9,10 @@ using Galilego.Planning;
 namespace Galilego.Tablet
 {
     /// <summary>
-    /// Maneuver planner as a page of the navigation tablet's side dock (the "Планировщик" tab). It is one column of
-    /// numbered steps - route, departure orbit, arrival, transfer windows, resulting plan - with the commands pinned
-    /// under the scrolling form, so the form never has to be scrolled to reach "Построить план". Because it is a page
-    /// of the dock and not a drawer, the map and the plan stay visible next to it.
+    /// Maneuver planner in its own floating window of the navigation tablet (the "Планировщик" rail key). It is one
+    /// column of numbered steps - route, departure orbit, arrival, transfer windows, resulting plan - with the commands
+    /// pinned under the scrolling form, so the form never has to be scrolled to reach "Построить план". Because the
+    /// planner is a window over the map and not a page replacing it, the map and the plan stay visible around it.
     /// The view only mirrors <see cref="PlannerController"/> state and sends it
     /// commands; all physics runs in the controller.
     /// </summary>
@@ -45,10 +45,10 @@ namespace Galilego.Tablet
         private readonly List<string> toNames = new List<string>();
         private readonly List<string> viaNames = new List<string>();
 
-        /// <summary>The page was left: the map frame the planner set is restored. A running calculation keeps going.</summary>
+        /// <summary>The planner window was closed: the map frame the planner set is restored. A running calculation keeps going.</summary>
         public event Action Closed;
 
-        /// <summary>The plan was committed ("В план" added maneuvers): the dock switches to the plan page to show them.</summary>
+        /// <summary>The plan was committed ("В план" added maneuvers): the plan window is brought up to show them.</summary>
         public event Action Committed;
 
         public PlannerView(PlannerController controller, Func<ManeuverPlan> planSource, Func<double> shipDv,
@@ -84,8 +84,8 @@ namespace Galilego.Tablet
         {
             if (!open) { return; }
 
-            // A calculation in progress is NOT cancelled any more: the page is a tab, and glancing at the plan
-            // tab must not throw away a long n-body refinement. Tick() keeps feeding it while the page is hidden.
+            // A calculation in progress is NOT cancelled any more: the window can be closed while it runs,
+            // and reopening it must not throw away a long n-body refinement. Tick() keeps feeding it.
             open = false;
 
             // Restore the map frame only if the player did not change it while
@@ -102,7 +102,7 @@ namespace Galilego.Tablet
             if (Closed != null) { Closed(); }
         }
 
-        /// <summary>Runs a slice of the n-body correction (also while the page is hidden) and repaints the page when it is shown.</summary>
+        /// <summary>Runs a slice of the n-body correction (also while the window is closed) and repaints when it is shown.</summary>
         public void Tick()
         {
             if (!open && !ctl.Busy) { return; }

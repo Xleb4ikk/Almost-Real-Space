@@ -5,64 +5,99 @@ flight instrument: a graphite plate, hairline rules, raised keys, inset wells, a
 procedure spine, and colour that only ever carries state. It is deliberately not a
 dashboard of rounded cards.
 
-## Layout rule: docks, not drawers
+## Layout rule: a full-bleed map and floating windows
 
-Two columns, nothing stacked on anything; the dock carries its own tab rail on the
-tablet's right edge:
+The stage (top bar / map / line-length bar) never changes, and the map keeps the full
+width — there is no dock column eating into it. Tools are floating windows over the whole
+tablet screen, opened from the rail on the map's right edge:
 
 ```
-top bar            │  page caption                        │
-map + four HUD     │  one page (bodies / plan / planner)  │ tabs
-corners            │                                      │ (icons)
-line-length bar    │                                      │
+top bar
+┌──────────────────────────────────────────────────────────────┐
+│ map HUD          [ window ]   [ window ]              rail   │
+│        draggable, resizable plates over the live map         │
+└──────────────────────────────────────────────────────────────┘
+line-length bar
 ```
 
-Opening a tab swaps the dock page; the map stays visible and keeps updating (slower
-while the planner's n-body refinement runs). The planner used to be a drawer over the
-map; `NavTabletStation` now throttles the map rebuild instead of stopping it
-(`view.PlannerOpen` → interval ≥ 0.75 s, forced edits still rebuild at once).
+A rail key **toggles** its window: it does not swap one page for another. Every window can
+be open at once; the one you touched comes to the front, and each remembers its last
+position and size across closing and reopening. Windows can be moved anywhere on the
+tablet screen — over the map, the top bar or the line-length bar — but never outside it,
+and they are resized from any edge or corner (the bottom-right grip marks the corner).
+The rail stays on top of the windows, so the keys are always reachable.
+
+The map keeps updating behind the windows. While the planner window is open its n-body
+refinement gets priority and `NavTabletStation` throttles the map rebuild instead of
+stopping it (`view.PlannerOpen` → interval ≥ 0.75 s, forced edits still rebuild at once).
+The planner closes only when its own window is closed (or the rail key is pressed again):
+opening the plan window next to it no longer hides it, and `PlannerView.Committed` simply
+brings the plan window forward.
+
+The default plates are compact: 320–400 UI wide and 300 UI tall (the planner is the
+widest); anything larger is the player's resize, with a 280×280 UI minimum. The old
+390 px-tall plates covered too much of the map and were reduced by about a third in area.
 
 ### The tab rail
 
-The tabs are not a strip above the page: they are a **vertical rail on the right edge**
-of the dock, where the thumb of a hand holding the tablet would reach them. The rail is
-52 px wide (44 px keys, 4 px inset), dark like the map well. A key is a 44×44 raised
-instrument button; its glyph is a 20 px line icon drawn in a 24-unit box with a
-1.5-unit stroke. Solid ink is reserved for the one element that carries the meaning:
-the burn node on the route, the best window in the plot.
+The tabs are a **vertical rail on the map's right edge**, floating over the map where the
+thumb of a hand holding the tablet would reach them. The rail is 52 px wide (44 px keys,
+4 px inset), dark like the map well. A key is a 44×44 raised instrument button; its glyph
+is a 20 px line icon drawn in a 24-unit box with a 1.5-unit stroke. Solid ink is reserved
+for the one element that carries the meaning: the burn node on the route, the best window
+in the plot.
 
-The three glyphs say what the page is, not what the widget is:
+The three glyphs say what the window is, not what the widget is:
 
 | tab | glyph | why |
 | --- | --- | --- |
-| Тела | globe | the page is a list of bodies; the centre/frame buttons sit beside each body |
+| Тела | globe | the window is a list of bodies; the centre/frame buttons sit beside each body |
 | План полёта | route with a filled node | a path and one burn node; the plan is a sequence of burns |
-| Планировщик | 3×3 window field with the best cell lit | the page's own porkchop plot, not a calendar or a magnifier |
+| Планировщик | 3×3 window field with the best cell lit | the window's own porkchop plot, not a calendar or a magnifier |
 
-The active key takes the page's fill and the ice glyph, so the open page reads as pulled
-out of the rail; the inactive keys stay in the darker plate. The plan count is a 13 px
-counter badge on its key — it used to be `(2)` in the old text tab and would otherwise
-disappear when the page is closed.
+**Every open window's key takes the ice glyph**, so the rail reads as a list of open
+windows rather than a radio group. The plan count is a 13 px counter badge on its key — it
+stays visible when the plan window is closed.
 
-**An icon alone is ambiguous, so the page names itself.** A 48 px page caption above the
-page carries the title, a one-line subject and `01 / 03`. The rail also shows the same
-name in `.rail-tip` on hover/focus; it is a tablet-owned Label, not the runtime tooltip,
-because the runtime tooltip is a theme popup outside the tablet tree and cannot be
-styled from `NavTablet.uss`.
+**An icon alone is ambiguous, so the window names itself.** The title bar carries the title
+and a one-line subject. There is no cross: a rail key is the open/close control. The rail
+also shows the same name in `.rail-tip` on hover/focus; it is a tablet-owned Label, not the
+runtime tooltip, because the runtime tooltip is a theme popup outside the tablet tree and
+cannot be styled from `NavTablet.uss`.
 
-Adding a page is deliberately a small operation: add the `NavTab` member and a `TabDef`
-to `NavTabletView.Tabs`, add `#tab-<slug>` and `#page-<slug>` to `NavTablet.uxml` (plus
-the content), and the binding by name picks it up. There is no three-element array to
-grow and no switch to edit; only a genuinely new glyph adds a case to `NavTabIcon`.
+Adding a window is deliberately a small operation: add the `NavTab` member and a `TabDef`
+to `NavTabletView.Tabs` (with its width and height), add `#tab-<slug>` and
+`#win-<slug>` to `NavTablet.uxml` (title bar, `#page-<slug>` content, `NavResizeGrip`), and
+the binding by name picks it up. There is no three-element array to grow and no switch to
+edit; only a genuinely new glyph adds a case to `NavTabIcon`.
 
 The icons are `NavTabIcon` (Painter2D), not imported assets: they inherit the key's USS
 `color` and repaint on hover/press/active, so the state is one class on the parent key,
-not a second icon set. The 44 px keys are also the minimum touch target; the dock still
+not a second icon set. The 44 px keys are also the minimum touch target; the rail still
 works with a mouse and a gamepad focus ring.
 
 `NavTab.Planner` exists only after `AttachPlanner`; the tab is disabled until then.
-`PlannerView.Committed` switches the dock to the plan page so the player sees what
-"В план" did.
+`PlannerView.Committed` opens the plan window so the player sees what "В план" did.
+
+## Pointer feedback
+
+The tablet owns the OS cursor while it is open. USS cursor keywords are Editor-only, so
+`NavCursor` generates 32×32 white silhouettes with a black outline and sets them with
+`UnityEngine.Cursor.SetCursor(..., CursorMode.ForceSoftware)`:
+
+| under the pointer | cursor |
+| --- | --- |
+| buttons, rail keys, chips, switches, dropdowns, planner heat plot | hand |
+| text fields | I-beam |
+| faders | horizontal resize |
+| scrollbars | vertical resize |
+| window title bar | four-way move |
+| window edge / corner | horizontal, vertical or diagonal resize |
+
+The resize band is 7 px; the visible corner grip is a 16 px target. Dragging and resizing
+re-apply the cursor on every pointer move, and `NavTabletStation` restores the game cursor
+when the overlay closes. The map/planet deliberately keeps the **normal arrow**: rotating
+it is direct manipulation, not a control that needs its own cursor.
 
 ## Materials and instruments
 
@@ -82,12 +117,18 @@ The plate has **one light from above**. That is the whole material rule:
   and the gauge is hidden in surface view (`ShowTilt = false`). `TiltDegrees` is the
   property name: a property called `Angle` shadows `UnityEngine.UIElements.Angle` and
   breaks `Angle.Degrees` inside the class (paid for once).
-* **The plan and planner pages have a procedures spine**: each section has a 1 px left
+* **The plan and planner windows have a procedures spine**: each section has a 1 px left
   border and a 22 px numbered node that cuts the spine, so a list of burns reads like a
   flight-procedure card, not a stack of boxes. Cards touch (`margin-bottom: 0`) and the
   spine is continuous; the numbered node is the only break.
-* **The title is marked**: a 2 × 26 px ice bar on `.app-title`, the same accent as the
-  active tab.
+* **The title is marked**: a 2 × 26 px ice bar on `.app-title`, and a 2 × 16 px version in
+  every window title bar (`.win-mark`), the same accent as the open window's rail key.
+* **A window is a plate, not a card**: 2 px corners, a 1 px `--line-hi` border, a 34 px
+  title bar with a six-dot drag grip (`NavWindowGrip`, Painter2D) and a resize grip in the
+  bottom-right corner (`NavResizeGrip`). The focused window takes the ice border and mark;
+  background windows stay graphite. Dragging is title-bar only and resizing is the outer
+  ~7 px of every edge/corner, so scrollbars, fields and buttons inside the body keep their
+  normal gestures. Windows are clamped to the tablet screen; the rail stays above them.
 
 Corners are square on the plate and rounded on the controls: panels 0–2 px, fields and
 small keys 4 px, standard keys 5 px, the primary key 7 px, the popup 8 px. The fader is
@@ -102,7 +143,7 @@ scale is deliberately small — friendly enough to read as touchable, but not pi
 
 | element | radius | why |
 | --- | --- | --- |
-| panels, cards, map | 0–2 px | dense data and the plate stay precise; rounded panels read as web cards |
+| panels, floating windows, cards, map | 0–2 px | dense data and the plate stay precise; rounded panels read as web cards |
 | switch | 3 px | a rounded square still reads as a switch, not a radio button |
 | fields, small icon keys | 4 px | the desktop control convention; fields read semibold, 11 px |
 | standard keys, table buttons | 5 px | friendly, still stackable; full pills look like tags in a table |
@@ -166,7 +207,7 @@ Neutral graphite chrome, bone-white type, one ice-cyan interactive accent:
 | role | value |
 | --- | --- |
 | map canvas | `#05070A` |
-| dock / plates | `#0C1016` |
+| window / plates | `#0C1016` |
 | raised key / field | `#141A22` / `#070A0E` |
 | hairlines | `#1E252F` / `#323C49` |
 | primary text | `#ECEFF3` |
@@ -186,8 +227,8 @@ acronyms (`ИСК`, `ΔV`) stay upper case.
 The tablet uses the game face, Noto Sans, for **all UI Toolkit text**:
 
 * `NavTablet.uss` sets `-unity-font` on `.dev` (labels inherit) and on the classes that
-  need the semibold face (`app-title`, `chip-v`, `val`, `mc-title`, `stat-val`,
-  `planner-*`, primary buttons, the active tab).
+  need the semibold face (`app-title`, `chip-v`, `val`, `win-title`, `mc-title`, `stat-val`,
+  `planner-*`, primary buttons, the open tab).
 * `UnityDefaultRuntimeTheme.tss` sets `.unity-text-element` to Noto and styles the
   dropdown popup, which is created on the panel root **outside** the tablet tree — the
   tablet stylesheet cannot reach it. Its first line must be
@@ -212,8 +253,29 @@ crisp at any panel scale and can never be painted under another panel. The **pre
 monitor (the physical screen in the capsule) still uses `DrawPreviewChrome/Footer` on
 the bitmap — that path is separate and unaffected.
 
-## Four traps that were paid for
+## Eight traps that were paid for
 
+* **USS cursor keywords are Editor-only.** `cursor: resize-horizontal` works in the UI
+  Builder but does nothing in a player build (Unity documents this restriction). The
+  runtime tablet generates textures in `NavCursor` and calls
+  `UnityEngine.Cursor.SetCursor(..., CursorMode.ForceSoftware)`. Keep the software mode:
+  hardware cursors from runtime-created textures are not guaranteed on every platform.
+* **Do not clip the window plate with `overflow: hidden`.** In Unity 6000.6.0f1 the clip
+  made each window paint as an opaque white quad — children included — while
+  `resolvedStyle.backgroundColor` still reported the dark plate. The page's ScrollViews
+  already clip their own content, so the plate itself needs no clip.
+* **A floating window needs four separate guards.** The workspace host is
+  `picking-mode="Ignore"` (its children still pick), so an empty pixel over the map or the
+  top bar still reaches the stage. Dragging is title-bar only and uses pointer capture;
+  positions and sizes are clamped to the screen and re-clamped on
+  `GeometryChangedEvent`, otherwise a remembered spot on another aspect is off the tablet.
+  The rail is the last sibling of the workspace, so it stays above every window.
+* **Resize belongs to the window root, not to a handle.** The bottom-right
+  `NavResizeGrip` is decorative (`picking-mode="Ignore"`): if it were the hit target, only
+  that corner would resize and a handle over a scrollbar would eat the scrollbar. The real
+  hit band is the outer ~7 px of every edge/corner, intercepted on the window root at
+  `TrickleDown` before the child sees the pointer. The preferred size is committed on
+  pointer up, so `FitWindowToHost` can shrink it on a short screen and restore it later.
 * **The scroller's arrow buttons are not `Button`s.** In Unity 6 they are
   `RepeatButton`s with the classes `unity-scroller__low-button` /
   `unity-scroller__high-button`. A `Q<Button>` finds nothing and the white theme arrows
@@ -248,17 +310,21 @@ $u = "C:\Users\xleb4ikk\AppData\Local\Unity\bin\unity.exe"
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootFrames
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlanner
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlannerBottom
+& $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootWindows
+& $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootSideHidden
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootDropdown
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootRailTip
 & $u cmd editor_stop
 ```
 
 The PNGs land in `AgentScripts/out/`. `Status()` prints the resolved font
-(`unityFont=NotoSans-Regular`), the reference layout (1024×576, map 617.6×451.2, side
-384) and the tab. The rig's map renderer is 772×564 to match that map view at 1.25×;
-the station itself computes the texture size in `EnsureOverlayAspect`.
+(`unityFont=NotoSans-SemiBold`), the reference layout (1024×576, map 1001.6×451.2,
+windows 1024×576, rail 52) and the last focused window. The rig's map renderer is
+1253×564 to match the full-width map view at 1.25×; the station itself computes the
+texture size in `EnsureOverlayAspect`. The OS cursor is not part of the RenderTexture, so
+check the hand / resize / move cursors in the Game View by hand.
 
-**It is a preview only.** One aspect must be checked on the real station: when the
-side is hidden the map view widens, and `NavTabletStation.EnsureOverlayAspect` must
-rebuild the overlay texture to the new aspect — the preview rig keeps a fixed texture,
-so the globe looks stretched in that one screenshot. That is the rig, not the tablet.
+**It is a preview only.** The rig keeps a fixed map texture; the station computes its own
+in `EnsureOverlayAspect`. The side toggle now only hides the windows and the rail, so hiding
+it no longer changes the map aspect; a real panel/aspect change still rebuilds the overlay
+at the new size.

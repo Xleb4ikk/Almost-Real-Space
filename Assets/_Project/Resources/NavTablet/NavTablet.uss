@@ -1,8 +1,10 @@
 /* ==========================================================================================
    Navigation tablet — graphite flight-instrument surface.
 
-   Layout: docks, not drawers (map column + side dock, one page at a time); the dock's
-   tabs are an icon rail on its right edge, the page caption sits above the page.
+   Layout: a full-bleed map with floating tool windows over the tablet screen; the tabs are
+   an icon rail on the right edge and each key toggles its own window. Windows are dragged
+   by the title bar, resized from any edge or corner, stack in the order they were touched
+   and keep their last position and size.
    Material: raised keys, inset field wells, a recessed map well; the plot sheet carries a
    polar graticule, the turntable a semicircular elevation gauge, the plan/planner pages a
    continuous procedures spine with numbered nodes.
@@ -62,10 +64,6 @@
     min-width: 0;
     flex-direction: column;
     padding: 0 10px 10px 10px;
-}
-
-.stage--wide {
-    padding-right: 10px;
 }
 
 .topbar {
@@ -278,7 +276,7 @@
 }
 
 .hud-tr {
-    right: 20px;
+    right: 72px;
     top: 18px;
     align-items: flex-end;
     max-width: 46%;
@@ -291,9 +289,15 @@
 }
 
 .hud-br {
-    right: 20px;
+    right: 72px;
     bottom: 18px;
     align-items: flex-end;
+}
+
+/* With the rail hidden there is no strip to clear: the HUD takes the real corner. */
+.map--bare .hud-tr,
+.map--bare .hud-br {
+    right: 20px;
 }
 
 .hud-card {
@@ -503,24 +507,87 @@
     color: rgb(227, 180, 94);
 }
 
+/* The workspace is an overlay, not a column: the map keeps the full width and the
+   windows float above it. Empty pixels are ignored so drags still reach the map. */
 .side {
-    width: 384px;
-    flex-shrink: 0;
-    flex-direction: row;
-    background-color: rgb(12, 16, 22);
-    border-width: 0;
-    border-left-width: 1px;
-    border-top-width: 1px;
-    border-left-color: rgb(30, 37, 47);
-    border-top-color: rgb(28, 35, 45);
-    border-radius: 0;
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
 }
 
 .side--hidden {
     display: none;
 }
 
-.side-body {
+/* Windows are free to move over the whole tablet screen; the rail stays on top of them
+   and is aligned with the map well. */
+.windows {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+}
+
+/* A window is a graphite plate with a title bar, not a rounded web card: the plate stays
+   square (2 px) and the controls inside it stay soft. */
+.win {
+    position: absolute;
+    flex-direction: column;
+    background-color: rgb(12, 16, 22);
+    border-width: 1px;
+    border-color: rgb(50, 60, 73);
+    border-radius: 2px;
+}
+
+.win--focus {
+    border-color: rgb(79, 159, 178);
+}
+
+.win-bar {
+    height: 34px;
+    flex-shrink: 0;
+    flex-direction: row;
+    align-items: center;
+    padding: 0 10px 0 8px;
+    background-color: rgb(16, 21, 28);
+    border-bottom-width: 1px;
+    border-color: rgb(30, 37, 47);
+}
+
+.win--focus .win-bar {
+    border-bottom-color: rgb(79, 159, 178);
+}
+
+/* The drag grip: six engraved dots, dim on a background window and lit on the active one. */
+.win-grip {
+    width: 10px;
+    height: 14px;
+    margin-right: 7px;
+    flex-shrink: 0;
+    color: rgb(76, 89, 105);
+}
+
+.win--focus .win-grip {
+    color: rgb(116, 127, 140);
+}
+
+/* The same 2 px ice mark as the app title, so the window chrome belongs to the tablet. */
+.win-mark {
+    width: 2px;
+    height: 16px;
+    margin-right: 8px;
+    flex-shrink: 0;
+    background-color: rgb(50, 60, 73);
+}
+
+.win--focus .win-mark {
+    background-color: rgb(103, 199, 220);
+}
+
+.win-head {
     flex-grow: 1;
     flex-shrink: 1;
     flex-basis: 0;
@@ -528,35 +595,16 @@
     flex-direction: column;
 }
 
-/* The page caption exists because the rail is icon-only: the icon says the category,
-   the caption says the page. It sits where the old text tabs sat (48 px). */
-.page-head {
-    height: 48px;
-    flex-shrink: 0;
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0 14px;
-    border-bottom-width: 1px;
-    border-color: rgb(30, 37, 47);
-}
-
-.page-head-l {
-    flex-direction: column;
-    flex-shrink: 1;
-    min-width: 0;
-}
-
-.page-title {
+.win-title {
     color: rgb(236, 239, 243);
-    font-size: 12.5px;
+    font-size: 12px;
     -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
-.page-sub {
+.win-sub {
     color: rgb(116, 127, 140);
     font-size: 9.5px;
     margin-top: 1px;
@@ -565,23 +613,33 @@
     text-overflow: ellipsis;
 }
 
-.page-index {
-    color: rgb(116, 127, 140);
-    font-size: 9.5px;
-    margin-left: 8px;
-    flex-shrink: 0;
+/* The corner grip: three diagonal strokes; the actual hit zone is the window edge. */
+.win-resize {
+    position: absolute;
+    right: 1px;
+    bottom: 1px;
+    width: 14px;
+    height: 14px;
+    color: rgb(76, 89, 105);
 }
 
-/* The rail is the dock's right edge, cut from the darker plate. The keys are raised on
-   hover and the active one takes the page's fill, so the open page reads as pulled out
-   of the rail. */
+.win--focus .win-resize {
+    color: rgb(116, 127, 140);
+}
+
+/* The rail floats over the map's right edge, cut from the darker plate. The keys are
+   raised on hover and every open window's key takes the ice glyph, so the rail is a
+   window list, not a page switch. */
 .rail {
+    position: absolute;
+    right: 0;
+    top: 57px;
+    bottom: 66px;
     width: 52px;
-    flex-shrink: 0;
     flex-direction: column;
     align-items: center;
     padding: 8px 0;
-    background-color: rgb(5, 7, 10);
+    background-color: rgba(5, 7, 10, 0.88);
     border-left-width: 1px;
     border-color: rgb(30, 37, 47);
 }
@@ -643,7 +701,7 @@
 }
 
 /* A counter plate, not a notification pill: the plan still shows its size when the
-   page is closed. */
+   window is closed. */
 .tab-badge {
     position: absolute;
     right: 2px;
