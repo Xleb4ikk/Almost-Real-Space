@@ -29,6 +29,7 @@ namespace Galilego.Building.EditorTools
         private const string TankCapPath = "Assets/_Project/Materials/Parts/FuelTank_Cap.mat";
         private const string SeparatorPath = "Assets/_Project/Materials/Parts/Separator_Metal.mat";
         private const string RcsBlockPath = "Assets/_Project/Models/Parts/RCS/RCS_Block_5N.fbx";
+        private const string HullRingWindowPath = "Assets/_Project/Models/Parts/HullRingWindow/HullRingWindow.fbx";
         private const string PadObjectName = "Площадка стартовая";
 
         /// <summary>
@@ -214,6 +215,7 @@ namespace Galilego.Building.EditorTools
             builder.TankCapMaterial = AssetDatabase.LoadAssetAtPath<Material>(TankCapPath);
             builder.SeparatorMaterial = AssetDatabase.LoadAssetAtPath<Material>(SeparatorPath);
             builder.RcsBlockPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(RcsBlockPath);
+            builder.HullRingWindowPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(HullRingWindowPath);
 
             if (builder.Zone == null)
             {
