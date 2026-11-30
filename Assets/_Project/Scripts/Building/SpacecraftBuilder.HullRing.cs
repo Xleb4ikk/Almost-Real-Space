@@ -6,21 +6,26 @@ using UnityEngine;
 namespace Galilego.Building
 {
     /// <summary>
-    /// M-05 HULL RING (a part of SpacecraftBuilder).
+    /// M-05 HULL RING and M-05W GLAZED HULL RING (a part of SpacecraftBuilder).
+    ///
+    /// Both variants are ONE code path: the M-05W is the same stack segment with
+    /// two 54° window apertures in the outer skin. Everything below is written
+    /// against PartCatalog.IsHullRing(kind); the only difference is the visual
+    /// (procedural mesh vs. the authored Blender model) and the meaning of the
+    /// toggle: M-05 seals the cavity with liner panels, M-05W blanks the windows.
     ///
     /// Flow in build mode:
-    ///   1. The "Кольцо корпуса M-05" hotbar slot shows an OPEN ring on a free
-    ///      stack node. Its diameter is taken from that node (the outer skin is
-    ///      flush with the host, like a hull section); the pad fallback uses the
-    ///      preset diameter.
+    ///   1. The "Кольцо корпуса M-05 / M-05W" hotbar slot shows the ring on a
+    ///      free stack node. Its diameter is taken from that node (the outer skin
+    ///      is flush with the host, like a hull section); the pad fallback uses
+    ///      the preset diameter.
     ///   2. RMB starts the height drag. While the button is held, moving the aim
     ///      up or down changes the ring height (release — place). A plain click
-    ///      keeps the preset height. The ring is always placed open: the 96 mm
-    ///      cavity is visible.
-    ///   3. Sealing is a separate action on an INSTALLED ring: empty hand, aim at
-    ///      it and press RMB. The four liner panels are welded in; the next RMB
-    ///      on the same ring removes them again (seal / unseal toggle). The visual
-    ///      is rebuilt and the mass changes.
+    ///      keeps the preset height.
+    ///   3. The state toggle is a separate action on an INSTALLED ring: empty
+    ///      hand, aim at it and press RMB. M-05: the four liner panels are welded
+    ///      in / removed again. M-05W: the glazing is replaced by blank panels /
+    ///      installed again. The visual is rebuilt and the mass changes.
     ///   4. The ring is an ordinary stack part: the next part snaps to its top.
     ///      Its collision is a ring of convex wall sectors, so the centre stays
     ///      walkable.
@@ -32,6 +37,7 @@ namespace Galilego.Building
     {
         private sealed class HullRingAimState
         {
+            public PartKind Kind;
             public int HostIndex = -1;
             public Vector3 Pivot;
             public float Radius;
@@ -44,15 +50,20 @@ namespace Galilego.Building
         private HullRingAimState hullRingAim;
 
         private ProceduralHullRing hullRingAimGhost;
+        private HullRingWindowVisual hullRingWindowAimGhost;
+        private PartKind hullRingGhostKind;
+        private Material hullRingGhostPaint;
+        private int hullRingWindowGhostRenderers;
         private readonly Material[] hullRingGhostMaterials = new Material[6];
 
         // Candidate from UpdateHullRingPlacement, read by BeginHullRingAim.
+        private PartKind hullRingCandidateKind = PartKind.HullRing;
         private int hullRingCandidateHost = -1;
         private float hullRingCandidateRadius;
         private float hullRingCandidateHeight;
 
         // Ring under the crosshair while the hand is empty (-1 — none): RMB
-        // toggles its liner (seal / unseal) instead of placing a new part.
+        // toggles its state (seal / unseal, blank / unblank) instead of placing.
         private int hullRingSealTarget = -1;
 
         // HUD
@@ -66,17 +77,17 @@ namespace Galilego.Building
 
         private void RegisterHullRingMaterials()
         {
-            // The catalog owns the M-05 materials: icons/editor tests can run
+            // The catalog owns the M-05/M-05W materials: icons/editor tests can run
             // before the builder's Awake and still get painted geometry.
             PartCatalog.EnsureHullRingMaterials();
         }
 
-        // ─── Sealing an installed ring (empty-hand RMB) ──────────────────────
+        // ─── State toggle of an installed ring (empty-hand RMB) ──────────────
 
         /// <summary>
         /// The hull ring under the centre ray, or -1. A nearer solid part blocks
-        /// the ring (same rule as the fairing editor). Sealed rings are included:
-        /// an empty-hand RMB toggles them back to open.
+        /// the ring (same rule as the fairing editor). Closed rings are included:
+        /// an empty-hand RMB toggles them back open.
         /// </summary>
         private int FindAimedHullRingIndex()
         {
@@ -93,7 +104,7 @@ namespace Galilego.Building
             for (int i = 0; i < parts.Count; i++)
             {
                 PlacedPart p = parts[i];
-                if (p.Kind != PartKind.HullRing)
+                if (!PartCatalog.IsHullRing(p.Kind))
                 {
                     continue;
                 }
@@ -118,7 +129,7 @@ namespace Galilego.Building
             for (int i = 0; i < parts.Count; i++)
             {
                 PlacedPart p = parts[i];
-                if (i == best || i == host || p.Radial || p.Kind == PartKind.HullRing)
+                if (i == best || i == host || p.Radial || PartCatalog.IsHullRing(p.Kind))
                 {
                     continue;
                 }
@@ -135,7 +146,7 @@ namespace Galilego.Building
             return best;
         }
 
-        /// <summary>Toggle an installed ring in place: seal (liner panels) or unseal again.</summary>
+        /// <summary>Toggle an installed ring in place: seal / unseal, blank / unblank.</summary>
         private bool ToggleHullRingSeal(int index)
         {
             if (index < 0 || index >= parts.Count)
@@ -144,18 +155,20 @@ namespace Galilego.Building
             }
 
             PlacedPart part = parts[index];
-            if (part.Kind != PartKind.HullRing)
+            if (!PartCatalog.IsHullRing(part.Kind))
             {
                 return false;
             }
 
             bool sealedNow = !part.Sealed;
             part.Sealed = sealedNow;
-            part.Metrics = PartCatalog.MeasureHullRing(
-                part.Metrics.Radius, part.Metrics.Height, sealedNow);
+            part.Metrics = PartCatalog.MeasureHullRingKind(
+                part.Kind, part.Metrics.Radius, part.Metrics.Height, sealedNow);
             RefreshHullRingPart(part);
+            bool glazed = part.Kind == PartKind.HullRingWindow;
             Debug.Log(string.Format(
-                "[Build] кольцо корпуса {0}: Ø {1:F1} м, высота {2:F2} м, масса {3:F0} кг",
+                "[Build] {0} {1}: Ø {2:F1} м, высота {3:F2} м, масса {4:F0} кг",
+                glazed ? "окно кольца" : "кольцо корпуса",
                 sealedNow ? "запаяно" : "распаяно",
                 part.Metrics.Radius * 2f, part.Metrics.Height, part.Metrics.MassKg));
             return true;
@@ -170,16 +183,22 @@ namespace Galilego.Building
             }
 
             ProceduralHullRing ring = part.Visual.Root.GetComponent<ProceduralHullRing>();
-            if (ring == null)
+            if (ring != null)
             {
-                return;
+                ring.Sealed = part.Sealed;
+                ring.IndicatorMaterial = part.Sealed
+                    ? PartCatalog.HullRingIndicatorSealedMaterial
+                    : PartCatalog.HullRingIndicatorOpenMaterial;
+                ring.Rebuild();
             }
 
-            ring.Sealed = part.Sealed;
-            ring.IndicatorMaterial = part.Sealed
-                ? PartCatalog.HullRingIndicatorSealedMaterial
-                : PartCatalog.HullRingIndicatorOpenMaterial;
-            ring.Rebuild();
+            HullRingWindowVisual window = part.Visual.Root.GetComponent<HullRingWindowVisual>();
+            if (window != null)
+            {
+                window.Sealed = part.Sealed;
+                window.Rebuild();
+            }
+
             part.Visual.Renderers = part.Visual.Root.GetComponentsInChildren<Renderer>(true);
             part.Visual.CaptureNatural();
         }
@@ -196,9 +215,10 @@ namespace Galilego.Building
             }
 
             PartPreset preset = SelectedPreset;
-            // Always open at placement; sealing is the separate empty-hand RMB
-            // action on an installed ring.
-            PartMetrics fallback = PartCatalog.MeasureHullRing(preset.Radius, preset.Height, false);
+            PartKind kind = preset.Kind;
+            // Always open/glazed at placement; the state is the separate
+            // empty-hand RMB action on an installed ring.
+            PartMetrics fallback = PartCatalog.MeasureHullRingKind(kind, preset.Radius, preset.Height, false);
 
             Vector3 rayOrigin = Zone.RenderToSite(camera.transform.position);
             Vector3 rayDirection = Zone.transform.InverseTransformDirection(camera.transform.forward);
@@ -219,17 +239,17 @@ namespace Galilego.Building
                 PartMetrics partner = parts[hit.PartIndex].Metrics;
                 float radius = Mathf.Clamp(
                     partner.TopRadius, PartCatalog.HullRingMinRadius, PartCatalog.HullRingMaxRadius);
-                metrics = PartCatalog.MeasureHullRing(radius, fallback.Height, false);
+                metrics = PartCatalog.MeasureHullRingKind(kind, radius, fallback.Height, false);
                 pivot = hit.Pivot;
                 host = hit.PartIndex;
                 hasSnap = true;
                 snap = hit;
-                valid = CheckPlacement(pivot, metrics, host, PartKind.HullRing);
+                valid = CheckPlacement(pivot, metrics, host, kind);
             }
             else if (TryRayToSurface(camera, out Vector3 hitPoint, out bool onPad))
             {
                 pivot = new Vector3(hitPoint.x, hitPoint.y - metrics.Bottom, hitPoint.z);
-                valid = onPad && CheckPlacement(pivot, metrics, -1, PartKind.HullRing);
+                valid = onPad && CheckPlacement(pivot, metrics, -1, kind);
 
                 if (onPad && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near)
                     && near.OnTop && parts[near.PartIndex].Kind != PartKind.Capsule)
@@ -237,12 +257,12 @@ namespace Galilego.Building
                     PartMetrics partner = parts[near.PartIndex].Metrics;
                     float radius = Mathf.Clamp(
                         partner.TopRadius, PartCatalog.HullRingMinRadius, PartCatalog.HullRingMaxRadius);
-                    metrics = PartCatalog.MeasureHullRing(radius, fallback.Height, false);
+                    metrics = PartCatalog.MeasureHullRingKind(kind, radius, fallback.Height, false);
                     pivot = near.Pivot;
                     host = near.PartIndex;
                     hasSnap = true;
                     snap = near;
-                    valid = CheckPlacement(pivot, metrics, host, PartKind.HullRing);
+                    valid = CheckPlacement(pivot, metrics, host, kind);
                 }
             }
             else
@@ -252,7 +272,7 @@ namespace Galilego.Building
                 float padTop = Zone.PadTopYAt(new Vector2(pivot.x, pivot.z));
                 bool above = (pivot.y + metrics.Bottom) >= (padTop - 0.05f);
                 bool notTooHigh = (pivot.y + metrics.Bottom) - padTop <= MaxBuildHeight;
-                valid = above && notTooHigh && CheckPlacement(pivot, metrics, -1, PartKind.HullRing);
+                valid = above && notTooHigh && CheckPlacement(pivot, metrics, -1, kind);
 
                 if (valid && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near)
                     && near.OnTop && parts[near.PartIndex].Kind != PartKind.Capsule)
@@ -260,19 +280,20 @@ namespace Galilego.Building
                     PartMetrics partner = parts[near.PartIndex].Metrics;
                     float radius = Mathf.Clamp(
                         partner.TopRadius, PartCatalog.HullRingMinRadius, PartCatalog.HullRingMaxRadius);
-                    metrics = PartCatalog.MeasureHullRing(radius, fallback.Height, false);
+                    metrics = PartCatalog.MeasureHullRingKind(kind, radius, fallback.Height, false);
                     pivot = near.Pivot;
                     host = near.PartIndex;
                     hasSnap = true;
                     snap = near;
-                    valid = CheckPlacement(pivot, metrics, host, PartKind.HullRing);
+                    valid = CheckPlacement(pivot, metrics, host, kind);
                 }
             }
 
-            EnsureGhost(PartKind.HullRing, metrics, null);
+            EnsureGhost(kind, metrics, null);
             lastPivot = pivot;
             lastSnap = snap;
             lastSnapFound = hasSnap;
+            hullRingCandidateKind = kind;
             hullRingCandidateHost = host;
             hullRingCandidateRadius = metrics.Radius;
             hullRingCandidateHeight = metrics.Height;
@@ -308,6 +329,7 @@ namespace Galilego.Building
 
             var st = new HullRingAimState
             {
+                Kind = hullRingCandidateKind,
                 HostIndex = hullRingCandidateHost,
                 Pivot = lastPivot,
                 Radius = hullRingCandidateRadius,
@@ -320,7 +342,7 @@ namespace Galilego.Building
             hullRingAim = st;
 
             HideGhost();
-            EnsureHullRingAimGhost();
+            EnsureHullRingAimGhost(st.Kind);
             UpdateHullRingAimGhost(st);
             SetHullRingHud(st);
             ghostVisible = false;
@@ -372,9 +394,9 @@ namespace Galilego.Building
                     PartCatalog.HullRingMaxHeight);
             }
 
-            PartMetrics metrics = PartCatalog.MeasureHullRing(st.Radius, st.Height, false);
+            PartMetrics metrics = PartCatalog.MeasureHullRingKind(st.Kind, st.Radius, st.Height, false);
             st.Valid = st.HostIndex < parts.Count
-                && CheckPlacement(st.Pivot, metrics, st.HostIndex, PartKind.HullRing);
+                && CheckPlacement(st.Pivot, metrics, st.HostIndex, st.Kind);
 
             UpdateHullRingAimGhost(st);
             SetHullRingHud(st);
@@ -391,14 +413,14 @@ namespace Galilego.Building
                 return;
             }
 
-            PartMetrics metrics = PartCatalog.MeasureHullRing(st.Radius, st.Height, false);
+            PartMetrics metrics = PartCatalog.MeasureHullRingKind(st.Kind, st.Radius, st.Height, false);
             bool valid = st.HostIndex < parts.Count
-                && CheckPlacement(st.Pivot, metrics, st.HostIndex, PartKind.HullRing);
+                && CheckPlacement(st.Pivot, metrics, st.HostIndex, st.Kind);
 
             if (!valid && TryFitHullRingHeight(st, out float fitted))
             {
                 st.Height = fitted;
-                metrics = PartCatalog.MeasureHullRing(st.Radius, st.Height, false);
+                metrics = PartCatalog.MeasureHullRingKind(st.Kind, st.Radius, st.Height, false);
                 valid = true;
             }
 
@@ -411,7 +433,7 @@ namespace Galilego.Building
 
             int parent = st.HostIndex >= 0 && st.HostIndex < parts.Count ? st.HostIndex : -1;
             PlacedPart part = AddPart(
-                PartKind.HullRing, metrics, st.Pivot, parent, parent >= 0);
+                st.Kind, metrics, st.Pivot, parent, parent >= 0);
             if (part == null)
             {
                 CancelHullRingAim();
@@ -419,8 +441,11 @@ namespace Galilego.Building
             }
 
             Debug.Log(string.Format(
-                "[Build] кольцо корпуса: Ø {0:F1} м, высота {1:F2} м, полость открыта, {2:F0} кг",
-                metrics.Radius * 2f, metrics.Height, metrics.MassKg));
+                "[Build] {0}: Ø {1:F1} м, высота {2:F2} м, {3}, {4:F0} кг",
+                st.Kind == PartKind.HullRingWindow ? "окно кольца корпуса" : "кольцо корпуса",
+                metrics.Radius * 2f, metrics.Height,
+                st.Kind == PartKind.HullRingWindow ? "остекление" : "полость открыта",
+                metrics.MassKg));
             CancelHullRingAim();
         }
 
@@ -428,9 +453,9 @@ namespace Galilego.Building
         private bool TryFitHullRingHeight(HullRingAimState st, out float height)
         {
             height = PartCatalog.HullRingMinHeight;
-            PartMetrics minimum = PartCatalog.MeasureHullRing(
-                st.Radius, PartCatalog.HullRingMinHeight, false);
-            if (!CheckPlacement(st.Pivot, minimum, st.HostIndex, PartKind.HullRing))
+            PartMetrics minimum = PartCatalog.MeasureHullRingKind(
+                st.Kind, st.Radius, PartCatalog.HullRingMinHeight, false);
+            if (!CheckPlacement(st.Pivot, minimum, st.HostIndex, st.Kind))
             {
                 return false;
             }
@@ -440,8 +465,8 @@ namespace Galilego.Building
             for (int i = 0; i < 10; i++)
             {
                 float mid = (lo + hi) * 0.5f;
-                PartMetrics probe = PartCatalog.MeasureHullRing(st.Radius, mid, false);
-                if (CheckPlacement(st.Pivot, probe, st.HostIndex, PartKind.HullRing))
+                PartMetrics probe = PartCatalog.MeasureHullRingKind(st.Kind, st.Radius, mid, false);
+                if (CheckPlacement(st.Pivot, probe, st.HostIndex, st.Kind))
                 {
                     lo = mid;
                 }
@@ -457,7 +482,7 @@ namespace Galilego.Building
 
         private void CancelHullRingAim()
         {
-            if (hullRingAim == null && hullRingAimGhost == null)
+            if (hullRingAim == null && hullRingAimGhost == null && hullRingWindowAimGhost == null)
             {
                 hullRingHudTitle = null;
                 hullRingHudValues = null;
@@ -471,73 +496,186 @@ namespace Galilego.Building
             {
                 hullRingAimGhost.gameObject.SetActive(false);
             }
+
+            if (hullRingWindowAimGhost != null)
+            {
+                hullRingWindowAimGhost.gameObject.SetActive(false);
+            }
         }
 
         // ─── Aim ghost + HUD ─────────────────────────────────────────────────
 
-        private void EnsureHullRingAimGhost()
+        private void EnsureHullRingAimGhost(PartKind kind)
         {
-            if (hullRingAimGhost != null)
+            if (hullRingGhostKind == kind
+                && (hullRingAimGhost != null || hullRingWindowAimGhost != null))
             {
                 return;
             }
 
-            var root = new GameObject("HullRing Aim Ghost");
+            if (hullRingAimGhost != null)
+            {
+                Destroy(hullRingAimGhost.gameObject);
+                hullRingAimGhost = null;
+            }
+
+            if (hullRingWindowAimGhost != null)
+            {
+                Destroy(hullRingWindowAimGhost.gameObject);
+                hullRingWindowAimGhost = null;
+            }
+
+            var root = new GameObject(kind == PartKind.HullRingWindow
+                ? "HullRingWindow Aim Ghost"
+                : "HullRing Aim Ghost");
             root.transform.SetParent(Zone.transform, false);
-            hullRingAimGhost = root.AddComponent<ProceduralHullRing>();
-            hullRingAimGhost.Segments = 128;
-            hullRingAimGhost.BoltCount = 32;
-            hullRingAimGhost.TextureMetersPerTile = 0.5f;
-            hullRingAimGhost.Sealed = false;
+            hullRingGhostKind = kind;
+
+            if (kind == PartKind.HullRingWindow)
+            {
+                PartCatalog.EnsureHullRingMaterials();
+                var window = root.AddComponent<HullRingWindowVisual>();
+                window.Model = PartCatalog.HullRingWindowModel;
+                window.ModelRadius = PartCatalog.HullRingWindowModelRadius;
+                window.ModelHeight = PartCatalog.HullRingWindowModelHeight;
+                window.ModelCenter = PartCatalog.HullRingWindowModelCenter;
+                window.ModelBottom = PartCatalog.HullRingWindowModelBottom;
+                window.HullMaterial = PartCatalog.HullRingHullMaterial;
+                window.PrimerMaterial = PartCatalog.HullRingPrimerMaterial;
+                window.LinerMaterial = PartCatalog.HullRingLinerMaterial;
+                window.SolderMaterial = PartCatalog.HullRingSolderMaterial;
+                window.SteelMaterial = PartCatalog.HullRingSteelMaterial;
+                window.BracketMaterial = PartCatalog.HullRingWindowBracketMaterial;
+                window.GlassMaterial = PartCatalog.HullRingWindowGlassMaterial;
+                window.GasketMaterial = PartCatalog.HullRingWindowGasketMaterial;
+                window.RecessMaterial = PartCatalog.HullRingWindowRecessMaterial;
+                window.StencilMaterial = PartCatalog.HullRingWindowStencilMaterial;
+                window.IndicatorMaterial = PartCatalog.HullRingIndicatorSealedMaterial;
+                window.Sealed = false;
+                // Build once here: the first aim update often has the same size
+                // as the component defaults and would skip its own Rebuild.
+                window.Rebuild();
+                hullRingWindowAimGhost = window;
+            }
+            else
+            {
+                hullRingAimGhost = root.AddComponent<ProceduralHullRing>();
+                hullRingAimGhost.Segments = 128;
+                hullRingAimGhost.BoltCount = 32;
+                hullRingAimGhost.TextureMetersPerTile = 0.5f;
+                hullRingAimGhost.Sealed = false;
+            }
+
+            hullRingGhostPaint = null;
+            hullRingWindowGhostRenderers = 0;
         }
 
         private void UpdateHullRingAimGhost(HullRingAimState st)
         {
-            EnsureHullRingAimGhost();
-            Transform t = hullRingAimGhost.transform;
-            t.localPosition = st.Pivot;
-            t.localRotation = Quaternion.identity;
-
-            if (!hullRingAimGhost.gameObject.activeSelf)
-            {
-                hullRingAimGhost.gameObject.SetActive(true);
-            }
-
-            bool changed = Mathf.Abs(hullRingAimGhost.Radius - st.Radius) > 1e-3f
-                || Mathf.Abs(hullRingAimGhost.Height - st.Height) > 0.002f;
-            if (changed)
-            {
-                hullRingAimGhost.Radius = st.Radius;
-                hullRingAimGhost.Height = st.Height;
-                hullRingAimGhost.Rebuild();
-            }
-
+            EnsureHullRingAimGhost(st.Kind);
             Material material = st.Valid ? ghostMaterial : invalidMaterial;
-            var renderer = hullRingAimGhost.GetComponent<MeshRenderer>();
-            if (renderer != null)
+
+            if (hullRingAimGhost != null)
             {
-                for (int i = 0; i < hullRingGhostMaterials.Length; i++)
+                Transform t = hullRingAimGhost.transform;
+                t.localPosition = st.Pivot;
+                t.localRotation = Quaternion.identity;
+                if (!hullRingAimGhost.gameObject.activeSelf)
                 {
-                    hullRingGhostMaterials[i] = material;
+                    hullRingAimGhost.gameObject.SetActive(true);
                 }
 
-                renderer.sharedMaterials = hullRingGhostMaterials;
-                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                bool changed = Mathf.Abs(hullRingAimGhost.Radius - st.Radius) > 1e-3f
+                    || Mathf.Abs(hullRingAimGhost.Height - st.Height) > 0.002f;
+                if (changed)
+                {
+                    hullRingAimGhost.Radius = st.Radius;
+                    hullRingAimGhost.Height = st.Height;
+                    hullRingAimGhost.Rebuild();
+                    hullRingGhostPaint = null;
+                }
+
+                var renderer = hullRingAimGhost.GetComponent<MeshRenderer>();
+                if (renderer != null && (hullRingGhostPaint != material || hullRingGhostPaint == null))
+                {
+                    for (int i = 0; i < hullRingGhostMaterials.Length; i++)
+                    {
+                        hullRingGhostMaterials[i] = material;
+                    }
+
+                    renderer.sharedMaterials = hullRingGhostMaterials;
+                    renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    hullRingGhostPaint = material;
+                }
+
+                return;
+            }
+
+            if (hullRingWindowAimGhost == null)
+            {
+                return;
+            }
+
+            Transform windowTransform = hullRingWindowAimGhost.transform;
+            windowTransform.localPosition = st.Pivot;
+            windowTransform.localRotation = Quaternion.identity;
+            if (!hullRingWindowAimGhost.gameObject.activeSelf)
+            {
+                hullRingWindowAimGhost.gameObject.SetActive(true);
+            }
+
+            bool windowChanged = Mathf.Abs(hullRingWindowAimGhost.Radius - st.Radius) > 1e-3f
+                || Mathf.Abs(hullRingWindowAimGhost.Height - st.Height) > 0.002f;
+            if (windowChanged)
+            {
+                hullRingWindowAimGhost.Radius = st.Radius;
+                hullRingWindowAimGhost.Height = st.Height;
+                hullRingWindowAimGhost.Rebuild();
+                hullRingGhostPaint = null;
+            }
+
+            Renderer[] renderers = hullRingWindowAimGhost.GetComponentsInChildren<Renderer>(true);
+            if (hullRingGhostPaint != material || hullRingWindowGhostRenderers != renderers.Length)
+            {
+                for (int i = 0; i < renderers.Length; i++)
+                {
+                    if (renderers[i] == null)
+                    {
+                        continue;
+                    }
+
+                    var materials = new Material[renderers[i].sharedMaterials.Length];
+                    for (int m = 0; m < materials.Length; m++)
+                    {
+                        materials[m] = material;
+                    }
+
+                    renderers[i].sharedMaterials = materials;
+                    renderers[i].shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                }
+
+                hullRingGhostPaint = material;
+                hullRingWindowGhostRenderers = renderers.Length;
             }
         }
 
         private void SetHullRingHud(HullRingAimState st)
         {
-            PartMetrics metrics = PartCatalog.MeasureHullRing(st.Radius, st.Height, false);
+            PartMetrics metrics = PartCatalog.MeasureHullRingKind(st.Kind, st.Radius, st.Height, false);
+            bool glazed = st.Kind == PartKind.HullRingWindow;
             hullRingHudValid = st.Valid;
-            hullRingHudTitle = "КОЛЬЦО КОРПУСА M-05 · ПОЛОСТЬ ОТКРЫТА";
+            hullRingHudTitle = glazed
+                ? "КОЛЬЦО КОРПУСА M-05W · 2 ОКНА 54° · ПОЛОСТЬ ОТКРЫТА"
+                : "КОЛЬЦО КОРПУСА M-05 · ПОЛОСТЬ ОТКРЫТА";
             string mass = metrics.MassKg >= 1000d
                 ? (metrics.MassKg / 1000d).ToString("F1") + " т"
                 : metrics.MassKg.ToString("F0") + " кг";
             hullRingHudValues = "Ø " + (st.Radius * 2f).ToString("F1") + " м  ·  высота "
                 + st.Height.ToString("F2") + " м\n"
-                + "Масса " + mass + "  ·  стена 128 мм (16 / 96 / 16)\n"
-                + "ПКМ вверх/вниз — высота · отпустите — поставить";
+                + "Масса " + mass + (glazed
+                    ? "  ·  стена 138 мм · стекло в окнах"
+                    : "  ·  стена 128 мм (16 / 96 / 16)")
+                + "\nПКМ вверх/вниз — высота · отпустите — поставить";
         }
 
         private void DrawHullRingHud()
@@ -568,7 +706,7 @@ namespace Galilego.Building
             GUI.color = previous;
         }
 
-        /// <summary>Small prompt while Ctrl is held over an installed ring.</summary>
+        /// <summary>Small prompt while the empty hand is over an installed ring.</summary>
         private void DrawHullRingSealPrompt()
         {
             if (hullRingSealTarget < 0 || hullRingSealTarget >= parts.Count)
@@ -593,9 +731,14 @@ namespace Galilego.Building
             hullRingSealStyle.fontSize = UiFonts.FitSize(Mathf.RoundToInt(16f * scale));
             PlacedPart target = parts[hullRingSealTarget];
             bool sealedRing = target.Sealed;
-            string text = sealedRing
-                ? "<b>ЛАЙНЕР ЗАПАЯН</b> · 4 панели\n<b>ПКМ</b> — распаять"
-                : "<b>ПОЛОСТЬ ОТКРЫТА</b> · 96 мм\n<b>ПКМ</b> — запаять лайнером";
+            bool glazed = target.Kind == PartKind.HullRingWindow;
+            string text = glazed
+                ? (sealedRing
+                    ? "<b>ЛАЙНЕР ЗАПАЯН</b> · 4 панели · стекло на месте\n<b>ПКМ</b> — распаять"
+                    : "<b>ПОЛОСТЬ ОТКРЫТА</b> · 106 мм · стекло на месте\n<b>ПКМ</b> — запаять лайнером")
+                : (sealedRing
+                    ? "<b>ЛАЙНЕР ЗАПАЯН</b> · 4 панели\n<b>ПКМ</b> — распаять"
+                    : "<b>ПОЛОСТЬ ОТКРЫТА</b> · 96 мм\n<b>ПКМ</b> — запаять лайнером");
             float w = 380f * scale;
             float h = 56f * scale;
             var box = new Rect((Screen.width * 0.5f) + (70f * scale),

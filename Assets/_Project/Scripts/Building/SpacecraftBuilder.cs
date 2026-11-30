@@ -73,6 +73,9 @@ namespace Galilego.Building
         [Tooltip("Модель блока РСУ (Models/Parts/RCS/RCS_Block_5N.fbx) — четыре блока по кольцу вокруг каждого бака. Пусто — без блоков.")]
         public GameObject RcsBlockPrefab;
 
+        [Tooltip("Авторская модель остеклённого кольца M-05W (Models/Parts/HullRingWindow/HullRingWindow.fbx). Пусто — M-05W рисуется процедурным M-05.")]
+        public GameObject HullRingWindowPrefab;
+
         [Tooltip("Материал боковины бака.")]
         public Material TankSideMaterial;
 
@@ -389,6 +392,7 @@ namespace Galilego.Building
             }
 
             PartCatalog.RegisterRcsBlock(RcsBlockPrefab);
+            PartCatalog.RegisterHullRingWindowModel(HullRingWindowPrefab);
 
             catalogSynced = engines.Count > 0;
             if (!enginesWarned && engines.Count == 0)
@@ -1590,6 +1594,17 @@ namespace Galilego.Building
                         Height = PartCatalog.HullRingDefaultHeight,
                         Count = 0,
                     };
+                case PartKind.HullRingWindow:
+                    // Same segment as the M-05, glazed: the radius comes from the
+                    // host node, the height from the aim. Placed glazed; the
+                    // empty-hand RMB blanks/unblanks the two windows.
+                    return new PartPreset
+                    {
+                        Kind = kind,
+                        Radius = PartCatalog.HullRingDefaultRadius,
+                        Height = PartCatalog.HullRingDefaultHeight,
+                        Count = 0,
+                    };
                 default:
                     PartCatalog.EngineTemplate engine = DefaultEngine;
                     return new PartPreset
@@ -1617,11 +1632,12 @@ namespace Galilego.Building
                 return PartCatalog.Measure(preset.Kind, 0f, 0f, EngineFor(preset));
             }
 
-            if (preset.Kind == PartKind.HullRing)
+            if (PartCatalog.IsHullRing(preset.Kind))
             {
                 // Diameter is replaced by the host node at placement; the height
-                // is the preset's. The liner state depends on Ctrl at placement.
-                return PartCatalog.MeasureHullRing(preset.Radius, preset.Height, false);
+                // is the preset's. The state depends on the empty-hand RMB.
+                return PartCatalog.MeasureHullRingKind(
+                    preset.Kind, preset.Radius, preset.Height, false);
             }
 
             return PartCatalog.Measure(preset.Kind, preset.Radius, 0f, DefaultEngine);
@@ -1672,7 +1688,7 @@ namespace Galilego.Building
                     ? new Vector3(0f, 0f, RcsBlockPlacement.BodyCenterOutward)
                     : Vector3.zero,
                 EngineSpec = visualEngine != null ? visualEngine.Spec : null,
-                Sealed = kind == PartKind.HullRing && hullRingSealed,
+                Sealed = PartCatalog.IsHullRing(kind) && hullRingSealed,
             };
 
             part.Visual = PartCatalog.CreateVisual(
@@ -1993,7 +2009,7 @@ namespace Galilego.Building
                 {
                     marker.VisualCovered = !enabled
                         && part.Kind != PartKind.Capsule
-                        && part.Kind != PartKind.HullRing;
+                        && !PartCatalog.IsHullRing(part.Kind);
                 }
 
                 // Fairing petals: no colliders in build mode (the player walks through), solid in physics.
@@ -2077,7 +2093,7 @@ namespace Galilego.Building
                 return;
             }
 
-            if (SelectedPreset.Kind == PartKind.HullRing)
+            if (PartCatalog.IsHullRing(SelectedPreset.Kind))
             {
                 UpdateHullRingPlacement();
                 return;
@@ -2750,7 +2766,7 @@ namespace Galilego.Building
                 return;
             }
 
-            if (SelectedPreset.Kind == PartKind.HullRing)
+            if (PartCatalog.IsHullRing(SelectedPreset.Kind))
             {
                 BeginHullRingAim();
                 return;
