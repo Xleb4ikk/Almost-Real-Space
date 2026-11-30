@@ -16,7 +16,13 @@ namespace Galilego.Building
         Fairing = 5,
 
         /// <summary>M-05 double-wall hull ring: a stack segment, diameter follows the host.</summary>
-        HullRing = 6
+        HullRing = 6,
+
+        /// <summary>
+        /// M-05W glazed hull ring: the same stack segment as HullRing, with two
+        /// 54° window apertures cut through the outer skin (glass or blank panels).
+        /// </summary>
+        HullRingWindow = 7
     }
 
     /// <summary>
@@ -201,8 +207,10 @@ namespace Galilego.Building
         public FairingShell Fairing;
 
         /// <summary>
-        /// Hull ring (PartKind.HullRing only): true — the inner liner panels are
-        /// installed (cavity closed); false — the cavity is open.
+        /// Hull ring (PartKind.HullRing / HullRingWindow): true — the ring is
+        /// closed. M-05: the inner liner panels are installed (cavity sealed);
+        /// M-05W: the liner is welded over the METAL sectors only — the two
+        /// windows stay glazed. false — open cavity (M-05W still glazed).
         /// </summary>
         public bool Sealed;
 

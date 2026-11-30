@@ -73,6 +73,7 @@ namespace Galilego.Building
                 case PartKind.RcsBlock: return "Блок РСУ";
                 case PartKind.Fairing: return "Обтекатель";
                 case PartKind.HullRing: return "Кольцо корпуса M-05";
+                case PartKind.HullRingWindow: return "Кольцо корпуса M-05W · остекление";
                 default: return "Отделитель";
             }
         }
@@ -109,6 +110,10 @@ namespace Galilego.Building
                     height = ProceduralSeparator.Thickness;
                     break;
                 case PartKind.HullRing:
+                    radius = Mathf.Clamp(radius, HullRingMinRadius, HullRingMaxRadius);
+                    height = Mathf.Clamp(height, HullRingMinHeight, HullRingMaxHeight);
+                    break;
+                case PartKind.HullRingWindow:
                     radius = Mathf.Clamp(radius, HullRingMinRadius, HullRingMaxRadius);
                     height = Mathf.Clamp(height, HullRingMinHeight, HullRingMaxHeight);
                     break;
@@ -188,6 +193,9 @@ namespace Galilego.Building
                 case PartKind.HullRing:
                     return MeasureHullRing(bottomRadius, height, false);
 
+                case PartKind.HullRingWindow:
+                    return MeasureHullRingWindow(bottomRadius, height, false);
+
                 case PartKind.Capsule:
                     // Dimensions come from the model (CapsuleTemplate); input numbers are irrelevant.
                     return Capsule != null ? Capsule.Metrics : default;
@@ -207,6 +215,12 @@ namespace Galilego.Building
 
         // ─── Hull ring (M-05) ────────────────────────────────────────────────
 
+        /// <summary>Both variants share the M-05 placement, sizing and mass code.</summary>
+        public static bool IsHullRing(PartKind kind)
+        {
+            return kind == PartKind.HullRing || kind == PartKind.HullRingWindow;
+        }
+
         /// <summary>
         /// Hull ring metrics: the radius comes from the host node (the outer skin
         /// is flush with it), the height from the aim. The mass follows the state:
@@ -219,6 +233,30 @@ namespace Galilego.Building
             double mass = ProceduralHullRing.EstimateMassKg(radius, height, sealedRing);
             return new PartMetrics(radius, radius, height, height * 0.5f, 0f, height,
                 mass, TankJointNewtons, 1e12d);
+        }
+
+        /// <summary>
+        /// Glazed hull ring (M-05W): same shell and flanges as the M-05, with the
+        /// two 54° window apertures cut out of the outer skin and glazed. Sealing
+        /// welds the liner over the METAL sectors only — the glazing never changes.
+        /// </summary>
+        public static PartMetrics MeasureHullRingWindow(float radius, float height, bool sealedRing)
+        {
+            radius = Mathf.Clamp(radius, HullRingMinRadius, HullRingMaxRadius);
+            height = Mathf.Clamp(height, HullRingMinHeight, HullRingMaxHeight);
+            double mass = ProceduralHullRing.EstimateWindowMassKg(radius, height, sealedRing);
+            return new PartMetrics(radius, radius, height, height * 0.5f, 0f, height,
+                mass, TankJointNewtons, 1e12d);
+        }
+
+        /// <summary>
+        /// Metrics of either hull-ring variant (the builder treats them as one kind).
+        /// </summary>
+        public static PartMetrics MeasureHullRingKind(PartKind kind, float radius, float height, bool sealedRing)
+        {
+            return kind == PartKind.HullRingWindow
+                ? MeasureHullRingWindow(radius, height, sealedRing)
+                : MeasureHullRing(radius, height, sealedRing);
         }
 
         /// <summary>Hull-ring materials (registered by the builder).</summary>
@@ -237,6 +275,17 @@ namespace Galilego.Building
 
         public static Material HullRingIndicatorSealedMaterial { get; private set; }
 
+        // M-05W only: glazing, rubber gasket, bracket steel, recess and stencil.
+        public static Material HullRingWindowGlassMaterial { get; private set; }
+
+        public static Material HullRingWindowGasketMaterial { get; private set; }
+
+        public static Material HullRingWindowBracketMaterial { get; private set; }
+
+        public static Material HullRingWindowRecessMaterial { get; private set; }
+
+        public static Material HullRingWindowStencilMaterial { get; private set; }
+
         public static void RegisterHullRingMaterials(
             Material hull, Material primer, Material liner, Material solder, Material steel,
             Material indicatorOpen, Material indicatorSealed)
@@ -248,6 +297,16 @@ namespace Galilego.Building
             HullRingSteelMaterial = steel;
             HullRingIndicatorOpenMaterial = indicatorOpen;
             HullRingIndicatorSealedMaterial = indicatorSealed;
+        }
+
+        public static void RegisterHullRingWindowMaterials(
+            Material glass, Material gasket, Material bracket, Material recess, Material stencil)
+        {
+            HullRingWindowGlassMaterial = glass;
+            HullRingWindowGasketMaterial = gasket;
+            HullRingWindowBracketMaterial = bracket;
+            HullRingWindowRecessMaterial = recess;
+            HullRingWindowStencilMaterial = stencil;
         }
 
         /// <summary>
@@ -294,6 +353,83 @@ namespace Galilego.Building
             indicatorSealed.SetFloat("_EmissiveColorMode", 1f);
             indicatorSealed.SetFloat("_EmissiveIntensity", 1f);
             RegisterHullRingMaterials(hull, primer, liner, solder, steel, indicatorOpen, indicatorSealed);
+
+            // M-05W: the authored Blender materials, translated to the same HDRP family.
+            // Natural glazing: a light blue-green veil plus a clear coat that catches
+            // the sky. Alpha ladder from inside the ring: 0.30 vanished on a bright
+            // background, 0.50+ read as a milky plate; 0.35 + coat reads as glass
+            // from both sides and still shows the view through it.
+            Material glass = CreateHullRingGlassMaterial(
+                "HullRingWindowGlass", new Color(0.55f, 0.72f, 0.70f), 0.35f);
+            Material gasket = CreateHullRingMaterial(
+                "HullRingWindowGasket", new Color(0.012f, 0.012f, 0.013f), 0f, 0.28f);
+            Material bracket = CreateHullRingMaterial(
+                "HullRingWindowBracket", new Color(0.40f, 0.41f, 0.42f), 1f, 0.64f);
+            Material recess = CreateHullRingMaterial(
+                "HullRingWindowRecess", new Color(0.006f, 0.006f, 0.007f), 0f, 0.20f);
+            Material stencil = CreateHullRingMaterial(
+                "HullRingWindowStencil", new Color(0.045f, 0.047f, 0.052f), 0f, 0.45f);
+            RegisterHullRingWindowMaterials(glass, gasket, bracket, recess, stencil);
+        }
+
+        /// <summary>
+        /// HDRP transparent glass. Alpha blend, NOT transmission: HDRP's
+        /// transmission pass makes the pane disappear when it is viewed from
+        /// inside the ring (the player walks through the segment), so the
+        /// window read as an empty hole from the cabin side. Double-sided so
+        /// the same pane renders from outside and inside; the light tint keeps
+        /// it reading as glass without turning it into a black plate.
+        /// </summary>
+        private static Material CreateHullRingGlassMaterial(string name, Color tint, float alpha)
+        {
+            Shader shader = Shader.Find("HDRP/Lit");
+            if (shader == null)
+            {
+                Debug.LogError("[HullRing] шейдер HDRP/Lit не найден.");
+                return null;
+            }
+
+            var material = new Material(shader) { name = name, hideFlags = HideFlags.DontSave };
+            var color = new Color(tint.r, tint.g, tint.b, alpha);
+            material.SetColor("_BaseColor", color);
+            material.SetFloat("_Metallic", 0f);
+            material.SetFloat("_Smoothness", 1f);
+            material.SetFloat("_SmoothnessTextureChannel", 0f);
+            material.SetFloat("_SurfaceType", 1f);
+            material.SetFloat("_BlendMode", 0f);
+            material.SetFloat("_SrcBlend", 1f);
+            material.SetFloat("_DstBlend", 10f);
+            material.SetFloat("_ZWrite", 0f);
+            material.SetFloat("_CullMode", 0f);
+            material.SetFloat("_CullModeForward", 0f);
+            material.SetFloat("_DoubleSidedEnable", 1f);
+            material.SetFloat("_DoubleSidedNormalMode", 0f);
+            material.EnableKeyword("_DOUBLESIDED_ON");
+            material.SetFloat("_AlphaCutoffEnable", 0f);
+            material.SetFloat("_TransmissionEnable", 0f);
+            material.SetFloat("_TransmissionMask", 0f);
+            material.SetFloat("_EnableFogOnTransparent", 1f);
+            material.SetFloat("_EnableBlendModePreserveSpecularLighting", 1f);
+            material.SetFloat("_ReceivesSSR", 1f);
+            material.SetFloat("_ReceivesSSRTransparent", 0f);
+            material.SetFloat("_TransparentSortPriority", 0f);
+            // A clear coat gives the pane a glossy sky reflection even where the
+            // tint is light — the "glass" read without darkening the window.
+            material.SetFloat("_CoatMask", 1f);
+            material.SetFloat("_CoatSmoothness", 1f);
+            material.EnableKeyword("_CLEARCOAT");
+            material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            material.EnableKeyword("_ENABLE_FOG_ON_TRANSPARENT");
+            material.EnableKeyword("_DISABLE_SSR_TRANSPARENT");
+            material.SetShaderPassEnabled("TransparentDepthPrepass", false);
+            material.SetShaderPassEnabled("TransparentDepthPostpass", false);
+            material.SetShaderPassEnabled("TransparentBackface", false);
+            material.SetShaderPassEnabled("RayTracingPrepass", false);
+            material.SetShaderPassEnabled("MOTIONVECTORS", false);
+            material.SetOverrideTag("RenderType", "Transparent");
+            material.renderQueue = 3000;
+            material.enableInstancing = true;
+            return material;
         }
 
         private static Material CreateHullRingMaterial(
@@ -437,6 +573,50 @@ namespace Galilego.Building
             RcsBlock = prefab;
         }
 
+        /// <summary>
+        /// Authored M-05W model (Blender): the glazed hull ring. Registered by the
+        /// builder at startup, measured once — the visual scales it to the ring
+        /// metrics, so a 1 m and a 5 m ring are the same design.
+        /// </summary>
+        public static GameObject HullRingWindowModel { get; private set; }
+
+        public static float HullRingWindowModelRadius { get; private set; } = 2.5095f;
+
+        public static float HullRingWindowModelHeight { get; private set; } = 1.01f;
+
+        public static Vector3 HullRingWindowModelCenter { get; private set; }
+
+        public static float HullRingWindowModelBottom { get; private set; }
+
+        public static void RegisterHullRingWindowModel(GameObject prefab)
+        {
+            HullRingWindowModel = prefab;
+            if (prefab == null)
+            {
+                return;
+            }
+
+            GameObject probe = UnityEngine.Object.Instantiate(prefab);
+            probe.hideFlags = HideFlags.HideAndDontSave;
+            probe.transform.position = Vector3.zero;
+            Bounds bounds = EngineTemplate.MeasureWorldBounds(probe);
+            if (Application.isPlaying)
+            {
+                UnityEngine.Object.Destroy(probe);
+            }
+            else
+            {
+                UnityEngine.Object.DestroyImmediate(probe);
+            }
+
+            HullRingWindowModelRadius = Mathf.Max(0.05f, Mathf.Max(bounds.size.x, bounds.size.z) * 0.5f);
+            HullRingWindowModelHeight = Mathf.Max(0.05f, bounds.size.y);
+            HullRingWindowModelCenter = new Vector3(
+                (bounds.min.x + bounds.max.x) * 0.5f, 0f,
+                (bounds.min.z + bounds.max.z) * 0.5f);
+            HullRingWindowModelBottom = bounds.min.y;
+        }
+
         /// <summary>Assembled part visual: pivot root and its renderers.</summary>
         public sealed class PartVisual
         {
@@ -444,6 +624,7 @@ namespace Galilego.Building
             public Renderer[] Renderers;
 
             private Material[][] natural;
+            private Material painted;
 
             /// <summary>Remember the original materials (to restore after the ghost).</summary>
             public void CaptureNatural()
@@ -453,11 +634,21 @@ namespace Galilego.Building
                 {
                     natural[i] = Renderers[i] != null ? Renderers[i].sharedMaterials : null;
                 }
+
+                painted = null;
             }
 
             /// <summary>Paint all renderers with one material (ghost/invalid).</summary>
             public void SetMaterial(Material material)
             {
+                // Called every frame by the placement ghost: skip the repaint when
+                // the paint has not changed (a placed ring has ~90 renderers).
+                if (painted == material)
+                {
+                    return;
+                }
+
+                painted = material;
                 for (int i = 0; i < Renderers.Length; i++)
                 {
                     if (Renderers[i] == null)
@@ -478,6 +669,7 @@ namespace Galilego.Building
             /// <summary>Restore the original materials.</summary>
             public void RestoreNatural()
             {
+                painted = null;
                 if (natural == null)
                 {
                     return;
@@ -499,10 +691,9 @@ namespace Galilego.Building
         /// the box tops form the flange floor. A convex MeshCollider of the whole
         /// ring would fill the passage with a solid disc.
         /// </summary>
-        private static void BuildHullRingWallColliders(Transform root, float radius, float height)
+        private static void BuildHullRingWallColliders(Transform root, float radius, float height, float wall)
         {
             const int sectors = 24;
-            const float wall = 0.128f;
             float chord = 2f * radius * Mathf.Tan(Mathf.PI / sectors);
             float centerRadius = Mathf.Max(0.05f, radius - (wall * 0.5f));
 
@@ -590,6 +781,51 @@ namespace Galilego.Building
                         ? (HullRingIndicatorSealedMaterial != null ? HullRingIndicatorSealedMaterial : tankSide)
                         : (HullRingIndicatorOpenMaterial != null ? HullRingIndicatorOpenMaterial : tankSide);
                     ring.Rebuild();
+                    break;
+                }
+
+                case PartKind.HullRingWindow:
+                {
+                    EnsureHullRingMaterials();
+                    if (HullRingWindowModel == null)
+                    {
+                        // The authored model was not registered (scene not wired):
+                        // keep the part functional with the procedural M-05 mesh.
+                        var fallback = root.AddComponent<ProceduralHullRing>();
+                        fallback.Radius = metrics.Radius;
+                        fallback.Height = metrics.Height;
+                        fallback.Sealed = hullRingSealed;
+                        fallback.HullMaterial = HullRingHullMaterial != null ? HullRingHullMaterial : tankSide;
+                        fallback.PrimerMaterial = HullRingPrimerMaterial != null ? HullRingPrimerMaterial : tankCap;
+                        fallback.LinerMaterial = HullRingLinerMaterial != null ? HullRingLinerMaterial : tankCap;
+                        fallback.SolderMaterial = HullRingSolderMaterial != null ? HullRingSolderMaterial : tankSide;
+                        fallback.SteelMaterial = HullRingSteelMaterial != null ? HullRingSteelMaterial : tankSide;
+                        fallback.Rebuild();
+                        break;
+                    }
+
+                    var window = root.AddComponent<HullRingWindowVisual>();
+                    window.Radius = metrics.Radius;
+                    window.Height = metrics.Height;
+                    window.Sealed = hullRingSealed;
+                    window.Model = HullRingWindowModel;
+                    window.ModelRadius = HullRingWindowModelRadius;
+                    window.ModelHeight = HullRingWindowModelHeight;
+                    window.ModelCenter = HullRingWindowModelCenter;
+                    window.ModelBottom = HullRingWindowModelBottom;
+                    window.HullMaterial = HullRingHullMaterial != null ? HullRingHullMaterial : tankSide;
+                    window.PrimerMaterial = HullRingPrimerMaterial != null ? HullRingPrimerMaterial : tankCap;
+                    window.LinerMaterial = HullRingLinerMaterial != null ? HullRingLinerMaterial : tankCap;
+                    window.SolderMaterial = HullRingSolderMaterial != null ? HullRingSolderMaterial : tankSide;
+                    window.SteelMaterial = HullRingSteelMaterial != null ? HullRingSteelMaterial : tankSide;
+                    window.BracketMaterial = HullRingWindowBracketMaterial != null
+                        ? HullRingWindowBracketMaterial : tankSide;
+                    window.GlassMaterial = HullRingWindowGlassMaterial;
+                    window.GasketMaterial = HullRingWindowGasketMaterial;
+                    window.RecessMaterial = HullRingWindowRecessMaterial;
+                    window.StencilMaterial = HullRingWindowStencilMaterial;
+                    window.IndicatorMaterial = HullRingIndicatorSealedMaterial;
+                    window.Rebuild();
                     break;
                 }
 
@@ -702,12 +938,14 @@ namespace Galilego.Building
                 else
                 {
                     MeshFilter filter = root.GetComponent<MeshFilter>();
-                    if (kind == PartKind.HullRing)
+                    if (PartCatalog.IsHullRing(kind))
                     {
                         // The ring is a hollow tube: a convex hull would seal the
                         // passage. Convex wall sectors keep the hole walkable and
-                        // give the top flange a floor for the player.
-                        BuildHullRingWallColliders(root.transform, metrics.Radius, metrics.Height);
+                        // give the top flange a floor for the player. The glazed
+                        // variant is 138 mm thick (16 outer + 106 cavity + 16 liner).
+                        float wall = kind == PartKind.HullRingWindow ? 0.138f : 0.128f;
+                        BuildHullRingWallColliders(root.transform, metrics.Radius, metrics.Height, wall);
                     }
                     else if ((kind == PartKind.FuelTank || kind == PartKind.Separator || kind == PartKind.Fairing)
                         && filter != null && filter.sharedMesh != null)

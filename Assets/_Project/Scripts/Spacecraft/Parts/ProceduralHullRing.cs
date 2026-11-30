@@ -179,6 +179,53 @@ namespace Galilego.Spacecraft
             return (skinVolume + flangeVolume) * AluminumDensity + (boltVolume * SteelDensity);
         }
 
+        /// <summary>
+        /// Оценка массы остеклённого кольца M-05W, кг. Тот же корпус, фланцы и
+        /// болты, что у M-05, но в проёмах двух окон по 54° обшивка вырезана и
+        /// вставлено 10-мм стекло. Запайка (sealedRing) ставит панели лайнера
+        /// только на металлические секторы — как у M-05; стекло остаётся стеклом.
+        /// Плюс резиновый уплотнитель по периметру окон.
+        /// </summary>
+        public static double EstimateWindowMassKg(float radius, float height, bool sealedRing)
+        {
+            const double AluminumDensity = 2700d;
+            const double GlassDensity = 2500d;
+            const double RubberDensity = 1100d;
+            const float Outer = 0.016f;
+            const float Liner = 0.016f;
+            const float GlassThickness = 0.010f;
+            const float WindowArc = 0.30f;                    // 2 × 54° из 360°
+            const float Flange = 0.075f;
+            const float GasketSection = 0.020f;
+
+            radius = Mathf.Max(0.20f, radius);
+            height = Mathf.Max(0.10f, height);
+            float innerRadius = Mathf.Max(0.05f, radius - 0.128f);
+            float panelHeight = Mathf.Max(0.02f, height - (2f * Flange));
+
+            double sealedMass = EstimateMassKg(radius, height, true);
+            double arc = 2d * Mathf.PI * WindowArc;
+
+            // Обшивка и лайнер вырезаны в проёмах окон.
+            double removedSkin = arc * radius * panelHeight * Outer * AluminumDensity;
+            double removedLiner = arc * innerRadius * panelHeight * Liner * AluminumDensity;
+
+            // Стекло в проёмах — постоянное.
+            double glass = arc * (radius - Outer) * panelHeight * GlassThickness * GlassDensity;
+
+            // Уплотнитель по периметру двух стёкол.
+            double gasket = 2d * ((arc * (radius - Outer)) + panelHeight)
+                * GasketSection * GasketSection * RubberDensity;
+
+            // Запайка: лайнер на металлических секторах (252°); распаяно — полость открыта.
+            double metalLiner = sealedRing
+                ? (1d - WindowArc) * 2d * Mathf.PI * innerRadius * panelHeight * Liner * AluminumDensity
+                : 0d;
+
+            return System.Math.Max(0d,
+                sealedMass - removedSkin - removedLiner + glass + gasket + metalLiner);
+        }
+
         /// <summary>Создать отдельный меш (для превью/иконок).</summary>
         public static Mesh BuildHullRing(float radius, float height, float outerSkin, float cavity,
             float innerLiner, float flangeHeight, float flangeOverhang, int segments,
