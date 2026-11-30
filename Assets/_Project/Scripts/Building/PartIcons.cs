@@ -18,6 +18,7 @@ namespace Galilego.Building
         private static Texture2D tank;
         private static Texture2D separator;
         private static Texture2D hullRing;
+        private static Texture2D hullRingWindow;
 
         private static readonly System.Collections.Generic.Dictionary<string, Texture2D> overrides =
             new System.Collections.Generic.Dictionary<string, Texture2D>();
@@ -61,10 +62,17 @@ namespace Galilego.Building
                 case PartKind.HullRing:
                     if (hullRing == null)
                     {
-                        hullRing = DrawHullRing();
+                        hullRing = DrawHullRing(false);
                     }
 
                     return hullRing;
+                case PartKind.HullRingWindow:
+                    if (hullRingWindow == null)
+                    {
+                        hullRingWindow = DrawHullRing(true);
+                    }
+
+                    return hullRingWindow;
                 default:
                     if (tank == null)
                     {
@@ -124,7 +132,7 @@ namespace Galilego.Building
 
         // ─── Hull ring: short double-wall segment, three-quarter view ─────────
 
-        private static Texture2D DrawHullRing()
+        private static Texture2D DrawHullRing(bool glazed)
         {
             var pixels = NewCanvas(new Color(0f, 0f, 0f, 0f));
             int cx = Size / 2;
@@ -160,6 +168,33 @@ namespace Galilego.Building
                 for (int x = cx - half; x <= cx + half; x++)
                 {
                     Set(pixels, x, y, new Color(0.19f, 0.23f, 0.18f));
+                }
+            }
+
+            // Glazing: two window bands in the near half of the barrel (M-05W).
+            if (glazed)
+            {
+                for (int w = -1; w <= 1; w += 2)
+                {
+                    int wx = cx + (w * 18);
+                    int halfW = 9;
+                    int wy0 = 38;
+                    int wy1 = 59;
+                    for (int x = wx - halfW; x <= wx + halfW; x++)
+                    {
+                        float t = 1f - (Mathf.Abs(x - wx) / (float)halfW);
+                        var glass = new Color(0.30f + (0.16f * t), 0.46f + (0.20f * t), 0.45f + (0.20f * t));
+                        for (int y = wy0; y <= wy1; y++)
+                        {
+                            Set(pixels, x, y, glass);
+                        }
+
+                        Set(pixels, x, wy0, new Color(0.78f, 0.84f, 0.86f));
+                        Set(pixels, x, wy1, new Color(0.16f, 0.18f, 0.19f));
+                    }
+
+                    Set(pixels, wx - halfW, wy0, new Color(0.58f, 0.61f, 0.63f));
+                    Set(pixels, wx + halfW, wy0, new Color(0.58f, 0.61f, 0.63f));
                 }
             }
 

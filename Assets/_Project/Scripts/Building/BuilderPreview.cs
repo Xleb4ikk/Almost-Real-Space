@@ -200,6 +200,12 @@ namespace Galilego.Building
                 PartCatalog.MeasureHullRing(
                     PartCatalog.HullRingDefaultRadius, PartCatalog.HullRingDefaultHeight, false),
                 null, tankSide, tankCap, separator);
+
+            // Glazed ring: same segment, two windows (authored model, glazed).
+            StoreIcon(PartKind.HullRingWindow, null,
+                PartCatalog.MeasureHullRingWindow(
+                    PartCatalog.HullRingDefaultRadius, PartCatalog.HullRingDefaultHeight, false),
+                null, tankSide, tankCap, separator);
         }
 
         /// <summary>
@@ -350,7 +356,7 @@ namespace Galilego.Building
             {
                 direction = (direction + (Vector3.up * 0.60f)).normalized;
             }
-            else if (kind == PartKind.HullRing)
+            else if (PartCatalog.IsHullRing(kind))
             {
                 direction = (direction + (Vector3.up * 0.45f)).normalized;
             }

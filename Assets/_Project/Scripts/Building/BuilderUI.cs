@@ -68,6 +68,7 @@ namespace Galilego.Building
             entries.Add(new CatalogEntry(PartKind.Separator, null));
             entries.Add(new CatalogEntry(PartKind.Fairing, null));
             entries.Add(new CatalogEntry(PartKind.HullRing, null));
+            entries.Add(new CatalogEntry(PartKind.HullRingWindow, null));
             entries.Add(new CatalogEntry(PartKind.Capsule, null));
             entries.Add(new CatalogEntry(PartKind.RcsBlock, null));
             return entries.ToArray();
@@ -276,6 +277,7 @@ namespace Galilego.Building
                 AssignPreset(4, Builder.DefaultPreset(PartKind.RcsBlock));
                 AssignPreset(5, Builder.DefaultPreset(PartKind.Fairing));
                 AssignPreset(6, Builder.DefaultPreset(PartKind.HullRing));
+                AssignPreset(7, Builder.DefaultPreset(PartKind.HullRingWindow));
             }
 
             hotbarIndex = 0;
@@ -845,7 +847,7 @@ namespace Galilego.Building
             PartKind kind = slot.Preset.Kind;
             bool tank = kind == PartKind.FuelTank;
             bool rcs = kind == PartKind.RcsBlock || kind == PartKind.Fairing;
-            bool hullRing = kind == PartKind.HullRing;
+            bool hullRing = PartCatalog.IsHullRing(kind);
             bool hasSize = kind != PartKind.Engine && !rcs && !hullRing;
             int editors = tank ? (slot.Preset.Form == TankForm.Cone ? 3 : 2) : 1;
             float bodyH = hasSize || rcs || hullRing
@@ -1168,10 +1170,12 @@ namespace Galilego.Building
             {
                 dims = FairingShell.PetalsLabel(FairingShell.ClampPetals(preset.Count));
             }
-            else if (preset.Kind == PartKind.HullRing)
+            else if (PartCatalog.IsHullRing(preset.Kind))
             {
                 dims = "Ø по узлу  ·  H " + m.Height.ToString("F2")
-                    + " м  ·  ПКМ (пусто) — запаять/распаять";
+                    + (preset.Kind == PartKind.HullRingWindow
+                        ? " м  ·  стекло в окнах  ·  ПКМ (пусто) — запаять/распаять"
+                        : " м  ·  ПКМ (пусто) — запаять/распаять");
             }
             else if (preset.Kind == PartKind.Capsule)
             {
@@ -1270,7 +1274,7 @@ namespace Galilego.Building
             }
 
             PartKind kind = Builder.SelectedPreset.Kind;
-            if (kind == PartKind.Fairing || kind == PartKind.HullRing)
+            if (kind == PartKind.Fairing || PartCatalog.IsHullRing(kind))
             {
                 return;                              // their own HUDs already own the spot
             }
@@ -1858,7 +1862,7 @@ namespace Galilego.Building
                 case 1: return kind == PartKind.Engine || kind == PartKind.RcsBlock;
                 case 2: return kind == PartKind.FuelTank;
                 case 3: return kind == PartKind.Separator || kind == PartKind.Capsule
-                    || kind == PartKind.Fairing || kind == PartKind.HullRing;
+                    || kind == PartKind.Fairing || PartCatalog.IsHullRing(kind);
                 default: return true;
             }
         }
@@ -2227,6 +2231,11 @@ namespace Galilego.Building
                     return "Ø " + (p.SizeA * 2f).ToString("F2") + " м · H "
                         + p.SizeB.ToString("F2") + " м" + (p.Sealed ? " · запаян" : string.Empty);
 
+                case PartKind.HullRingWindow:
+                    return "Ø " + (p.SizeA * 2f).ToString("F2") + " м · H "
+                        + p.SizeB.ToString("F2") + " м" + (p.Sealed ? " · запаян" : string.Empty)
+                        + " · стекло";
+
                 case PartKind.RcsBlock:
                     return "блок РСУ";
 
@@ -2326,7 +2335,7 @@ namespace Galilego.Building
             bool engine = kind == PartKind.Engine;
             bool capsule = kind == PartKind.Capsule;
             bool rcs = kind == PartKind.RcsBlock || kind == PartKind.Fairing;
-            bool hullRing = kind == PartKind.HullRing;
+            bool hullRing = PartCatalog.IsHullRing(kind);
 
             // Stats rows: an engine has mass, propellant, thrust, Isp, flow,
             // expansion ratio, joint strength. A capsule has mass, diameter,
@@ -2445,7 +2454,12 @@ namespace Galilego.Building
                     AddStat(x, ref y, w, "Стена", "128 мм = 16 / 96 / 16");
                     AddStat(x, ref y, w, "Лайнер", "ПКМ пустой рукой — запаять/распаять");
                     break;
-                case PartKind.RcsBlock:
+                case PartKind.HullRingWindow:
+                    AddStat(x, ref y, w, "Диаметр", "по узлу хоста");
+                    AddStat(x, ref y, w, "Высота", m.Height.ToString("F2") + " м");
+                    AddStat(x, ref y, w, "Стена", "138 мм = 16 / 106 / 16");
+                    AddStat(x, ref y, w, "Окна", "2 × 54° · стекло 10 мм");
+                    break;                case PartKind.RcsBlock:
                 {
                     int ring = RcsBlockPlacement.ClampCount(layout.Preset.Count);
                     AddStat(x, ref y, w, "Блоков в кольце", ring + " шт.");
@@ -2516,7 +2530,7 @@ namespace Galilego.Building
                     ApplyPresetEdit(layout.Owner, layout.Card, preset);
                 }
             }
-            else if (kind == PartKind.HullRing)
+            else if (PartCatalog.IsHullRing(kind))
             {
                 PartPreset before = preset;
                 DrawEditor(x, ref y, w, "Высота кольца", ref preset.Height,
@@ -2829,6 +2843,11 @@ namespace Galilego.Building
                         + "\n<b>ПКМ с зажатием: ведите прицел вверх-вниз — высота; отпустите — поставить.</b> Кольцо ставится открытым."
                         + "\n<b>Запаять/распаять: пустая рука (слот 8/9), прицельтесь в кольцо и нажмите ПКМ.</b>"
                         + "\n<b>Снаружи: зелёная полоса — полость открыта, янтарная — запаяно.</b>";
+                case PartKind.HullRingWindow:
+                    return "Остеклённое кольцо корпуса M-05W: тот же сегмент, что и M-05, но в наружной обшивке прорезаны два окна по 54°, закрытые 10-мм стеклом. Диаметр берётся у узла хоста."
+                        + "\n<b>ПКМ с зажатием: ведите прицел вверх-вниз — высота; отпустите — поставить.</b> Кольцо ставится распаянным."
+                        + "\n<b>Запаять/распаять: пустая рука, прицельтесь в кольцо и нажмите ПКМ — лайнер ставится только на металлические секторы. Остекление при этом остаётся на месте.</b>"
+                        + "\n<b>Стекло всегда в окнах: запайка его не закрывает.</b>";
                 case PartKind.Capsule:
                     return "Экипажный модуль Orion. Габариты и масса определяются моделью."
                         + "\n<b>Размеры фиксированные.</b>";
@@ -3457,6 +3476,7 @@ namespace Galilego.Building
                 case PartKind.RcsBlock: return "Блок РСУ · радиальный";
                 case PartKind.Fairing: return "Обтекатель · процедурный";
                 case PartKind.HullRing: return "Кольцо корпуса M-05 · двойная стенка";
+                case PartKind.HullRingWindow: return "Кольцо корпуса M-05W · остекление";
                 default: return "Разделение ступеней";
             }
         }
