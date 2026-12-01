@@ -171,3 +171,5 @@ Assets/Temp.meta
 # Ad-hoc project archive, not source (a 28 MB zip of Assets/_Project).
 /Assets/_Project/_Project.zip
 /Assets/_Project/_Project.zip.meta
+# Ad-hoc handoff archive (docs + probes + project snapshot), not source.
+/Dist/
