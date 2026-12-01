@@ -114,6 +114,24 @@ diagnosis signature is the one to remember: **no stars/atmosphere while a big ne
 plane is pinned, present again when it drops → compare `camera.nearClipPlane` with the
 dome radius.**
 
+## Third failure: a transparent pane sorted behind the sky (the M-05W window)
+
+The domes are **camera-centred**, so their bounds centre sits on the camera, and they
+live in the Transparent range: atmosphere 3000 (own) / 3005 (foreign), star field
+3001, star disc/glare/corona 3010–3012, clouds 3050. HDRP sorts transparents by
+queue, then by distance; a camera-centred dome at distance ≈ 0 is therefore drawn
+**after** any pane in the same queue, whatever its true physical distance. The M-05W
+glazing (alpha-blended HDRP/Lit at queue 3000) was painted over by the star field
+and the atmosphere: from inside the cabin the window showed the world **with no
+glass at all**, while a shot camera that did not inherit the domes showed the tint
+perfectly.
+
+Fix: `PartCatalog.HullRingWindowGlassQueue = 3100` — glazing is drawn after every
+sky proxy (the last one, clouds, is 3050). The diagnosis signature: a transparent
+object that disappears **only** from the player camera and renders fine in a preview
+camera. Compare `material.renderQueue` with the dome queues; distance sorting will
+always put a camera-centred proxy in front.
+
 ## Checklist when adding a new body / planet / sky effect
 
 1. Any new camera-centred dome or full-screen proxy: `SkyDomeLayout.Radius(camera)`.

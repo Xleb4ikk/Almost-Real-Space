@@ -355,12 +355,12 @@ namespace Galilego.Building
             RegisterHullRingMaterials(hull, primer, liner, solder, steel, indicatorOpen, indicatorSealed);
 
             // M-05W: the authored Blender materials, translated to the same HDRP family.
-            // Natural glazing: a light blue-green veil plus a clear coat that catches
-            // the sky. Alpha ladder from inside the ring: 0.30 vanished on a bright
-            // background, 0.50+ read as a milky plate; 0.35 + coat reads as glass
-            // from both sides and still shows the view through it.
+            // Natural glazing: a cool green tint plus a clear coat that catches the
+            // sky. The coat supplies the sheen (and the grazing-angle brightening);
+            // the base stays dark so the pane reads as tinted glass instead of a
+            // milky film when the sunlit sky is behind it.
             Material glass = CreateHullRingGlassMaterial(
-                "HullRingWindowGlass", new Color(0.55f, 0.72f, 0.70f), 0.35f);
+                "HullRingWindowGlass", new Color(0.38f, 0.58f, 0.56f), 0.24f);
             Material gasket = CreateHullRingMaterial(
                 "HullRingWindowGasket", new Color(0.012f, 0.012f, 0.013f), 0f, 0.28f);
             Material bracket = CreateHullRingMaterial(
@@ -377,9 +377,18 @@ namespace Galilego.Building
         /// transmission pass makes the pane disappear when it is viewed from
         /// inside the ring (the player walks through the segment), so the
         /// window read as an empty hole from the cabin side. Double-sided so
-        /// the same pane renders from outside and inside; the light tint keeps
+        /// the same pane renders from outside and inside; the cool tint keeps
         /// it reading as glass without turning it into a black plate.
+        ///
+        /// Render queue: the sky is a set of CAMERA-CENTRED proxy spheres, not a
+        /// skybox. The atmosphere (3000 own / 3005 foreign), star field (3001),
+        /// star discs (3003…3012) and clouds (3050) have their bounds centre on
+        /// the camera, so in the same queue they sort as "closer" than the pane
+        /// and paint over it: from inside the cabin the window showed the world
+        /// with no glass at all. Glazing must be drawn after every one of them.
         /// </summary>
+        private const int HullRingWindowGlassQueue = 3100;
+
         private static Material CreateHullRingGlassMaterial(string name, Color tint, float alpha)
         {
             Shader shader = Shader.Find("HDRP/Lit");
@@ -426,8 +435,11 @@ namespace Galilego.Building
             material.SetShaderPassEnabled("TransparentBackface", false);
             material.SetShaderPassEnabled("RayTracingPrepass", false);
             material.SetShaderPassEnabled("MOTIONVECTORS", false);
+            // Clear glass transmits the sun: a solid shadow from the pane would
+            // darken the cabin and the pad for no physical reason.
+            material.SetShaderPassEnabled("ShadowCaster", false);
             material.SetOverrideTag("RenderType", "Transparent");
-            material.renderQueue = 3000;
+            material.renderQueue = HullRingWindowGlassQueue;
             material.enableInstancing = true;
             return material;
         }
