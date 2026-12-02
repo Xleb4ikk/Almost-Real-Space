@@ -83,6 +83,10 @@ namespace Galilego.Building
         /// The hull ring under the centre ray, or -1. A nearer solid part blocks
         /// the ring (same rule as the fairing editor). Closed rings are included:
         /// an empty-hand RMB toggles them back open.
+        /// The ring is a hollow tube: its surface is the outer skin, the inner
+        /// wall or an end lip. A solid-body test would pick the ring at the
+        /// camera's own height when the eye is inside a ring stack, not the ring
+        /// the crosshair is on.
         /// </summary>
         private int FindAimedHullRingIndex()
         {
@@ -104,8 +108,11 @@ namespace Galilego.Building
                     continue;
                 }
 
-                if (BuildMath.RayFrustum(rayOrigin, rayDirection, p.Pivot,
-                        p.Metrics.Radius, p.Metrics.TopRadius, p.Metrics.Height, out float t)
+                Vector3 baseCenter = p.Pivot + new Vector3(0f, p.Metrics.Bottom, 0f);
+                float wall = PartCatalog.HullRingWallThickness(p.Kind);
+                float inner = Mathf.Max(0.05f, p.Metrics.Radius - wall);
+                if (BuildMath.RayHollowCylinder(rayOrigin, rayDirection, baseCenter,
+                        p.Metrics.Radius, inner, p.Metrics.Height, out float t)
                     && t < bestT)
                 {
                     bestT = t;

@@ -222,6 +222,19 @@ namespace Galilego.Building
         }
 
         /// <summary>
+        /// Wall of a hull ring, m: outer skin + cavity + inner liner
+        /// (16 + 96/106 + 16). Picking treats the ring as a hollow tube of this
+        /// thickness; the bore is open, so a solid-body test would stop at the
+        /// ring whose span contains the camera instead of the one under the aim.
+        /// </summary>
+        public static float HullRingWallThickness(PartKind kind)
+        {
+            return (2f * 0.016f) + (kind == PartKind.HullRingWindow
+                ? HullRingMesh.WindowCavity
+                : HullRingMesh.StandardCavity);
+        }
+
+        /// <summary>
         /// Hull ring metrics: the radius comes from the host node (the outer skin
         /// is flush with it), the height from the aim. The mass follows the state:
         /// an open ring has no liner panels.

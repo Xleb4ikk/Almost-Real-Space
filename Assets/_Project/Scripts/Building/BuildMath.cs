@@ -353,10 +353,7 @@ namespace Galilego.Building
                 float centerDistance = maxDistance;
                 for (int i = 0; i < parts.Count; i++)
                 {
-                    PlacedPart p = parts[i];
-                    Vector3 baseCenter = p.Pivot + new Vector3(0f, p.Metrics.Bottom, 0f);
-                    if (RayFrustum(rayOrigin, rayDirections[0], baseCenter,
-                            p.Metrics.Radius, p.Metrics.TopRadius, p.Metrics.Height, out float t)
+                    if (RayPart(parts[i], rayOrigin, rayDirections[0], out float t)
                         && t < centerDistance)
                     {
                         centerDistance = t;
@@ -380,10 +377,7 @@ namespace Galilego.Building
                 float nearestT = maxDistance;
                 for (int i = 0; i < parts.Count; i++)
                 {
-                    PlacedPart p = parts[i];
-                    Vector3 baseCenter = p.Pivot + new Vector3(0f, p.Metrics.Bottom, 0f);
-                    if (RayFrustum(rayOrigin, rayDirections[s], baseCenter,
-                            p.Metrics.Radius, p.Metrics.TopRadius, p.Metrics.Height, out float t)
+                    if (RayPart(parts[i], rayOrigin, rayDirections[s], out float t)
                         && t < nearestT)
                     {
                         nearestT = t;
@@ -442,12 +436,10 @@ namespace Galilego.Building
             IReadOnlyList<Vector3> rayDirections, int partIndex, float maxDistance)
         {
             PlacedPart p = parts[partIndex];
-            Vector3 baseCenter = p.Pivot + new Vector3(0f, p.Metrics.Bottom, 0f);
             float best = maxDistance;
             for (int s = 0; s < rayDirections.Count; s++)
             {
-                if (RayFrustum(rayOrigin, rayDirections[s], baseCenter,
-                        p.Metrics.Radius, p.Metrics.TopRadius, p.Metrics.Height, out float t)
+                if (RayPart(p, rayOrigin, rayDirections[s], out float t)
                     && t < best)
                 {
                     best = t;
@@ -455,6 +447,26 @@ namespace Galilego.Building
             }
 
             return best;
+        }
+
+        /// <summary>
+        /// The nearest visible surface of a placed part. A hull ring is a hollow
+        /// tube (open bore); every other part is a solid body of revolution.
+        /// </summary>
+        private static bool RayPart(
+            PlacedPart part, Vector3 rayOrigin, Vector3 rayDirection, out float distance)
+        {
+            Vector3 baseCenter = part.Pivot + new Vector3(0f, part.Metrics.Bottom, 0f);
+            if (PartCatalog.IsHullRing(part.Kind))
+            {
+                float inner = Mathf.Max(0.05f,
+                    part.Metrics.Radius - PartCatalog.HullRingWallThickness(part.Kind));
+                return RayHollowCylinder(rayOrigin, rayDirection, baseCenter,
+                    part.Metrics.Radius, inner, part.Metrics.Height, out distance);
+            }
+
+            return RayFrustum(rayOrigin, rayDirection, baseCenter,
+                part.Metrics.Radius, part.Metrics.TopRadius, part.Metrics.Height, out distance);
         }
 
         /// <summary>
@@ -544,6 +556,106 @@ namespace Galilego.Building
             }
 
             if (best < 0f)
+            {
+                return false;
+            }
+
+            distance = best;
+            return true;
+        }
+
+        /// <summary>
+        /// Ray intersection with the visible surface of a hollow cylinder: the outer
+        /// skin, the inner wall (bore) or the annular lip of an end, whichever comes
+        /// first. <see cref="RayFrustum"/> treats a hull ring as a solid body and
+        /// seals its bore: from inside a ring stack the first hit is the far outer
+        /// wall of the ring whose vertical span contains the eye, so sealing picked
+        /// the ring at the camera's height instead of the one under the crosshair.
+        /// A hull ring is a thin-walled tube — nothing exists across its opening.
+        /// </summary>
+        public static bool RayHollowCylinder(
+            Vector3 rayOrigin, Vector3 rayDirection,
+            Vector3 baseCenter, float outerRadius, float innerRadius, float height,
+            out float distance)
+        {
+            distance = 0f;
+            float h = Mathf.Max(height, 1e-6f);
+            float rOut = Mathf.Max(outerRadius, 1e-6f);
+            float rIn = Mathf.Clamp(innerRadius, 0f, rOut - 1e-5f);
+
+            float ox = rayOrigin.x - baseCenter.x;
+            float oy = rayOrigin.y - baseCenter.y;
+            float oz = rayOrigin.z - baseCenter.z;
+            float dx = rayDirection.x;
+            float dy = rayDirection.y;
+            float dz = rayDirection.z;
+
+            float a = (dx * dx) + (dz * dz);
+            float b = 2f * ((ox * dx) + (oz * dz));
+            float cOut = (ox * ox) + (oz * oz) - (rOut * rOut);
+            float cIn = (ox * ox) + (oz * oz) - (rIn * rIn);
+            float best = float.MaxValue;
+
+            // Walls: the outer skin and the liner are both real surfaces. From
+            // outside the near outer wall wins; from inside the bore the inner wall.
+            if (a > 1e-10f)
+            {
+                for (int side = 0; side < 2; side++)
+                {
+                    if (side == 1 && rIn <= 1e-4f)
+                    {
+                        continue;               // solid: no bore surface
+                    }
+
+                    float disc = (b * b) - (4f * a * (side == 0 ? cOut : cIn));
+                    if (disc < 0f)
+                    {
+                        continue;
+                    }
+
+                    float sq = Mathf.Sqrt(disc);
+                    float t0 = (-b - sq) / (2f * a);
+                    float t1 = (-b + sq) / (2f * a);
+                    for (int i = 0; i < 2; i++)
+                    {
+                        float t = i == 0 ? t0 : t1;
+                        if (t < 1e-4f || t >= best)
+                        {
+                            continue;
+                        }
+
+                        float y = oy + (dy * t);
+                        if (y >= 0f && y <= h)
+                        {
+                            best = t;
+                        }
+                    }
+                }
+            }
+
+            // End lips: an annulus between the liner and the outer skin. The bore
+            // itself is open — the first visible surface there is the inner wall.
+            if (Mathf.Abs(dy) > 1e-6f)
+            {
+                for (int cap = 0; cap < 2; cap++)
+                {
+                    float t = ((cap == 0 ? 0f : h) - oy) / dy;
+                    if (t < 1e-4f || t >= best)
+                    {
+                        continue;
+                    }
+
+                    float x = ox + (dx * t);
+                    float z = oz + (dz * t);
+                    float rho2 = (x * x) + (z * z);
+                    if (rho2 >= rIn * rIn && rho2 <= rOut * rOut)
+                    {
+                        best = t;
+                    }
+                }
+            }
+
+            if (best == float.MaxValue)
             {
                 return false;
             }
