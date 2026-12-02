@@ -30,7 +30,7 @@ namespace Galilego.Tablet
         public static readonly Color32 Line = new Color32(30, 37, 47, 255);        // #1E252F hairlines, far orbits
         public static readonly Color32 LineHi = new Color32(50, 60, 73, 255);      // #323C49 planet orbits
         public static readonly Color32 OrbitMid = new Color32(105, 119, 136, 255); // #697788 moon orbits
-        public static readonly Color32 Dim = new Color32(116, 127, 140, 255);      // #747F8C secondary text
+        public static readonly Color32 Dim = new Color32(134, 146, 160, 255);      // #8692A0 secondary text (6:1 on the plate)
         public static readonly Color32 Text = new Color32(236, 239, 243, 255);     // #ECEFF3 primary text
         public static readonly Color32 Bright = new Color32(250, 251, 253, 255);   // #FAFBFD emphasis
 

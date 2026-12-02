@@ -8,8 +8,8 @@ dashboard of rounded cards.
 ## Layout rule: a full-bleed map and floating windows
 
 The stage (top bar / map / line-length bar) never changes, and the map keeps the full
-width — there is no dock column eating into it. Tools are floating windows over the whole
-tablet screen, opened from the rail on the map's right edge:
+width — there is no dock column eating into it. Tools are floating windows over the map
+well, opened from the rail on the map's right edge:
 
 ```
 top bar
@@ -22,10 +22,18 @@ line-length bar
 
 A rail key **toggles** its window: it does not swap one page for another. Every window can
 be open at once; the one you touched comes to the front, and each remembers its last
-position and size across closing and reopening. Windows can be moved anywhere on the
-tablet screen — over the map, the top bar or the line-length bar — but never outside it,
-and they are resized from any edge or corner (the bottom-right grip marks the corner).
-The rail stays on top of the windows, so the keys are always reachable.
+position and size across closing and reopening. Windows can be moved anywhere over the
+map well — but **never over the top bar or the line-length bar**: `.windows` (the host) is
+inset to the map well in USS (`top: 57px; bottom: 66px`), so the clocks and the
+forecast / history sliders stay readable and usable and no window leaves a stub of them
+peeking out beside it. Windows are resized from any edge or corner (the bottom-right grip
+marks the corner). The rail stays on top of the windows, so the keys are always reachable.
+
+**Maximize.** Every title bar has a maximize key on the right (a square; two squares while
+maximized, `NavWinGlyph`), and a double click on the title bar does the same. A maximized
+window fills the whole map well left of the rail with an 8 px gap and restores to its
+remembered size and position. `NavTabletView.SetMaximized(tab, on)` is the same switch for
+code and the preview rig. The resize band skips the key, so the corner never steals it.
 
 The map keeps updating behind the windows. While the planner window is open its n-body
 refinement gets priority and `NavTabletStation` throttles the map rebuild instead of
@@ -34,9 +42,45 @@ The planner closes only when its own window is closed (or the rail key is presse
 opening the plan window next to it no longer hides it, and `PlannerView.Committed` simply
 brings the plan window forward.
 
-The default plates are compact: 320–400 UI wide and 300 UI tall (the planner is the
-widest); anything larger is the player's resize, with a 280×280 UI minimum. The old
-390 px-tall plates covered too much of the map and were reduced by about a third in area.
+The default plates are compact except the planner: bodies 350×330, plan 390×380 UI, with
+a 280×280 UI minimum (each window may declare a larger one: the planner's is 560×360).
+The planner is the one window the player works in, so it opens big — 940×500 UI, clamped to
+the map well on a short screen (437 tall at 16:9) — and is meant to be maximized for a long
+session.
+
+### The planner window
+
+Three zones side by side, each scrolling on its own, with the actions pinned below them
+(a window narrower than ~760 UI stacks the zones into one column instead):
+
+```
+┌ settings 220 ──┬ map (flex) ─────────────────────┬ result 248 ─────┐
+│ mode           │ search span / flight limit  Find │ found windows   │
+│ route          │ ΔV map: date × flight time       │  № date days ΔV │
+│ departure      │   colour = cost, bright = cheap  │ selected window │
+│ arrival        │   numbered windows, crosshair    │  hero ΔV, budget│
+│                │   hover readout, legend          │  details, flags │
+│                │                                  │ maneuver plan   │
+├────────────────┴──────────────────────────────────┴─────────────────┤
+│ status                         [ Build plan ] [ Add to plan ] [ Remove ] │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+What the design is based on (master–detail, as in mission-planning tools and the KSP
+community's porkchop-plot tools):
+
+* The **map is the interface**, not a decoration: hovering shows the exact ΔV, departure
+  date and flight time under the pointer in the head of the zone; a click selects the nearest
+  window. The selected window gets a crosshair on the plot (`NavHeatOverlay`, Painter2D),
+  numbered markers match the numbers in the table, and the axes are labelled in dates
+  and days, not left to a legend.
+* **Colour carries cost only**: bright = cheap, dark = expensive; cells above the ship's ΔV
+  budget are muted rather than hatched (a hatch is noise at this size) and the legend says so.
+* The result column leads with the answer: a large ΔV figure, a budget bar, and a plain
+  sentence ("Запас … останется …" / "Не хватает …"), then the key–value details, then the
+  impulses of the built plan. Secondary text is `--tx3` (6:1 contrast on the plate).
+* Text is 12–13 px (UI units) for data and 11 px for captions; rows are 26 px; every
+  control has a text label — no icon-only buttons.
 
 ### The tab rail
 
@@ -128,7 +172,7 @@ The plate has **one light from above**. That is the whole material rule:
   bottom-right corner (`NavResizeGrip`). The focused window takes the ice border and mark;
   background windows stay graphite. Dragging is title-bar only and resizing is the outer
   ~7 px of every edge/corner, so scrollbars, fields and buttons inside the body keep their
-  normal gestures. Windows are clamped to the tablet screen; the rail stays above them.
+  normal gestures. Windows are clamped to the map well; the rail stays above them.
 
 Corners are square on the plate and rounded on the controls: panels 0–2 px, fields and
 small keys 4 px, standard keys 5 px, the primary key 7 px, the popup 8 px. The fader is
@@ -267,7 +311,7 @@ the bitmap — that path is separate and unaffected.
 * **A floating window needs four separate guards.** The workspace host is
   `picking-mode="Ignore"` (its children still pick), so an empty pixel over the map or the
   top bar still reaches the stage. Dragging is title-bar only and uses pointer capture;
-  positions and sizes are clamped to the screen and re-clamped on
+  positions and sizes are clamped to the map well and re-clamped on
   `GeometryChangedEvent`, otherwise a remembered spot on another aspect is off the tablet.
   The rail is the last sibling of the workspace, so it stays above every window.
 * **Resize belongs to the window root, not to a handle.** The bottom-right
@@ -309,6 +353,9 @@ $u = "C:\Users\xleb4ikk\AppData\Local\Unity\bin\unity.exe"
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlan
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootFrames
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlanner
+& $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlannerFound
+& $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlannerMax
+& $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlannerPlan
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlannerBottom
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootWindows
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootSideHidden
@@ -319,7 +366,10 @@ $u = "C:\Users\xleb4ikk\AppData\Local\Unity\bin\unity.exe"
 
 The PNGs land in `AgentScripts/out/`. `Status()` prints the resolved font
 (`unityFont=NotoSans-SemiBold`), the reference layout (1024×576, map 1001.6×451.2,
-windows 1024×576, rail 52) and the last focused window. The rig's map renderer is
+windows host = the map well, 1024×453, rail 52) and the last focused window.
+`ShootPlannerFound/Max/Plan` run a real search to the first "Mars" (or the first other body),
+select the best window and, for `Plan`, wait for the n-body refinement (≤ 20 s); the file
+name and the planner status are returned. The rig's map renderer is
 1253×564 to match the full-width map view at 1.25×; the station itself computes the
 texture size in `EnsureOverlayAspect`. The OS cursor is not part of the RenderTexture, so
 check the hand / resize / move cursors in the Game View by hand.

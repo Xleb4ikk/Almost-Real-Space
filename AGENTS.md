@@ -150,13 +150,23 @@ wells, a recessed map well), panels square and controls rounded (4 px fields, 5 
 colours in `NavTheme`. The fader is a 9×14 capsule on a 3 px rail and the scrollbar a
 7 px capsule; no full pills (they read as tags, especially stacked in the frames table).
 The map is a plotting sheet (`NavPlotGrid`: polar graticule + edge ticks), the turntable
-has a semicircular `NavTiltGauge`, and the plan/planner pages hang numbered nodes on a
+has a semicircular `NavTiltGauge`, and the plan page hangs numbered nodes on a
 continuous procedures spine. Four display traps already paid for — the scroller arrows
 are `RepeatButton`s (a `Q<Button>` misses them), a 9 px hint needs an explicit height,
 a property named `Angle` shadows the `Angle` struct, and per-side border colours are
 drawn as straight slices across rounded corners (use a uniform border on every rounded
 control) — are in **[`Docs/NavTablet.md`](Docs/NavTablet.md)**, together with the
 shape-scale research and the offscreen preview rig.
+
+The tablet is a full-bleed map with **floating windows** opened from the icon rail. The
+windows host is inset to the map well in USS (`.windows { top: 57px; bottom: 66px }`), so a
+window never covers the top bar or the forecast/history bar; keep those two numbers in
+step with `.topbar` (48 + 9 map margin) and `.trailbar` (46 + 10 + 10 stage padding). Each
+title bar has a maximize key (double click on the bar does the same,
+`NavTabletView.SetMaximized`). The planner is a large three-zone window — settings, an
+interactive ΔV map with a crosshair and hover readout (`NavHeatOverlay`), and a result
+column (windows table, hero ΔV with budget bar, details, impulses) — with the actions
+pinned below; layout and the research behind it are in `Docs/NavTablet.md`.
 
 ### How this was got wrong twice — do not repeat
 

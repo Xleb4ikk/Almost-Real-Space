@@ -1,6 +1,11 @@
 /* ==========================================================================================
-   Maneuver planner — numbered procedure cards on a continuous left spine.
+   Maneuver planner: a workspace of three zones read left to right.
+     parameters  |  ΔV map (departure date x flight time)  |  result (windows, selected window, plan)
+   with the commands pinned underneath. Narrower than ~790 px the same sections stack into one
+   scrolling column (class planner--stack, set from PlannerView).
    Loaded after NavTablet.uss; the palette, keys and wells come from that sheet.
+   Type scale: 13 section heading, 12 body / values, 11.5 field captions, 11 hints, 10.5 axis ticks.
+   Secondary text is rgb(134,146,160) (6:1 on the plate), never dimmer.
    ========================================================================================== */
 
 .planner {
@@ -11,6 +16,43 @@
     flex-direction: column;
 }
 
+/* ---------------------------------------------------------------- zones */
+
+.planner-body {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    min-height: 0;
+    flex-direction: row;
+}
+
+.planner-col {
+    min-height: 0;
+}
+
+.planner-col--params {
+    width: 220px;
+    flex-shrink: 0;
+}
+
+.planner-col--main {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    min-width: 0;
+    margin: 0 10px;
+    padding: 0 10px;
+    border-width: 0;
+    border-left-width: 1px;
+    border-right-width: 1px;
+    border-color: rgb(30, 37, 47);
+}
+
+.planner-col--result {
+    width: 248px;
+    flex-shrink: 0;
+}
+
 .planner-scroll {
     flex-grow: 1;
     flex-shrink: 1;
@@ -18,74 +60,114 @@
     min-height: 0;
 }
 
+.planner-sec {
+    flex-shrink: 0;
+    margin-bottom: 14px;
+}
+
+.planner-sec--div {
+    padding-top: 12px;
+    border-width: 0;
+    border-top-width: 1px;
+    border-color: rgb(30, 37, 47);
+}
+
+.planner-sec--bar {
+    margin-bottom: 10px;
+}
+
+.planner-sec--plot {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    min-height: 0;
+    margin-bottom: 0;
+}
+
+.planner-sec--grow {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    min-height: 0;
+}
+
+/* stacked (narrow) layout: the map gets a fixed height inside the scrolling column */
+.planner--stack .planner-sec--plot {
+    flex-grow: 0;
+    flex-basis: auto;
+    height: 300px;
+    margin-bottom: 14px;
+}
+
+.planner-h {
+    color: rgb(236, 239, 243);
+    margin-bottom: 8px;
+    font-size: 13px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+}
+
+.planner-h--inline {
+    margin-bottom: 0;
+}
+
+.planner-head-row {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+}
+
+.planner-tag {
+    color: rgb(134, 146, 160);
+    font-size: 11px;
+}
+
+.planner-empty {
+    color: rgb(134, 146, 160);
+    white-space: normal;
+    margin-top: 4px;
+    font-size: 11.5px;
+}
+
+.planner-caption {
+    color: rgb(134, 146, 160);
+    white-space: normal;
+    margin-top: 4px;
+    margin-bottom: 4px;
+    font-size: 11px;
+}
+
+/* ---------------------------------------------------------------- parameters */
+
 .planner-modes {
     flex-direction: row;
-    margin-bottom: 12px;
 }
 
 .planner-modes > .planner-seg {
-    flex-grow: 1;
-    flex-basis: 0;
     min-height: 30px;
 }
 
 .planner-from {
     color: rgb(165, 174, 185);
     white-space: normal;
-    margin-bottom: 12px;
-    font-size: 10.5px;
-}
-
-.planner-card {
-    margin-bottom: 0;
-    padding: 10px 0 12px 12px;
-    background-color: rgba(0, 0, 0, 0);
-    border-width: 0;
-    border-top-width: 1px;
-    border-left-width: 1px;
-    border-color: rgb(30, 37, 47);
-}
-
-.planner-card-head {
-    flex-direction: row;
-    align-items: center;
-    margin-bottom: 9px;
-}
-
-.planner-step {
-    width: 22px;
-    height: 22px;
-    margin-left: -12px;
-    margin-right: 9px;
-    flex-shrink: 0;
-    background-color: rgb(20, 26, 34);
-    color: rgb(236, 239, 243);
-    border-width: 1px;
-    border-color: rgb(50, 60, 73);
-    border-radius: 5px;
-    font-size: 12px;
-    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
-    -unity-text-align: middle-center;
-}
-
-.planner-card-title {
-    color: rgb(236, 239, 243);
-    font-size: 12px;
-    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+    margin-top: 8px;
+    font-size: 11.5px;
 }
 
 .planner-row {
     flex-direction: row;
     align-items: center;
-    margin-top: 4px;
-    margin-bottom: 4px;
+    margin-top: 3px;
+    margin-bottom: 3px;
+    min-height: 28px;
 }
 
 .planner-label {
-    width: 100px;
+    width: 98px;
     flex-shrink: 0;
     color: rgb(165, 174, 185);
-    font-size: 10.5px;
+    white-space: nowrap;
+    font-size: 11.5px;
 }
 
 .planner-dd {
@@ -100,45 +182,132 @@
     min-width: 0;
 }
 
-.planner-caption {
-    color: rgb(116, 127, 140);
-    white-space: normal;
-    margin-top: 4px;
-    margin-bottom: 4px;
-    font-size: 9.5px;
-}
-
 .planner-seg {
     flex-grow: 1;
     flex-basis: 0;
     margin-right: 4px;
     min-height: 28px;
-    font-size: 10.5px;
+    padding: 3px 4px;
+    font-size: 12px;
 }
 
+/* the segmented rows: each key keeps a right gap, the row gives it back (no :last-child in USS) */
 .planner-segs {
     margin-right: -4px;
 }
 
-.planner-search {
-    margin-top: 9px;
-    margin-bottom: 12px;
-    min-height: 30px;
+/* ---------------------------------------------------------------- search bar over the map */
+
+.planner-toolbar {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
 }
 
-.planner-heat-box {
-    height: 154px;
-    margin-top: 5px;
+.planner-tool {
+    flex-direction: row;
+    align-items: center;
+    margin-right: 10px;
+    margin-top: 2px;
+    margin-bottom: 2px;
+}
+
+.planner-tool-cap {
+    color: rgb(165, 174, 185);
+    margin-right: 6px;
+    font-size: 11.5px;
+}
+
+.planner-field--tool {
+    flex-grow: 0;
+    flex-basis: auto;
+    width: 50px;
+}
+
+.planner-unit {
+    color: rgb(134, 146, 160);
+    min-width: 26px;
+    margin-left: 4px;
+    font-size: 11px;
+}
+
+.planner-spacer {
+    flex-grow: 1;
+    flex-basis: 0;
+    min-width: 0;
+}
+
+.planner-find {
+    min-width: 96px;
+    min-height: 30px;
+    margin-top: 2px;
+    margin-bottom: 2px;
+}
+
+/* ---------------------------------------------------------------- the map */
+
+.planner-plot-head {
+    flex-direction: row;
+    align-items: center;
+    height: 22px;
+    margin-bottom: 6px;
+    flex-shrink: 0;
+}
+
+.planner-readout {
+    flex-grow: 1;
+    flex-basis: 0;
+    min-width: 0;
+    margin-left: 12px;
+    color: rgb(236, 239, 243);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    -unity-text-align: middle-right;
+    font-size: 12px;
+}
+
+.planner-readout--hint {
+    color: rgb(134, 146, 160);
+    font-size: 11px;
+}
+
+.planner-plotwrap {
+    flex-direction: row;
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    min-height: 0;
+}
+
+/* the Y axis column is as tall as the plot: the X axis row (18 px + 3 px gap) is subtracted at its foot */
+.planner-yaxis {
+    width: 52px;
+    flex-shrink: 0;
+    margin-bottom: 21px;
+}
+
+.planner-plotcol {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    min-width: 0;
+}
+
+.planner-plot {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    min-height: 90px;
     background-color: rgb(5, 7, 10);
     border-width: 1px;
-    border-top-color: rgb(5, 7, 10);
-    border-left-color: rgb(16, 22, 29);
-    border-right-color: rgb(40, 48, 60);
-    border-bottom-color: rgb(50, 60, 73);
-    border-radius: 1px;
+    border-color: rgb(50, 60, 73);
+    border-radius: 2px;
 }
 
-.planner-heat {
+.planner-heat,
+.planner-overlay,
+.planner-marks {
     position: absolute;
     left: 0;
     top: 0;
@@ -148,170 +317,499 @@
 
 .planner-heat-empty {
     position: absolute;
-    left: 8px;
-    right: 8px;
+    left: 16px;
+    right: 16px;
     top: 0;
     bottom: 0;
-    color: rgb(116, 127, 140);
+    color: rgb(134, 146, 160);
     white-space: normal;
-    font-size: 10px;
+    font-size: 12.5px;
     -unity-text-align: middle-center;
 }
 
-.planner-heat-axes {
-    flex-direction: row;
-    justify-content: space-between;
-    margin-top: 4px;
-    margin-bottom: 7px;
+.planner-xaxis {
+    height: 18px;
+    flex-shrink: 0;
+    margin-top: 3px;
 }
 
-.planner-axis {
-    color: rgb(116, 127, 140);
-    font-size: 9px;
-}
-
-.planner-windows {
-    margin-top: 5px;
-}
-
-.planner-window {
-    margin-top: 0;
-    padding: 7px 9px;
-    border-width: 0;
-    border-top-width: 1px;
-    border-color: rgb(30, 37, 47);
-    border-radius: 0;
-    -unity-text-align: middle-left;
-    white-space: normal;
+.planner-tick {
+    position: absolute;
+    color: rgb(134, 146, 160);
+    white-space: nowrap;
     font-size: 10.5px;
 }
 
-.planner-window.btn--on {
-    background-color: rgba(103, 199, 220, 0.1);
-    border-top-color: rgb(103, 199, 220);
+.planner-xaxis > .planner-tick {
+    top: 0;
+}
+
+.planner-tick--y {
+    left: 0;
+    right: 6px;
+    -unity-text-align: middle-right;
+}
+
+.planner-legend {
+    flex-direction: row;
+    align-items: center;
+    height: 18px;
+    margin-top: 6px;
+    flex-shrink: 0;
+}
+
+.planner-legend-cap {
+    margin-left: 52px;
+    margin-right: 8px;
+    color: rgb(134, 146, 160);
+    font-size: 11px;
+}
+
+.planner-legend-v {
+    color: rgb(165, 174, 185);
+    white-space: nowrap;
+    font-size: 11px;
+}
+
+.planner-legend-bar {
+    width: 110px;
+    height: 8px;
+    margin: 0 8px;
+    border-radius: 1px;
+}
+
+.planner-legend-over {
+    flex-grow: 1;
+    flex-direction: row;
+    justify-content: flex-end;
+    align-items: center;
+}
+
+.planner-legend-swatch {
+    width: 10px;
+    height: 10px;
+    margin-right: 6px;
+    background-color: rgb(34, 69, 84);
+    border-width: 1px;
+    border-color: rgb(62, 100, 116);
+}
+
+/* window numbers on the map and in the list: one badge, so the number in the table finds its marker */
+.planner-mk {
+    position: absolute;
+    width: 18px;
+    height: 18px;
+    margin-left: -9px;
+    margin-top: -9px;
+    padding: 0;
+    background-color: rgb(5, 7, 10);
+    border-width: 1px;
+    border-color: rgb(236, 239, 243);
+    border-radius: 9px;
+    color: rgb(236, 239, 243);
+    font-size: 10.5px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+    -unity-text-align: middle-center;
+}
+
+.planner-mk:hover,
+.planner-mk--hover {
+    background-color: rgb(20, 26, 34);
+    border-color: rgb(103, 199, 220);
+    color: rgb(155, 224, 238);
+}
+
+.planner-mk--sel,
+.planner-mk--sel:hover {
+    width: 22px;
+    height: 22px;
+    margin-left: -11px;
+    margin-top: -11px;
+    background-color: rgb(155, 224, 238);
+    border-color: rgb(236, 239, 243);
+    border-radius: 11px;
+    color: rgb(6, 22, 27);
+    font-size: 11.5px;
+}
+
+.planner-mk--inline,
+.planner-mk--inline.planner-mk--sel {
+    position: relative;
+    flex-shrink: 0;
+    width: 18px;
+    height: 18px;
+    margin: 0 8px 0 0;
+    border-radius: 9px;
+    font-size: 10.5px;
+}
+
+/* ---------------------------------------------------------------- windows table */
+
+.pw {
+    margin-top: 2px;
+}
+
+.pw-row,
+.pw-row:hover,
+.pw-row:focus {
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    min-height: 26px;
+    margin: 0;
+    padding: 0 6px 0 4px;
+    background-color: rgba(0, 0, 0, 0);
+    background-image: none;
+    border-width: 0;
+    border-top-width: 1px;
+    border-left-width: 2px;
+    border-color: rgb(30, 37, 47);
+    border-radius: 0;
+    color: rgb(236, 239, 243);
+    -unity-text-align: middle-left;
+    font-size: 12px;
+}
+
+.pw-row:hover {
+    background-color: rgba(255, 255, 255, 0.04);
+}
+
+.pw-row:active {
+    translate: 0 0;
+}
+
+.pw-row.btn--on,
+.pw-row.btn--on:hover,
+.pw-row.btn--on:focus {
+    background-color: rgba(103, 199, 220, 0.10);
+    border-color: rgb(30, 37, 47);
+    border-left-color: rgb(103, 199, 220);
     color: rgb(236, 239, 243);
 }
 
-.planner-window:hover {
-    background-color: rgba(255, 255, 255, 0.03);
+.pw-head,
+.pw-head:hover {
+    min-height: 22px;
+    background-color: rgba(0, 0, 0, 0);
+    border-top-width: 0;
+    border-bottom-width: 1px;
+    border-left-width: 2px;
+    border-left-color: rgba(0, 0, 0, 0);
+    border-bottom-color: rgb(30, 37, 47);
 }
 
-.planner-empty {
-    color: rgb(116, 127, 140);
-    margin-top: 5px;
-    margin-bottom: 3px;
+.pw-n {
+    width: 26px;
+    flex-shrink: 0;
+    margin: 0;
+}
+
+.pw-c {
+    flex-grow: 1;
+    flex-basis: 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: rgb(236, 239, 243);
+    -unity-text-align: middle-left;
+    font-size: 12px;
+}
+
+.pw-dv {
+    width: 58px;
+    flex-shrink: 0;
+    color: rgb(236, 239, 243);
+    -unity-text-align: middle-right;
+    font-size: 12px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+}
+
+.pw-flag {
+    width: 54px;
+    flex-shrink: 0;
+    -unity-text-align: middle-right;
+    font-size: 11px;
+}
+
+.pw-flag--warn {
+    color: rgb(227, 180, 94);
+}
+
+.pw-best {
+    color: rgb(155, 224, 238);
+}
+
+.pw-head .pw-n,
+.pw-head .pw-c,
+.pw-head .pw-dv,
+.pw-head .pw-flag {
+    color: rgb(134, 146, 160);
     font-size: 10.5px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-Regular.ttf");
 }
 
-.planner-summary {
+/* ---------------------------------------------------------------- selected window: cost, budget bar, figures */
+
+.planner-hero {
+    flex-direction: row;
+    align-items: flex-end;
+    margin-top: 2px;
+}
+
+.planner-hero-v {
+    color: rgb(236, 239, 243);
+    font-size: 24px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+}
+
+.planner-hero-u {
+    margin-left: 6px;
+    margin-bottom: 5px;
+    color: rgb(165, 174, 185);
+    font-size: 12px;
+}
+
+.planner-hero-sub {
+    color: rgb(134, 146, 160);
+    margin-bottom: 8px;
+    font-size: 11px;
+}
+
+.planner-bar {
+    flex-direction: row;
+    height: 10px;
+    background-color: rgb(7, 10, 14);
+    border-width: 1px;
+    border-color: rgb(44, 53, 64);
+    border-radius: 2px;
+}
+
+.planner-bar-a,
+.planner-bar-b,
+.planner-bar-c {
+    height: 100%;
+    flex-shrink: 0;
+}
+
+.planner-bar-a {
+    background-color: rgb(103, 199, 220);
+}
+
+.planner-bar-b {
+    background-color: rgb(170, 232, 243);
+}
+
+.planner-bar-c {
+    background-color: rgb(62, 128, 146);
+}
+
+.planner-bar--over .planner-bar-a {
+    background-color: rgb(222, 107, 96);
+}
+
+.planner-bar--over .planner-bar-b {
+    background-color: rgb(238, 150, 140);
+}
+
+.planner-bar--over .planner-bar-c {
+    background-color: rgb(170, 80, 72);
+}
+
+.planner-bar-tick {
+    position: absolute;
+    top: -3px;
+    bottom: -3px;
+    width: 2px;
+    margin-left: -1px;
+    background-color: rgb(236, 239, 243);
+}
+
+.planner-budget {
     color: rgb(165, 174, 185);
     white-space: normal;
-    margin-top: 9px;
-    font-size: 10.5px;
+    margin-top: 6px;
+    font-size: 11.5px;
+}
+
+.planner-budget--tight {
+    color: rgb(227, 180, 94);
+}
+
+.planner-budget--over {
+    color: rgb(238, 150, 140);
+}
+
+.planner-budget-parts {
+    color: rgb(134, 146, 160);
+    white-space: normal;
+    margin-top: 2px;
+    font-size: 11px;
+}
+
+/* key / value rows: caption left, value right, thin rules between */
+.kvs {
+    margin-top: 10px;
+}
+
+.kv {
+    flex-direction: row;
+    align-items: flex-start;
+    padding: 4px 0;
+    border-width: 0;
+    border-top-width: 1px;
+    border-color: rgb(24, 30, 39);
+}
+
+.kv-k {
+    width: 96px;
+    flex-shrink: 0;
+    color: rgb(134, 146, 160);
+    white-space: normal;
+    font-size: 11.5px;
+}
+
+.kv-v {
+    flex-grow: 1;
+    flex-basis: 0;
+    min-width: 0;
+    color: rgb(236, 239, 243);
+    white-space: normal;
+    -unity-text-align: upper-right;
+    font-size: 12px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+}
+
+.kv-v--strong {
+    color: rgb(155, 224, 238);
+    font-size: 13px;
+}
+
+.kv-v--warn {
+    color: rgb(227, 180, 94);
 }
 
 .planner-flags {
     color: rgb(227, 180, 94);
     white-space: normal;
-    margin-top: 9px;
+    margin-top: 10px;
     padding: 7px 10px;
     background-color: rgba(227, 180, 94, 0.1);
     border-width: 0;
     border-left-width: 2px;
     border-color: rgb(227, 180, 94);
     border-radius: 0;
-    font-size: 9.5px;
+    font-size: 11.5px;
 }
 
-.planner-tiles {
-    flex-direction: row;
-    flex-wrap: wrap;
-    justify-content: space-between;
-}
-
-.planner-tile {
-    width: 49%;
-    margin-bottom: 8px;
-    padding: 7px 0 8px 0;
-    background-color: rgba(0, 0, 0, 0);
-    border-width: 0;
-    border-top-width: 1px;
-    border-color: rgb(30, 37, 47);
-    border-radius: 0;
-}
-
-.planner-tile-cap {
-    font-size: 9.5px;
-    color: rgb(116, 127, 140);
-}
-
-.planner-tile-val {
-    color: rgb(236, 239, 243);
-    font-size: 11px;
-    margin-top: 1px;
-    white-space: normal;
-    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
-}
-
-.planner-warn {
-    color: rgb(227, 180, 94);
-}
+/* ---------------------------------------------------------------- plan: impulses */
 
 .planner-impulses {
     margin-top: 2px;
 }
 
-.planner-impulse {
-    padding: 7px 0;
+.pi {
+    padding: 6px 0;
+    border-width: 0;
     border-top-width: 1px;
     border-color: rgb(30, 37, 47);
 }
 
-.planner-impulse-role {
+.pi-head {
+    flex-direction: row;
+    align-items: center;
+}
+
+.pi-role {
+    flex-grow: 1;
+    flex-basis: 0;
+    min-width: 0;
     color: rgb(236, 239, 243);
     white-space: normal;
+    font-size: 12px;
     -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
 }
 
-.planner-impulse-meta {
+.pi-dv {
+    flex-shrink: 0;
+    margin-left: 8px;
+    color: rgb(236, 239, 243);
+    font-size: 12px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+}
+
+.pi-meta {
     color: rgb(165, 174, 185);
     white-space: normal;
-    font-size: 9.5px;
+    margin-left: 26px;
+    margin-top: 1px;
+    font-size: 11px;
 }
 
 .planner-note {
     color: rgb(165, 174, 185);
     white-space: normal;
-    margin-top: 7px;
-    font-size: 9.5px;
+    margin-top: 8px;
+    font-size: 11px;
 }
+
+/* ---------------------------------------------------------------- pinned commands */
 
 .planner-footer {
     flex-shrink: 0;
-    margin-top: 5px;
-    padding-top: 12px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-end;
+    margin-top: 8px;
+    padding-top: 10px;
+    border-width: 0;
     border-top-width: 1px;
     border-color: rgb(30, 37, 47);
 }
 
 .planner-status {
+    flex-grow: 1;
+    flex-basis: 0;
+    min-width: 0;
+    margin-right: 12px;
     color: rgb(165, 174, 185);
     white-space: normal;
-    margin-bottom: 8px;
-    font-size: 9.5px;
+    font-size: 11.5px;
+}
+
+.planner-status--warn {
+    color: rgb(227, 180, 94);
 }
 
 .planner-footer-row {
     flex-direction: row;
+    flex-shrink: 0;
     margin-right: -6px;
 }
 
 .planner-footer-row > .btn {
-    flex-grow: 1;
     min-height: 30px;
+    min-width: 96px;
     margin-right: 6px;
 }
 
 .planner-footer-row > .planner-main {
-    flex-grow: 2;
+    min-width: 150px;
+}
+
+.planner--stack .planner-footer {
+    flex-direction: column;
+    align-items: stretch;
+}
+
+.planner--stack .planner-status {
+    flex-grow: 0;
+    margin-right: 0;
+    margin-bottom: 8px;
+}
+
+.planner--stack .planner-footer-row > .btn {
+    flex-grow: 1;
+    flex-basis: 0;
+    min-width: 0;
 }

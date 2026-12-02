@@ -89,6 +89,9 @@ namespace Galilego.Tablet
             public string Subtitle;
             public float Width;
             public float Height;
+            public float MinWidth;
+            public float MinHeight;
+            public int Cascade;
         }
 
         // Visual order of the rail. Append a window here and add #tab-<slug> + #win-<slug>
@@ -96,9 +99,11 @@ namespace Galilego.Tablet
         // rail can grow without a switch.
         private static readonly TabDef[] Tabs =
         {
-            new TabDef { Id = NavTab.Frames, Slug = "frames", Title = "Тела", Subtitle = "Центр и системы координат", Width = 320f, Height = 300f },
-            new TabDef { Id = NavTab.Plan, Slug = "plan", Title = "План полёта", Subtitle = "Манёвры и отжиги", Width = 340f, Height = 300f },
-            new TabDef { Id = NavTab.Planner, Slug = "planner", Title = "Планировщик", Subtitle = "Поиск окон перелёта", Width = 400f, Height = 300f },
+            new TabDef { Id = NavTab.Frames, Slug = "frames", Title = "Тела", Subtitle = "Центр и системы координат", Width = 350f, Height = 330f, MinWidth = 300f, MinHeight = 280f, Cascade = 0 },
+            new TabDef { Id = NavTab.Plan, Slug = "plan", Title = "План полёта", Subtitle = "Манёвры и отжиги", Width = 390f, Height = 380f, MinWidth = 320f, MinHeight = 300f, Cascade = 1 },
+            // The planner is a workspace, not a side panel: it opens large (plot + parameters + result side by side)
+            // and starts at the top left of the free area so it does not hide the rail or the other windows' bars.
+            new TabDef { Id = NavTab.Planner, Slug = "planner", Title = "Планировщик", Subtitle = "Поиск окон перелёта", Width = 940f, Height = 500f, MinWidth = 560f, MinHeight = 360f, Cascade = 0 },
         };
 
         private const float WindowMinWidth = 280f;
@@ -106,6 +111,9 @@ namespace Galilego.Tablet
         private const float ResizeEdgePx = 7f;
         private const float ResizeCornerPx = 16f;
         private const float RailWidth = 52f;
+
+        /// <summary>Gap between a maximized window and the screen edge / the rail.</summary>
+        private const float WorkspaceGap = 8f;
 
         [Flags]
         private enum ResizeSide
@@ -130,7 +138,15 @@ namespace Galilego.Tablet
             public float Height;
             public float FittedWidth;
             public float FittedHeight;
+            public float MinWidth = WindowMinWidth;
+            public float MinHeight = WindowMinHeight;
             public int Cascade;
+
+            /// <summary>Fills the workspace (below the top bar, left of the rail); Pos/size are then derived, not remembered.</summary>
+            public bool Maximized;
+            public Vector2 RestorePos;
+            public Button MaxButton;
+            public NavWinGlyph MaxGlyph;
         }
 
         private readonly List<Card> cards = new List<Card>();
@@ -266,6 +282,14 @@ namespace Galilego.Tablet
             SetWindowOpen(window, !window.Open, true);
         }
 
+        /// <summary>Maximizes or restores an open window: the same as the title-bar key or a double click on the bar.</summary>
+        public void SetMaximized(NavTab target, bool maximized)
+        {
+            NavWindow window;
+            if (!windows.TryGetValue(target, out window) || !window.Open || window.Maximized == maximized) { return; }
+            ToggleMaximize(window);
+        }
+
         /// <summary>Closes every window; their positions are kept for the next opening.</summary>
         public void CloseAllTabs()
         {
@@ -363,6 +387,7 @@ namespace Galilego.Tablet
             if (grip != null) { grip.MarkDirtyRepaint(); }
             NavResizeGrip resize = window.Element.Q<NavResizeGrip>();
             if (resize != null) { resize.MarkDirtyRepaint(); }
+            if (window.MaxGlyph != null) { window.MaxGlyph.MarkDirtyRepaint(); }
         }
 
         private void FocusTopWindow()
@@ -390,16 +415,25 @@ namespace Galilego.Tablet
             if (top != null) { tab = top.Tab; }
         }
 
+        /// <summary>
+        /// The windows host is the map well itself (USS: below the top bar, above the trail bar), so a window can
+        /// never cover the clocks or the forecast/history sliders. This is the map's inset inside that host
+        /// (about the 1 px map border); 0 until the first layout pass.
+        /// </summary>
+        private float MapInsetTop()
+        {
+            if (windowsHost == null || mapView == null || !(mapView.worldBound.height > 1f)) { return 0f; }
+            return Mathf.Max(0f, mapView.worldBound.y - windowsHost.worldBound.y);
+        }
+
         private Vector2 DefaultWindowPos(NavWindow window)
         {
             float hostWidth = windowsHost != null ? windowsHost.resolvedStyle.width : 1024f;
             if (!(hostWidth > 1f)) { hostWidth = 1024f; }
-            float hostTop = windowsHost != null ? windowsHost.worldBound.y : 0f;
-            float mapTop = mapView != null && mapView.worldBound.height > 1f ? mapView.worldBound.y : 57f;
 
             // Start just left of the rail and inside the map well; after that the window is free.
             float x = hostWidth - RailWidth - 12f - (window.Cascade * 26f) - window.FittedWidth;
-            float y = mapTop + 12f + (window.Cascade * 24f) - hostTop;
+            float y = WorkspaceGap + (window.Cascade * 24f);
             return new Vector2(x, y);
         }
 
@@ -409,12 +443,19 @@ namespace Galilego.Tablet
         /// </summary>
         private void FitWindowToHost(NavWindow window)
         {
+            if (window.Maximized)
+            {
+                ApplyMaximized(window);
+                return;
+            }
+
             float hostWidth = windowsHost != null ? windowsHost.resolvedStyle.width : 0f;
             float hostHeight = windowsHost != null ? windowsHost.resolvedStyle.height : 0f;
-            float width = Mathf.Max(window.Width, WindowMinWidth);
-            float height = Mathf.Max(window.Height, WindowMinHeight);
+            float width = Mathf.Max(window.Width, window.MinWidth);
+            float height = Mathf.Max(window.Height, window.MinHeight);
             if (hostWidth > 1f) { width = Mathf.Min(width, hostWidth); }
-            if (hostHeight > 1f) { height = Mathf.Min(height, hostHeight); }
+            // Leave a small margin of map above and below, like the maximized window does.
+            if (hostHeight > 1f) { height = Mathf.Min(height, Mathf.Max(WindowMinHeight, hostHeight - (2f * WorkspaceGap))); }
             if (Mathf.Approximately(window.FittedWidth, width) && Mathf.Approximately(window.FittedHeight, height))
             {
                 return;
@@ -428,6 +469,7 @@ namespace Galilego.Tablet
 
         private Vector2 ClampWindowPos(NavWindow window, Vector2 pos)
         {
+            if (window.Maximized) { return window.Pos; }
             float hostWidth = windowsHost != null ? windowsHost.resolvedStyle.width : 0f;
             float hostHeight = windowsHost != null ? windowsHost.resolvedStyle.height : 0f;
             if (!(hostWidth > 1f) || !(hostHeight > 1f))
@@ -446,17 +488,85 @@ namespace Galilego.Tablet
             window.Element.style.top = window.Pos.y;
         }
 
+        /// <summary>The area a maximized window fills: the whole map well, left of the rail, with a small gap all round.</summary>
+        private Rect WorkspaceRect()
+        {
+            float hostWidth = windowsHost != null ? windowsHost.resolvedStyle.width : 0f;
+            float hostHeight = windowsHost != null ? windowsHost.resolvedStyle.height : 0f;
+            if (!(hostWidth > 1f)) { hostWidth = 1024f; }
+            if (!(hostHeight > 1f)) { hostHeight = 453f; }
+            float top = Mathf.Max(WorkspaceGap, MapInsetTop());
+            float left = WorkspaceGap;
+            float right = hostWidth - RailWidth - WorkspaceGap;
+            float bottom = hostHeight - WorkspaceGap;
+            return new Rect(left, top, Mathf.Max(WindowMinWidth, right - left), Mathf.Max(WindowMinHeight, bottom - top));
+        }
+
+        private void ApplyMaximized(NavWindow window)
+        {
+            Rect r = WorkspaceRect();
+            window.FittedWidth = r.width;
+            window.FittedHeight = r.height;
+            window.Pos = r.position;
+            window.Element.style.width = r.width;
+            window.Element.style.height = r.height;
+            ApplyWindowPos(window);
+        }
+
+        /// <summary>Maximize to the workspace / restore the remembered size and position. Also bound to a double click on the title bar.</summary>
+        private void ToggleMaximize(NavWindow window)
+        {
+            if (window == null || !window.Open) { return; }
+            if (resizingWindow == window) { FinishResize(window); }
+            if (draggingWindow == window) { draggingWindow = null; dragPointerId = -1; }
+
+            if (!window.Maximized)
+            {
+                window.RestorePos = window.Pos;
+                window.Maximized = true;
+                ApplyMaximized(window);
+            }
+            else
+            {
+                window.Maximized = false;
+                FitWindowToHost(window);
+                window.Pos = ClampWindowPos(window, window.RestorePos);
+                ApplyWindowPos(window);
+            }
+
+            window.Element.EnableInClassList("win--max", window.Maximized);
+            UpdateMaxButton(window);
+            FocusWindow(window);
+            HideRailTip();
+        }
+
+        private static void UpdateMaxButton(NavWindow window)
+        {
+            if (window.MaxButton == null) { return; }
+            window.MaxButton.tooltip = window.Maximized
+                ? "Вернуть прежний размер"
+                : "Развернуть на весь экран (двойной щелчок по заголовку)";
+            if (window.MaxGlyph != null) { window.MaxGlyph.Restore = window.Maximized; }
+        }
+
         private void OnWindowBarDown(NavWindow window, PointerDownEvent e)
         {
             if (e.button != 0 || !window.Open) { return; }
 
-            // The bar is the drag handle; a control inside it (if one is added later) must not
-            // start a drag.
+            // The bar is the drag handle; a control inside it (the maximize key) must not start a drag.
             var target = e.target as VisualElement;
             if (target != null && (target is Button || target.GetFirstAncestorOfType<Button>() != null)) { return; }
 
+            if (e.clickCount == 2)   // not >= 2: a fast triple click would maximize and then restore
+            {
+                ToggleMaximize(window);
+                e.StopPropagation();
+                return;
+            }
+
             FocusWindow(window);
             HideRailTip();
+            if (window.Maximized) { return; }   // a maximized window is not dragged
             draggingWindow = window;
             dragPointerId = e.pointerId;
             window.Bar.CapturePointer(e.pointerId);
@@ -495,6 +605,8 @@ namespace Galilego.Tablet
             FocusWindow(window);
             if (e.button != 0 || !window.Open || resizingWindow != null) { return; }
 
+            // The maximize key sits close to the top-right corner band: it must stay clickable.
+            if (window.MaxButton != null && window.MaxButton.worldBound.Contains(e.position)) { return; }
             ResizeSide sides = HitResizeSide(window, e.position);
             if (sides == ResizeSide.None) { return; }
 
@@ -510,6 +622,7 @@ namespace Galilego.Tablet
 
         private static ResizeSide HitResizeSide(NavWindow window, Vector2 panelPoint)
         {
+            if (window.Maximized) { return ResizeSide.None; }
             Rect bounds = window.Element.worldBound;
             bool nearLeft = panelPoint.x <= bounds.xMin + ResizeCornerPx;
             bool nearRight = panelPoint.x >= bounds.xMax - ResizeCornerPx;
@@ -565,14 +678,15 @@ namespace Galilego.Tablet
             NavWindow window = FindWindow(target);
             if (window != null)
             {
-                ResizeSide sides = HitResizeSide(window, panelPosition);
+                bool overMax = window.MaxButton != null && window.MaxButton.worldBound.Contains(panelPosition);
+                ResizeSide sides = overMax ? ResizeSide.None : HitResizeSide(window, panelPosition);
                 if (sides != ResizeSide.None)
                 {
                     NavCursor.Apply(CursorForResize(sides));
                     return;
                 }
 
-                if (window.Bar != null && window.Bar.worldBound.Contains(panelPosition))
+                if (!overMax && !window.Maximized && window.Bar != null && window.Bar.worldBound.Contains(panelPosition))
                 {
                     NavCursor.Apply(NavCursorKind.Move);
                     return;
@@ -629,6 +743,7 @@ namespace Galilego.Tablet
                     || element.ClassListContains("chip")
                     || element.ClassListContains("side-toggle")
                     || element.ClassListContains("planner-heat")
+                    || element.ClassListContains("planner-mk")
                     || element.ClassListContains("unity-base-dropdown__item"))
                 {
                     return NavCursorKind.Hand;
@@ -643,10 +758,10 @@ namespace Galilego.Tablet
             float hostWidth = windowsHost != null ? windowsHost.resolvedStyle.width : 0f;
             float hostHeight = windowsHost != null ? windowsHost.resolvedStyle.height : 0f;
             if (!(hostWidth > 1f)) { hostWidth = 1024f; }
-            if (!(hostHeight > 1f)) { hostHeight = 576f; }
+            if (!(hostHeight > 1f)) { hostHeight = 453f; }
 
-            float minWidth = Mathf.Min(WindowMinWidth, hostWidth);
-            float minHeight = Mathf.Min(WindowMinHeight, hostHeight);
+            float minWidth = Mathf.Min(window.MinWidth, hostWidth);
+            float minHeight = Mathf.Min(window.MinHeight, hostHeight);
             float x = resizeStartPos.x;
             float y = resizeStartPos.y;
             float width = resizeStartSize.x;
@@ -708,16 +823,6 @@ namespace Galilego.Tablet
             }
         }
 
-        private static int TabPosition(NavTab id)
-        {
-            for (int i = 0; i < Tabs.Length; i++)
-            {
-                if (Tabs[i].Id == id) { return i; }
-            }
-
-            return -1;
-        }
-
         /// <summary>The plan keeps its count visible while its window is closed.</summary>
         private void UpdateTabBadge()
         {
@@ -753,7 +858,8 @@ namespace Galilego.Tablet
         {
             if (!bound || plannerController == null || planner != null) { return; }
             planner = new PlannerView(plannerController, () => State.Plan, plannerShipDv, SetViewFrame,
-                () => new[] { State.FrameIndex, State.CenterIndex }, RebuildCards);
+                () => new[] { State.FrameIndex, State.CenterIndex }, RebuildCards,
+                universeSeconds => TabletTime.WorldDate(universeSeconds, State.WorldEpochUtc));
             planner.Closed += () => { if (PlannerClosed != null) { PlannerClosed(); } };
 
             // Committed maneuvers show up in the plan window right away: the player sees what the button did.
@@ -1026,8 +1132,26 @@ namespace Galilego.Tablet
                 Height = def.Height,
                 FittedWidth = def.Width,
                 FittedHeight = def.Height,
-                Cascade = Mathf.Max(0, TabPosition(def.Id)),
+                MinWidth = def.MinWidth > 0f ? def.MinWidth : WindowMinWidth,
+                MinHeight = def.MinHeight > 0f ? def.MinHeight : WindowMinHeight,
+                Cascade = Mathf.Max(0, def.Cascade),
             };
+
+            // Maximize / restore key in the title bar (a double click on the bar does the same).
+            Button maxButton = element.Q<Button>("max-" + def.Slug);
+            if (maxButton != null)
+            {
+                window.MaxButton = maxButton;
+                window.MaxGlyph = maxButton.Q<NavWinGlyph>();
+                maxButton.clicked += () => ToggleMaximize(window);
+
+                // The glyph paints from the inherited colour: repaint it whenever the key's state may change.
+                maxButton.RegisterCallback<PointerEnterEvent>(_ => RepaintWindowChrome(window));
+                maxButton.RegisterCallback<PointerLeaveEvent>(_ => RepaintWindowChrome(window));
+                maxButton.RegisterCallback<PointerDownEvent>(_ => RepaintWindowChrome(window));
+                maxButton.RegisterCallback<PointerUpEvent>(_ => RepaintWindowChrome(window));
+                UpdateMaxButton(window);
+            }
 
             element.style.width = def.Width;
             element.style.height = def.Height;

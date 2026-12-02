@@ -25,6 +25,8 @@ namespace Galilego.AgentScripts
         private static RenderTexture target;
         private static Texture2D readback;
         private static PanelSettings previewPanel;
+        private static PlannerController planner;
+        private static GamePlannerWorld plannerWorld;
 
         public static string Build()
         {
@@ -101,11 +103,11 @@ namespace Galilego.AgentScripts
             view.State.Plan.SetDv(1, 1, -10d);
             view.State.Plan.SetDv(1, 2, 40d);
 
-            var world = new GamePlannerWorld(runner.SystemState, () => runner.TimeSeconds, () => runner.Ship,
+            plannerWorld = new GamePlannerWorld(runner.SystemState, () => runner.TimeSeconds, () => runner.Ship,
                 () => runner.Regime == VesselRegime.Flying);
-            var physics = new GamePlannerPropagator(runner.SystemState, () => world.ShipMass);
-            var controller = new PlannerController { World = world, Propagator = physics };
-            view.AttachPlanner(controller, () => double.NaN);
+            var physics = new GamePlannerPropagator(runner.SystemState, () => plannerWorld.ShipMass);
+            planner = new PlannerController { World = plannerWorld, Propagator = physics };
+            view.AttachPlanner(planner, () => 5200d);
             view.ShowTab(NavTab.Plan);
 
             // Match the map view's pixel aspect (1002 x 451 UI at 1.25 = 1253 x 564), so the
@@ -169,6 +171,54 @@ namespace Galilego.AgentScripts
         public static Task<string> ShootFrames() { return Shoot(NavTab.Frames, "AgentScripts/out/nav-frames.png"); }
         public static Task<string> ShootPlanner() { return Shoot(NavTab.Planner, "AgentScripts/out/nav-planner.png"); }
 
+        /// <summary>The planner with a real search done: windows table, porkchop map, selected window, optional n-body plan.</summary>
+        public static Task<string> ShootPlannerFound() { return ShootPlannerResult(false, false, "AgentScripts/out/nav-planner-found.png"); }
+
+        /// <summary>The same, maximized: the picture the planner is designed for.</summary>
+        public static Task<string> ShootPlannerMax() { return ShootPlannerResult(true, false, "AgentScripts/out/nav-planner-max.png"); }
+
+        /// <summary>Maximized, with the n-body refinement finished (plan details and impulses filled in).</summary>
+        public static Task<string> ShootPlannerPlan() { return ShootPlannerResult(true, true, "AgentScripts/out/nav-planner-plan.png"); }
+
+        private static async Task<string> ShootPlannerResult(bool maximize, bool draft, string path)
+        {
+            if (!Resolve() || planner == null || plannerWorld == null) { return "rig not built"; }
+            view.CloseAllTabs();
+            view.ShowTab(NavTab.Planner);
+            view.SetMaximized(NavTab.Planner, maximize);
+
+            // Any body except the one the ship orbits: the first "Mars", otherwise the first other body.
+            int from = plannerWorld.ShipBody();
+            int destination = -1;
+            for (int i = 0; i < plannerWorld.BodyCount; i++)
+            {
+                if (i == from) { continue; }
+                string name = plannerWorld.BodyName(i) ?? string.Empty;
+                if (name.IndexOf("mars", System.StringComparison.OrdinalIgnoreCase) >= 0) { destination = i; break; }
+                if (destination < 0) { destination = i; }
+            }
+
+            if (destination < 0) { return "no target body"; }
+            planner.Settings.Mode = PlannerMode.Transfer;
+            planner.Settings.To = destination;
+            bool found = planner.Search();
+            if (found && draft && planner.BeginDraft())
+            {
+                // The refinement is a coroutine: give it frame budgets until it finishes (at most ~20 s).
+                for (int frame = 0; frame < 400 && planner.Busy; frame++)
+                {
+                    planner.Tick(50d);
+                    view.Tick(0.05f, 0d);
+                    await Task.Delay(50);
+                }
+            }
+
+            view.Tick(0.25f, 0d);
+            await Task.Delay(300);
+            string saved = SaveTarget(path);
+            return saved + " | found=" + planner.WindowCount + " status='" + planner.Status + "'";
+        }
+
         /// <summary>All three windows open at once, cascaded: the floating-workspace picture.</summary>
         public static async Task<string> ShootWindows()
         {
@@ -188,9 +238,10 @@ namespace Galilego.AgentScripts
             view.CloseAllTabs();
             view.ShowTab(NavTab.Planner);
             await Task.Delay(120);
-            var scroll = go.GetComponent<UIDocument>().rootVisualElement.Q<ScrollView>(className: "planner-scroll");
-            if (scroll == null) { return "planner scroll not found"; }
-            scroll.scrollOffset = new Vector2(0f, 2000f);
+            // Three columns (settings / map / result) each scroll on their own: take the last one, the result column.
+            List<ScrollView> scrolls = go.GetComponent<UIDocument>().rootVisualElement.Query<ScrollView>(className: "planner-scroll").ToList();
+            if (scrolls.Count == 0) { return "planner scroll not found"; }
+            scrolls[scrolls.Count - 1].scrollOffset = new Vector2(0f, 2000f);
             await Task.Delay(200);
             return SaveTarget("AgentScripts/out/nav-planner-bottom.png");
         }
@@ -311,6 +362,8 @@ namespace Galilego.AgentScripts
             if (target != null) { target.Release(); Object.Destroy(target); target = null; }
             if (readback != null) { Object.Destroy(readback); readback = null; }
             view = null;
+            planner = null;
+            plannerWorld = null;
             return "closed";
         }
     }

@@ -9,33 +9,73 @@ using Galilego.Planning;
 namespace Galilego.Tablet
 {
     /// <summary>
-    /// Maneuver planner in its own floating window of the navigation tablet (the "Планировщик" rail key). It is one
-    /// column of numbered steps - route, departure orbit, arrival, transfer windows, resulting plan - with the commands
-    /// pinned under the scrolling form, so the form never has to be scrolled to reach "Построить план". Because the
-    /// planner is a window over the map and not a page replacing it, the map and the plan stay visible around it.
-    /// The view only mirrors <see cref="PlannerController"/> state and sends it
-    /// commands; all physics runs in the controller.
+    /// Maneuver planner in its own floating window of the navigation tablet (the "Планировщик" rail key).
+    /// It is a workspace of three zones read left to right:
+    ///   parameters (route, departure orbit, arrival)  |  the ΔV map of departure date x flight time  |  the result
+    ///   (found windows, the selected window with its ΔV budget, the built plan).
+    /// The map is the centre of the window: it fills all the free room, has date / flight-time axes, a colour legend,
+    /// numbered window markers, and a live readout under the pointer. The commands are pinned under the three zones.
+    /// When the window is narrower than ~790 px (or on a small tablet) the same sections stack into one scrolling
+    /// column. The view only mirrors <see cref="PlannerController"/> state and sends it commands; all physics runs in
+    /// the controller.
     /// </summary>
     public sealed class PlannerView : VisualElement
     {
+        private const float WideFrom = 760f;     // planner width at which the three zones fit side by side
+        private const float StackBelow = 730f;   // ...and the width below which they stack again (hysteresis)
+        private const int XTicks = 5;
+        private const int YTicks = 5;
+        private const float XTickWidth = 56f;
+        private const float YTickHeight = 14f;
+
+        private static readonly NumberFormatInfo Grouped = new NumberFormatInfo { NumberGroupSeparator = " ", NumberDecimalDigits = 0 };
+
         private readonly PlannerController ctl;
         private readonly Func<ManeuverPlan> plan;
         private readonly Func<double> shipDvAvailable;
         private readonly Action<int, int> setViewFrame;
         private readonly Func<int[]> getViewFrame;
         private readonly Action planChanged;
+        private readonly Func<double, string> dateText;
 
+        // layout
+        private VisualElement body, colParams, colMain, colResult;
+        private ScrollView paramsScroll, resultScroll, stackScroll;
+        private VisualElement secMode, secRoute, secOrbit, secArrival, secSearch, secPlot, secWindows, secSummary, secPlan;
+        private bool wide = true;
+        private bool arrangedWide, arrangedFlyby, arranged;
+
+        // parameters
         private Button bTransfer, bFlyby, bOrbitCur, bOrbitSet, bCapC, bCapE, bCapF, bSearch, bDraft, bCommit, bRemove;
-        private Label lFrom, lStatus, lWindowsTitle, lSelected, lFlags, lPlanState, lPlanNote, lHeatEmpty, lOrbitHint;
-        private Label lDvTotal, lDvPatched, lDvMiss;
+        private Label lFrom, lStatus, lOrbitHint, lSpanUnit, lFlightUnit;
         private TextField fPark, fArr, fEcc, fSpan, fFlight;
         private DropdownField ddTo, ddVia;
-        private VisualElement rowVia, rowPark, rowOrbit, rowArr, rowEcc, heatBox, heatAxes, impulseList, windowList;
-        private Image heat;
-        private Texture2D tex;
-        private ScrollView content;
-        private int version = -1, drawnWindows = -1, drawnSelected = -2, drawnHeatSelected = -2, drawnWindowsVersion = -1;
+        private VisualElement rowVia, rowPark, rowOrbit, rowArr, rowEcc;
+
+        // map
+        private VisualElement plotBox, plotMarks, xAxis, yAxis, legendOver, legendRow;
+        private Image heat, legendBar;
+        private NavHeatOverlay overlay;
+        private Label lPlotTitle, lReadout, lHeatEmpty, lLegendMin, lLegendMax;
+        private readonly List<Label> xTickLabels = new List<Label>();
+        private readonly List<Label> yTickLabels = new List<Label>();
+        private readonly List<Label> markLabels = new List<Label>();
+        private Texture2D tex, legendTex;
         private PorkchopGrid drawnGrid;
+        private double drawnBudget = double.NaN;
+        private float gridBest = float.NaN;
+        private int hoverI = -1, hoverK = -1;
+
+        // windows table, selected window, plan
+        private VisualElement winHost;
+        private Label lWinCount;
+        private Label lNoSelection, lHeroDv, lHeroSub, lBudget, lBudgetParts, lFlags, lPlanEmpty, lPlanNote, lSelTag;
+        private VisualElement summaryBody, budgetTrack, segA, segB, segC, budgetTick, kvHost, planBody, planKv, impulseHost;
+
+        // bookkeeping: what is drawn now (rebuilds are keyed, so a busy n-body run does not recreate the lists every frame)
+        private int version = -1, drawnWindows = -1, drawnSelected = -2, drawnWindowsVersion = -1, drawnDetails;
+        private bool drawnFlyby, detailsDrawn;
+        private int drawnTimeBucket = int.MinValue;
         private int[] savedFrame, appliedFrame;
         private bool open;
         private int choiceFrom = -2, choiceCount = -1, choiceTo = -1, choiceVia = -1;
@@ -51,8 +91,9 @@ namespace Galilego.Tablet
         /// <summary>The plan was committed ("В план" added maneuvers): the plan window is brought up to show them.</summary>
         public event Action Committed;
 
+        /// <param name="dateText">Universe seconds to "dd.MM.yyyy HH:mm:ss" (the in-world calendar); null shows only relative times.</param>
         public PlannerView(PlannerController controller, Func<ManeuverPlan> planSource, Func<double> shipDv,
-            Action<int, int> setFrame, Func<int[]> getFrame, Action planChanged = null)
+            Action<int, int> setFrame, Func<int[]> getFrame, Action planChanged = null, Func<double, string> dateText = null)
         {
             ctl = controller;
             plan = planSource;
@@ -60,6 +101,7 @@ namespace Galilego.Tablet
             setViewFrame = setFrame;
             getViewFrame = getFrame;
             this.planChanged = planChanged;
+            this.dateText = dateText;
             name = "planner";
             AddToClassList("planner");
             Build();
@@ -77,6 +119,12 @@ namespace Galilego.Tablet
             SyncFields();
             if (ctl.World != null && ctl.Settings.To < 0) { ctl.Settings.To = FirstTarget(); }
             version = -1;
+            hoverI = -1;
+
+            // Everything is redrawn on opening: the game clock and the ship's ΔV have moved on since the window was closed.
+            drawnWindows = -1;
+            drawnGrid = null;
+            detailsDrawn = false;
             Refresh();
         }
 
@@ -84,7 +132,7 @@ namespace Galilego.Tablet
         {
             if (!open) { return; }
 
-            // A calculation in progress is NOT cancelled any more: the window can be closed while it runs,
+            // A calculation in progress is NOT cancelled: the window can be closed while it runs,
             // and reopening it must not throw away a long n-body refinement. Tick() keeps feeding it.
             open = false;
 
@@ -108,19 +156,112 @@ namespace Galilego.Tablet
             if (!open && !ctl.Busy) { return; }
             ctl.Tick(6d);
             if (!open) { return; }
-            if (ctl.Version != version || ctl.Busy) { Refresh(); }
+
+            // The game clock keeps running: relative times ("через 23 сут") are refreshed every couple of game hours.
+            int bucket = TimeBucket();
+            if (ctl.Version != version || ctl.Busy || bucket != drawnTimeBucket)
+            {
+                drawnTimeBucket = bucket;
+                Refresh();
+            }
+        }
+
+        private int TimeBucket()
+        {
+            return ctl.World != null ? (int)(ctl.World.UniverseNow / 7200d) : 0;
         }
 
         // ------------------------------------------------------------------------------------------------ layout
 
         private void Build()
         {
-            content = new ScrollView(ScrollViewMode.Vertical);
-            content.AddToClassList("planner-scroll");
-            NavUi.KeepStyled(content);
-            Add(content);
+            BuildSections();
+
+            body = new VisualElement();
+            body.AddToClassList("planner-body");
+            colParams = Column("planner-col--params");
+            paramsScroll = Scroll();
+            colParams.Add(paramsScroll);
+            colMain = Column("planner-col--main");
+            colResult = Column("planner-col--result");
+            resultScroll = Scroll();
+            colResult.Add(resultScroll);
+            body.Add(colParams);
+            body.Add(colMain);
+            body.Add(colResult);
+            Add(body);
+
+            stackScroll = Scroll();
+            Add(stackScroll);
             BuildFooter(this);
 
+            RegisterCallback<GeometryChangedEvent>(OnGeometry);
+            ArrangeSections(true);
+        }
+
+        /// <summary>Wide: three zones side by side. Narrow: the same sections in one scrolling column. Sections are moved, never rebuilt.</summary>
+        private void ArrangeSections(bool force)
+        {
+            bool flyby = ctl.Settings.Mode == PlannerMode.Flyby;
+            if (!force && arranged && arrangedWide == wide && arrangedFlyby == flyby) { return; }
+            arranged = true;
+            arrangedWide = wide;
+            arrangedFlyby = flyby;
+
+            body.style.display = wide ? DisplayStyle.Flex : DisplayStyle.None;
+            stackScroll.style.display = wide ? DisplayStyle.None : DisplayStyle.Flex;
+            EnableInClassList("planner--stack", !wide);
+            EnableInClassList("planner--flyby", flyby);
+
+            if (wide)
+            {
+                VisualElement left = paramsScroll.contentContainer;
+                left.Add(secMode);
+                left.Add(secRoute);
+                left.Add(secOrbit);
+                left.Add(secArrival);
+
+                colMain.Add(secSearch);
+                colMain.Add(secPlot);
+
+                // A gravity assist has no map: its route list takes the centre, the result keeps the details.
+                VisualElement right = resultScroll.contentContainer;
+                if (flyby) { colMain.Add(secWindows); }
+                else { right.Add(secWindows); }
+                right.Add(secSummary);
+                right.Add(secPlan);
+            }
+            else
+            {
+                VisualElement all = stackScroll.contentContainer;
+                all.Add(secMode);
+                all.Add(secRoute);
+                all.Add(secOrbit);
+                all.Add(secArrival);
+                all.Add(secSearch);
+                all.Add(secPlot);
+                all.Add(secWindows);
+                all.Add(secSummary);
+                all.Add(secPlan);
+            }
+
+            secWindows.EnableInClassList("planner-sec--grow", wide && flyby);
+        }
+
+        private void OnGeometry(GeometryChangedEvent e)
+        {
+            float w = e.newRect.width;
+            if (w < 1f) { return; }
+            bool nowWide = wide ? w >= StackBelow : w >= WideFrom;
+            if (nowWide == wide) { return; }
+            wide = nowWide;
+            ArrangeSections(false);
+        }
+
+        private void BuildSections()
+        {
+            // ---- mode and origin
+            secMode = Section();
             var modes = new VisualElement();
             modes.AddToClassList("planner-modes");
             modes.AddToClassList("planner-segs");
@@ -130,22 +271,14 @@ namespace Galilego.Tablet
             bFlyby.tooltip = "Перелёт с гравитационным манёвром у промежуточного тела";
             modes.Add(bTransfer);
             modes.Add(bFlyby);
-            content.Add(modes);
-
+            secMode.Add(modes);
             lFrom = new Label("");
             lFrom.AddToClassList("planner-from");
-            content.Add(lFrom);
+            secMode.Add(lFrom);
 
-            BuildRouteCard(content);
-            BuildOrbitCard(content);
-            BuildArrivalCard(content);
-            BuildWindowsCard(content);
-            BuildPlanCard(content);
-        }
-
-        private void BuildRouteCard(VisualElement host)
-        {
-            VisualElement card = Card(1, "Маршрут");
+            // ---- route
+            secRoute = Section();
+            secRoute.Add(Head("Маршрут"));
             var toRow = Row();
             toRow.Add(FieldLabel("Куда"));
             ddTo = Dropdown();
@@ -154,15 +287,15 @@ namespace Galilego.Tablet
             {
                 int i = toNames.IndexOf(e.newValue);
                 if (i < 0) { return; }
-                int body = toBodies[i];
-                if (body == ctl.Settings.To) { return; }
-                ctl.Settings.To = body;
-                if (ctl.Settings.Via == body) { ctl.Settings.Via = -1; }
+                int bodyIndex = toBodies[i];
+                if (bodyIndex == ctl.Settings.To) { return; }
+                ctl.Settings.To = bodyIndex;
+                if (ctl.Settings.Via == bodyIndex) { ctl.Settings.Via = -1; }
                 ctl.Clear("Цель изменена: найдите окна заново.");
                 Touch();
             });
             toRow.Add(ddTo);
-            card.Add(toRow);
+            secRoute.Add(toRow);
 
             rowVia = Row();
             rowVia.Add(FieldLabel("Через"));
@@ -172,20 +305,19 @@ namespace Galilego.Tablet
             {
                 int i = viaNames.IndexOf(e.newValue);
                 if (i < 0) { return; }
-                int body = viaBodies[i];
-                if (body == ctl.Settings.Via) { return; }
-                ctl.Settings.Via = body;
+                int bodyIndex = viaBodies[i];
+                if (bodyIndex == ctl.Settings.Via) { return; }
+                ctl.Settings.Via = bodyIndex;
                 ctl.Clear("Тело гравитационного манёвра изменено: найдите окна заново.");
                 Touch();
             });
             rowVia.Add(ddVia);
-            card.Add(rowVia);
-            host.Add(card);
-        }
+            secRoute.Add(rowVia);
 
-        private void BuildOrbitCard(VisualElement host)
-        {
-            VisualElement card = Card(2, "Орбита отлёта");
+            // ---- departure orbit
+            secOrbit = Section();
+            secOrbit.AddToClassList("planner-sec--div");
+            secOrbit.Add(Head("Орбита отлёта"));
             rowOrbit = Row();
             rowOrbit.AddToClassList("planner-segs");
             bOrbitCur = Segmented("Текущая", () => SetOrbit(true));
@@ -194,147 +326,355 @@ namespace Galilego.Tablet
             bOrbitSet.tooltip = "Сначала перевести аппарат на круговую орбиту заданной высоты";
             rowOrbit.Add(bOrbitCur);
             rowOrbit.Add(bOrbitSet);
-            card.Add(rowOrbit);
+            secOrbit.Add(rowOrbit);
 
             lOrbitHint = new Label("Грав. манёвр: старт только с текущей орбиты.");
             lOrbitHint.AddToClassList("planner-caption");
             lOrbitHint.style.display = DisplayStyle.None;
-            card.Add(lOrbitHint);
+            secOrbit.Add(lOrbitHint);
 
             rowPark = Row();
             rowPark.Add(FieldLabel("Высота, км"));
             fPark = Field(ctl.Settings.ParkAltitudeKm, v => ctl.Settings.ParkAltitudeKm = v);
             rowPark.Add(fPark);
-            card.Add(rowPark);
-            host.Add(card);
-        }
+            secOrbit.Add(rowPark);
 
-        private void BuildArrivalCard(VisualElement host)
-        {
-            VisualElement card = Card(3, "Прибытие");
-            var row = Row();
-            row.AddToClassList("planner-segs");
+            // ---- arrival
+            secArrival = Section();
+            secArrival.AddToClassList("planner-sec--div");
+            secArrival.Add(Head("Прибытие"));
+            var capRow = Row();
+            capRow.AddToClassList("planner-segs");
             bCapC = Segmented("Круг", () => SetCapture(CaptureKind.Circular));
             bCapC.tooltip = "Выход на круговую орбиту у цели";
             bCapE = Segmented("Эллипс", () => SetCapture(CaptureKind.Elliptic));
             bCapE.tooltip = "Выход на эллиптическую орбиту у цели";
             bCapF = Segmented("Пролёт", () => SetCapture(CaptureKind.None));
             bCapF.tooltip = "Без захвата: пролёт мимо цели";
-            row.Add(bCapC);
-            row.Add(bCapE);
-            row.Add(bCapF);
-            card.Add(row);
+            capRow.Add(bCapC);
+            capRow.Add(bCapE);
+            capRow.Add(bCapF);
+            secArrival.Add(capRow);
 
             rowArr = Row();
             rowArr.Add(FieldLabel("Высота, км"));
             fArr = Field(ctl.Settings.ArrivalAltitudeKm, v => ctl.Settings.ArrivalAltitudeKm = v);
             rowArr.Add(fArr);
-            card.Add(rowArr);
+            secArrival.Add(rowArr);
 
             rowEcc = Row();
             rowEcc.Add(FieldLabel("Эксцентриситет"));
             fEcc = Field(ctl.Settings.CaptureEccentricity, v => ctl.Settings.CaptureEccentricity = Math.Max(0d, Math.Min(0.99d, v)));
             rowEcc.Add(fEcc);
-            card.Add(rowEcc);
-            host.Add(card);
+            secArrival.Add(rowEcc);
+
+            BuildSearchBar();
+            BuildPlot();
+            BuildWindowsTable();
+            BuildSummary();
+            BuildPlanSection();
         }
 
-        /// <summary>Search settings, the button, the porkchop map and the list of found windows live in one step.</summary>
-        private void BuildWindowsCard(VisualElement host)
+        /// <summary>The search settings and the search command sit right above the map they produce.</summary>
+        private void BuildSearchBar()
         {
-            VisualElement card = Card(4, "Окна отлёта");
-            var spanRow = Row();
-            spanRow.Add(FieldLabel("Искать, сут"));
-            fSpan = Field(0d, v => ctl.Settings.SearchSpanDays = Math.Max(0d, v));
-            spanRow.Add(fSpan);
-            card.Add(spanRow);
+            secSearch = Section();
+            secSearch.AddToClassList("planner-sec--bar");
+            var bar = new VisualElement();
+            bar.AddToClassList("planner-toolbar");
 
-            var flightRow = Row();
-            flightRow.Add(FieldLabel("Полёт до, сут"));
-            fFlight = Field(0d, v => ctl.Settings.MaxFlightDays = Math.Max(0d, v));
-            flightRow.Add(fFlight);
-            card.Add(flightRow);
+            fSpan = Field(0d, v => ctl.Settings.SearchSpanDays = Math.Max(0d, v), UpdateUnits);
+            fSpan.tooltip = "0 — подобрать автоматически";
+            bar.Add(Tool("Искать", fSpan, out lSpanUnit));
 
-            var hint = new Label("0 — подобрать автоматически");
-            hint.AddToClassList("planner-caption");
-            card.Add(hint);
+            fFlight = Field(0d, v => ctl.Settings.MaxFlightDays = Math.Max(0d, v), UpdateUnits);
+            fFlight.tooltip = "0 — подобрать автоматически";
+            bar.Add(Tool("Полёт до", fFlight, out lFlightUnit));
+
+            var spacer = new VisualElement();
+            spacer.AddToClassList("planner-spacer");
+            bar.Add(spacer);
 
             bSearch = Btn("Найти окна", SearchNow);
             bSearch.tooltip = "Перебрать даты отлёта и времена полёта (около секунды)";
             bSearch.AddToClassList("btn-primary");
-            bSearch.AddToClassList("planner-search");
-            card.Add(bSearch);
-
-            lWindowsTitle = new Label("");
-            lWindowsTitle.AddToClassList("planner-caption");
-            card.Add(lWindowsTitle);
-
-            heatBox = new VisualElement();
-            heatBox.AddToClassList("planner-heat-box");
-            heat = new Image { scaleMode = ScaleMode.StretchToFill };
-            heat.AddToClassList("planner-heat");
-            heat.tooltip = "Клик — выбрать ближайшее окно";
-            heat.RegisterCallback<PointerDownEvent>(OnHeatClick);
-            heatBox.Add(heat);
-            lHeatEmpty = new Label("Нет данных — нажмите «Найти окна»");
-            lHeatEmpty.AddToClassList("planner-heat-empty");
-            lHeatEmpty.pickingMode = PickingMode.Ignore;
-            heatBox.Add(lHeatEmpty);
-            card.Add(heatBox);
-
-            heatAxes = new VisualElement();
-            heatAxes.AddToClassList("planner-heat-axes");
-            var axisT = new Label("Время отлёта →");
-            axisT.AddToClassList("planner-axis");
-            var axisF = new Label("↑ время полёта");
-            axisF.AddToClassList("planner-axis");
-            heatAxes.Add(axisT);
-            heatAxes.Add(axisF);
-            card.Add(heatAxes);
-
-            // Not a nested ScrollView: at most 6 windows (10 for a gravity assist), and a scroll area inside a scroll
-            // area swallows the mouse wheel. The page scrolls as a whole.
-            windowList = new VisualElement();
-            windowList.AddToClassList("planner-windows");
-            card.Add(windowList);
-
-            lSelected = new Label("");
-            lSelected.AddToClassList("planner-summary");
-            card.Add(lSelected);
-
-            lFlags = new Label("");
-            lFlags.AddToClassList("planner-flags");
-            card.Add(lFlags);
-            host.Add(card);
+            bSearch.AddToClassList("planner-find");
+            bar.Add(bSearch);
+            secSearch.Add(bar);
         }
 
-        private void BuildPlanCard(VisualElement host)
+        private VisualElement Tool(string caption, TextField field, out Label unit)
         {
-            VisualElement card = Card(5, "План манёвров");
-            var tiles = new VisualElement();
-            tiles.AddToClassList("planner-tiles");
-            lDvTotal = Tile(tiles, "Итого ΔV");
-            lDvPatched = Tile(tiles, "Патч-коники");
-            lDvMiss = Tile(tiles, "Промах");
-            lPlanState = Tile(tiles, "Состояние");
-            card.Add(tiles);
-
-            var cap = new Label("Импульсы");
-            cap.AddToClassList("planner-caption");
-            card.Add(cap);
-            impulseList = new VisualElement();
-            impulseList.AddToClassList("planner-impulses");
-            card.Add(impulseList);
-
-            lPlanNote = new Label("");
-            lPlanNote.AddToClassList("planner-note");
-            card.Add(lPlanNote);
-            host.Add(card);
+            var group = new VisualElement();
+            group.AddToClassList("planner-tool");
+            var cap = new Label(caption);
+            cap.AddToClassList("planner-tool-cap");
+            group.Add(cap);
+            field.AddToClassList("planner-field--tool");
+            group.Add(field);
+            unit = new Label("авто");
+            unit.AddToClassList("planner-unit");
+            group.Add(unit);
+            return group;
         }
 
         /// <summary>
-        /// Pinned under the scrolling form: the status line (what the planner is doing right now) and the three
-        /// commands. They stay in view wherever the form is scrolled.
+        /// The porkchop plot: departure date across, flight time up, colour = total ΔV (bright = cheap). The texture is the data;
+        /// axis labels, window markers and the pointer overlay are separate vector layers over it.
+        /// </summary>
+        private void BuildPlot()
+        {
+            secPlot = Section();
+            secPlot.AddToClassList("planner-sec--plot");
+
+            var head = new VisualElement();
+            head.AddToClassList("planner-plot-head");
+            lPlotTitle = new Label("Карта ΔV");
+            lPlotTitle.AddToClassList("planner-h");
+            lPlotTitle.AddToClassList("planner-h--inline");
+            head.Add(lPlotTitle);
+            lReadout = new Label("");
+            lReadout.AddToClassList("planner-readout");
+            head.Add(lReadout);
+            secPlot.Add(head);
+
+            var wrap = new VisualElement();
+            wrap.AddToClassList("planner-plotwrap");
+            yAxis = new VisualElement();
+            yAxis.AddToClassList("planner-yaxis");
+            var plotCol = new VisualElement();
+            plotCol.AddToClassList("planner-plotcol");
+
+            plotBox = new VisualElement();
+            plotBox.AddToClassList("planner-plot");
+            heat = new Image { scaleMode = ScaleMode.StretchToFill };
+            heat.AddToClassList("planner-heat");
+            overlay = new NavHeatOverlay();
+            overlay.AddToClassList("planner-overlay");
+            plotMarks = new VisualElement();
+            plotMarks.AddToClassList("planner-marks");
+            plotMarks.pickingMode = PickingMode.Ignore;
+            lHeatEmpty = new Label("Нет данных");
+            lHeatEmpty.AddToClassList("planner-heat-empty");
+            lHeatEmpty.pickingMode = PickingMode.Ignore;
+            plotBox.Add(heat);
+            plotBox.Add(overlay);
+            plotBox.Add(plotMarks);
+            plotBox.Add(lHeatEmpty);
+            plotBox.RegisterCallback<PointerMoveEvent>(OnPlotMove);
+            plotBox.RegisterCallback<PointerLeaveEvent>(_ => ClearHover());
+            plotBox.RegisterCallback<PointerDownEvent>(OnPlotDown);
+
+            xAxis = new VisualElement();
+            xAxis.AddToClassList("planner-xaxis");
+            plotCol.Add(plotBox);
+            plotCol.Add(xAxis);
+            wrap.Add(yAxis);
+            wrap.Add(plotCol);
+            secPlot.Add(wrap);
+            BuildTicks();
+
+            // legend: the colour ramp with its end values, plus what the over-budget cells look like
+            legendRow = new VisualElement();
+            legendRow.AddToClassList("planner-legend");
+            var cap = new Label("ΔV");
+            cap.AddToClassList("planner-legend-cap");
+            legendRow.Add(cap);
+            lLegendMin = new Label("");
+            lLegendMin.AddToClassList("planner-legend-v");
+            legendRow.Add(lLegendMin);
+            legendTex = new Texture2D(64, 1, TextureFormat.RGBA32, false)
+            {
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            var ramp = new Color32[64];
+            for (int i = 0; i < ramp.Length; i++) { ramp[i] = NavTheme.Heat(Mathf.Pow(i / 63f, 0.6f)); }
+            legendTex.SetPixels32(ramp);
+            legendTex.Apply(false);
+            legendBar = new Image { image = legendTex, scaleMode = ScaleMode.StretchToFill };
+            legendBar.AddToClassList("planner-legend-bar");
+            legendRow.Add(legendBar);
+            lLegendMax = new Label("");
+            lLegendMax.AddToClassList("planner-legend-v");
+            legendRow.Add(lLegendMax);
+            legendOver = new VisualElement();
+            legendOver.AddToClassList("planner-legend-over");
+            var swatch = new VisualElement();
+            swatch.AddToClassList("planner-legend-swatch");   // a muted ramp colour, like the cells it explains
+            legendOver.Add(swatch);
+            var overText = new Label("больше запаса ΔV");
+            overText.AddToClassList("planner-legend-v");
+            legendOver.Add(overText);
+            legendRow.Add(legendOver);
+            secPlot.Add(legendRow);
+        }
+
+        /// <summary>Axis tick labels are placed by percent of the plot, so they follow the plot as the window is resized.</summary>
+        private void BuildTicks()
+        {
+            for (int j = 0; j < XTicks; j++)
+            {
+                var label = new Label("");
+                label.AddToClassList("planner-tick");
+                label.pickingMode = PickingMode.Ignore;
+                label.style.width = XTickWidth;
+                float f = j / (float)(XTicks - 1);
+                if (j == 0)
+                {
+                    label.style.left = 0f;
+                    label.style.unityTextAlign = TextAnchor.UpperLeft;
+                }
+                else if (j == XTicks - 1)
+                {
+                    label.style.right = 0f;
+                    label.style.unityTextAlign = TextAnchor.UpperRight;
+                }
+                else
+                {
+                    label.style.left = new Length(f * 100f, LengthUnit.Percent);
+                    label.style.marginLeft = -XTickWidth * 0.5f;
+                    label.style.unityTextAlign = TextAnchor.UpperCenter;
+                }
+
+                xAxis.Add(label);
+                xTickLabels.Add(label);
+            }
+
+            for (int j = 0; j < YTicks; j++)
+            {
+                var label = new Label("");
+                label.AddToClassList("planner-tick");
+                label.AddToClassList("planner-tick--y");
+                label.pickingMode = PickingMode.Ignore;
+                label.style.height = YTickHeight;
+                float f = j / (float)(YTicks - 1);
+                if (j == 0) { label.style.bottom = 0f; }
+                else if (j == YTicks - 1) { label.style.top = 0f; }
+                else
+                {
+                    label.style.top = new Length((1f - f) * 100f, LengthUnit.Percent);
+                    label.style.marginTop = -YTickHeight * 0.5f;
+                }
+
+                yAxis.Add(label);
+                yTickLabels.Add(label);
+            }
+        }
+
+        /// <summary>The list of found windows: one row per window, the number matches the marker on the map.</summary>
+        private void BuildWindowsTable()
+        {
+            secWindows = Section();
+            var head = new VisualElement();
+            head.AddToClassList("planner-head-row");
+            var title = Head("Найденные окна");
+            title.AddToClassList("planner-h--inline");
+            head.Add(title);
+            lWinCount = new Label("");
+            lWinCount.AddToClassList("planner-tag");
+            head.Add(lWinCount);
+            secWindows.Add(head);
+            winHost = new VisualElement();
+            winHost.AddToClassList("pw");
+            secWindows.Add(winHost);
+        }
+
+        /// <summary>The selected window: the cost as one big number, the budget bar, then every figure of the route.</summary>
+        private void BuildSummary()
+        {
+            secSummary = Section();
+            secSummary.AddToClassList("planner-sec--div");
+            var head = new VisualElement();
+            head.AddToClassList("planner-head-row");
+            var title = Head("Выбранное окно");
+            title.AddToClassList("planner-h--inline");
+            head.Add(title);
+            lSelTag = new Label("");
+            lSelTag.AddToClassList("planner-tag");
+            head.Add(lSelTag);
+            secSummary.Add(head);
+
+            lNoSelection = new Label("");
+            lNoSelection.AddToClassList("planner-empty");
+            secSummary.Add(lNoSelection);
+
+            summaryBody = new VisualElement();
+            secSummary.Add(summaryBody);
+
+            var hero = new VisualElement();
+            hero.AddToClassList("planner-hero");
+            lHeroDv = new Label("—");
+            lHeroDv.AddToClassList("planner-hero-v");
+            hero.Add(lHeroDv);
+            var unit = new Label("м/с");
+            unit.AddToClassList("planner-hero-u");
+            hero.Add(unit);
+            summaryBody.Add(hero);
+            lHeroSub = new Label("");
+            lHeroSub.AddToClassList("planner-hero-sub");
+            summaryBody.Add(lHeroSub);
+
+            budgetTrack = new VisualElement();
+            budgetTrack.AddToClassList("planner-bar");
+            segA = new VisualElement();
+            segA.AddToClassList("planner-bar-a");
+            segB = new VisualElement();
+            segB.AddToClassList("planner-bar-b");
+            segC = new VisualElement();
+            segC.AddToClassList("planner-bar-c");
+            budgetTick = new VisualElement();
+            budgetTick.AddToClassList("planner-bar-tick");
+            budgetTrack.Add(segA);
+            budgetTrack.Add(segB);
+            budgetTrack.Add(segC);
+            budgetTrack.Add(budgetTick);
+            summaryBody.Add(budgetTrack);
+            lBudget = new Label("");
+            lBudget.AddToClassList("planner-budget");
+            summaryBody.Add(lBudget);
+            lBudgetParts = new Label("");
+            lBudgetParts.AddToClassList("planner-budget-parts");
+            summaryBody.Add(lBudgetParts);
+
+            kvHost = new VisualElement();
+            kvHost.AddToClassList("kvs");
+            summaryBody.Add(kvHost);
+
+            lFlags = new Label("");
+            lFlags.AddToClassList("planner-flags");
+            summaryBody.Add(lFlags);
+        }
+
+        private void BuildPlanSection()
+        {
+            secPlan = Section();
+            secPlan.AddToClassList("planner-sec--div");
+            secPlan.Add(Head("План манёвров"));
+            lPlanEmpty = new Label("");
+            lPlanEmpty.AddToClassList("planner-empty");
+            secPlan.Add(lPlanEmpty);
+
+            planBody = new VisualElement();
+            secPlan.Add(planBody);
+            planKv = new VisualElement();
+            planKv.AddToClassList("kvs");
+            planBody.Add(planKv);
+            var cap = new Label("Импульсы");
+            cap.AddToClassList("planner-caption");
+            cap.style.marginTop = 10f;
+            planBody.Add(cap);
+            impulseHost = new VisualElement();
+            impulseHost.AddToClassList("planner-impulses");
+            planBody.Add(impulseHost);
+            lPlanNote = new Label("");
+            lPlanNote.AddToClassList("planner-note");
+            planBody.Add(lPlanNote);
+        }
+
+        /// <summary>
+        /// Pinned under the three zones: what the planner is doing right now, and the commands. The primary highlight follows
+        /// the workflow: "Построить план" first, "В план" once a plan is ready.
         /// </summary>
         private void BuildFooter(VisualElement host)
         {
@@ -348,13 +688,13 @@ namespace Galilego.Tablet
             var row = new VisualElement();
             row.AddToClassList("planner-footer-row");
             bDraft = Btn("Построить план", DraftAction);
-            bDraft.AddToClassList("btn-primary");
             bDraft.AddToClassList("planner-main");
             bDraft.tooltip = "Уточнить выбранное окно в n-телесной физике";
             bCommit = Btn("В план", CommitAction);
-            bCommit.AddToClassList("btn-primary");
+            bCommit.AddToClassList("planner-commit");
             bCommit.tooltip = "Добавить импульсы планировщика в план манёвров";
             bRemove = Btn("Убрать", RemoveAction);
+            bRemove.AddToClassList("planner-remove");
             bRemove.tooltip = "Убрать манёвры планировщика из плана";
             row.Add(bDraft);
             row.Add(bCommit);
@@ -375,6 +715,14 @@ namespace Galilego.Tablet
             fEcc.SetValueWithoutNotify(ctl.Settings.CaptureEccentricity.ToString("0.###", CultureInfo.InvariantCulture));
             fSpan.SetValueWithoutNotify(ctl.Settings.SearchSpanDays.ToString("0.###", CultureInfo.InvariantCulture));
             fFlight.SetValueWithoutNotify(ctl.Settings.MaxFlightDays.ToString("0.###", CultureInfo.InvariantCulture));
+            UpdateUnits();
+        }
+
+        /// <summary>"0" in a search field means "pick automatically": the unit label says so instead of a lone zero.</summary>
+        private void UpdateUnits()
+        {
+            if (lSpanUnit != null) { lSpanUnit.text = ctl.Settings.SearchSpanDays > 0d ? "сут" : "авто"; }
+            if (lFlightUnit != null) { lFlightUnit.text = ctl.Settings.MaxFlightDays > 0d ? "сут" : "авто"; }
         }
 
         private void SetMode(PlannerMode mode)
@@ -392,8 +740,8 @@ namespace Galilego.Tablet
             choicesDirty = true;
             drawnWindows = -1;
             drawnSelected = -2;
-            drawnHeatSelected = -2;
             drawnGrid = null;
+            hoverI = -1;
             Touch();
         }
 
@@ -435,6 +783,7 @@ namespace Galilego.Tablet
                 }
 
                 bSearch.SetEnabled(true);
+                hoverI = -1;
                 Touch();
             }).ExecuteLater(30);
         }
@@ -494,6 +843,8 @@ namespace Galilego.Tablet
             PlannerSettings st = ctl.Settings;
             bool flyby = st.Mode == PlannerMode.Flyby;
             if (flyby) { st.UseCurrentOrbit = true; }
+            ArrangeSections(false);
+
             On(bTransfer, !flyby);
             On(bFlyby, flyby);
             On(bOrbitCur, st.UseCurrentOrbit);
@@ -507,8 +858,8 @@ namespace Galilego.Tablet
             lOrbitHint.style.display = flyby ? DisplayStyle.Flex : DisplayStyle.None;
             rowPark.style.display = st.UseCurrentOrbit ? DisplayStyle.None : DisplayStyle.Flex;
             rowEcc.style.display = st.Capture == CaptureKind.Elliptic ? DisplayStyle.Flex : DisplayStyle.None;
-            heatBox.style.display = flyby ? DisplayStyle.None : DisplayStyle.Flex;
-            heatAxes.style.display = flyby ? DisplayStyle.None : DisplayStyle.Flex;
+            secPlot.style.display = flyby ? DisplayStyle.None : DisplayStyle.Flex;
+            UpdateUnits();
 
             EnsureChoices();
             int from = ctl.World != null ? ctl.World.ShipBody() : -1;
@@ -516,6 +867,7 @@ namespace Galilego.Tablet
                 + (st.UseCurrentOrbit
                     ? ", текущая орбита"
                     : ", орбита " + st.ParkAltitudeKm.ToString("F0", CultureInfo.InvariantCulture) + " км");
+
             string status = ctl.Status ?? string.Empty;
             if (ctl.Busy)
             {
@@ -524,17 +876,18 @@ namespace Galilego.Tablet
             }
 
             lStatus.text = status;
-            lStatus.style.display = string.IsNullOrEmpty(lStatus.text) ? DisplayStyle.None : DisplayStyle.Flex;
-            lWindowsTitle.text = flyby
-                ? "Найденные маршруты с гравитационным манёвром"
-                : "Чем светлее клетка, тем меньше ΔV. Кресты — найденные окна, белый — выбранное.";
+            lStatus.style.display = string.IsNullOrEmpty(status) ? DisplayStyle.None : DisplayStyle.Flex;
+            bool failed = !ctl.Busy && ctl.Draft != null && !ctl.Draft.Valid;
+            lStatus.EnableInClassList("planner-status--warn", failed);
 
             bSearch.SetEnabled(!ctl.Busy);
             bDraft.text = ctl.Busy ? "Отменить расчёт" : "Построить план";
             bDraft.SetEnabled(ctl.Busy || ctl.Selected >= 0);
+            bool ready = ctl.CanCommit;
             bDraft.EnableInClassList("btn-danger", ctl.Busy);
-            bDraft.EnableInClassList("btn-primary", !ctl.Busy);
-            bCommit.SetEnabled(ctl.CanCommit);
+            bDraft.EnableInClassList("btn-primary", !ctl.Busy && !ready);
+            bCommit.SetEnabled(ready);
+            bCommit.EnableInClassList("btn-primary", ready);
             bRemove.SetEnabled(HasPlannerManeuvers());
 
             RebuildWindows();
@@ -595,76 +948,173 @@ namespace Galilego.Tablet
             ddVia.SetValueWithoutNotify(choiceVia >= 0 && ctl.World != null ? NavUi.BodyName(ctl.World.BodyName(choiceVia)) : "—");
         }
 
+        // ------------------------------------------------------------------------------------------------ windows table
+
+        private int BestWindow()
+        {
+            int best = -1;
+            double bestTotal = double.MaxValue;
+            bool flyby = ctl.Settings.Mode == PlannerMode.Flyby;
+            for (int pass = 0; pass < 2 && best < 0; pass++)
+            {
+                for (int i = 0; i < ctl.WindowCount; i++)
+                {
+                    // flyby: prefer the windows the planet can actually bend; fall back to all of them
+                    if (flyby && pass == 0 && !ctl.FlybyWindows[i].Feasible) { continue; }
+                    double total = flyby ? ctl.FlybyWindows[i].Total : ctl.Windows[i].Total;
+                    if (total < bestTotal) { bestTotal = total; best = i; }
+                }
+            }
+
+            return best;
+        }
+
         private void RebuildWindows()
         {
             int count = ctl.WindowCount;
             bool flyby = ctl.Settings.Mode == PlannerMode.Flyby;
             int token = ctl.WindowsVersion;
-            if (drawnWindows == count && drawnSelected == ctl.Selected && drawnWindowsVersion == token) { return; }
+            if (drawnWindows == count && drawnSelected == ctl.Selected && drawnWindowsVersion == token && drawnFlyby == flyby) { return; }
             drawnWindows = count;
             drawnSelected = ctl.Selected;
             drawnWindowsVersion = token;
-            windowList.Clear();
+            drawnFlyby = flyby;
+            winHost.Clear();
+            lWinCount.text = count > 0 ? "найдено: " + count.ToString(CultureInfo.InvariantCulture) : string.Empty;
             if (count == 0)
             {
-                var empty = new Label(flyby ? "Маршрутов нет" : "Окон нет");
+                var empty = new Label(flyby
+                    ? "Маршрутов нет. Выберите тело для манёвра и нажмите «Найти окна»."
+                    : "Окон нет. Нажмите «Найти окна».");
                 empty.AddToClassList("planner-empty");
-                windowList.Add(empty);
+                winHost.Add(empty);
                 return;
             }
+
+            IPlannerWorld w = ctl.World;
+            double now = w != null ? w.UniverseNow : 0d;
+            int best = BestWindow();
+
+            // header
+            var head = new VisualElement();
+            head.AddToClassList("pw-row");
+            head.AddToClassList("pw-head");
+            head.Add(Cell("№", "pw-n"));
+            head.Add(Cell("Отлёт", "pw-c"));
+            if (flyby)
+            {
+                head.Add(Cell("Пролёт", "pw-c"));
+                head.Add(Cell("Прилёт", "pw-c"));
+            }
+            else
+            {
+                head.Add(Cell("Полёт", "pw-c"));
+            }
+
+            head.Add(Cell("ΔV, м/с", "pw-dv"));
+            if (flyby) { head.Add(Cell(string.Empty, "pw-flag")); }
+            winHost.Add(head);
 
             for (int i = 0; i < count; i++)
             {
                 int index = i;
-                Button b = Btn(WindowText(i, flyby), () =>
+                var row = new Button(() => { ctl.Select(index); Touch(); });
+                row.AddToClassList("btn");
+                row.AddToClassList("pw-row");
+                row.EnableInClassList("btn--on", i == ctl.Selected);
+                row.RegisterCallback<PointerEnterEvent>(_ => EmphasizeMark(index, true));
+                row.RegisterCallback<PointerLeaveEvent>(_ => EmphasizeMark(index, false));
+
+                var num = Cell((i + 1).ToString(CultureInfo.InvariantCulture), "planner-mk");
+                num.AddToClassList("planner-mk--inline");
+                num.EnableInClassList("planner-mk--sel", i == ctl.Selected);
+                row.Add(num);
+
+                double total;
+                if (flyby)
                 {
-                    ctl.Select(index);
-                    Touch();
-                });
-                b.AddToClassList("planner-window");
-                b.EnableInClassList("btn--on", i == ctl.Selected);
-                windowList.Add(b);
+                    FlybySolution s = ctl.FlybyWindows[i];
+                    total = s.Total;
+                    row.Add(Cell(DayOf(s.T0), "pw-c"));
+                    row.Add(Cell(DayOf(s.T1), "pw-c"));
+                    row.Add(Cell(DayOf(s.T2), "pw-c"));
+                    row.tooltip = "Отлёт через " + Days(s.T0 - now) + ", прилёт через " + Days(s.T2 - now);
+                }
+                else
+                {
+                    TransferSolution s = ctl.Windows[i];
+                    total = s.Total;
+                    row.Add(Cell(DayOf(s.T0), "pw-c"));
+                    row.Add(Cell(Days(s.Tof), "pw-c"));
+                    row.tooltip = "Отлёт через " + Days(s.T0 - now) + ", прилёт " + DayOf(s.T1);
+                }
+
+                Label dv = Cell(DvNum(total), "pw-dv");
+                if (i == best) { dv.AddToClassList("pw-best"); }
+                row.Add(dv);
+                if (flyby)
+                {
+                    bool feasible = ctl.FlybyWindows[i].Feasible;
+                    Label flag = Cell(feasible ? string.Empty : "недобор", "pw-flag");
+                    if (!feasible) { flag.AddToClassList("pw-flag--warn"); }
+                    row.Add(flag);
+                }
+
+                winHost.Add(row);
             }
         }
 
-        private string WindowText(int i, bool flyby)
+        private static Label Cell(string text, string cls)
         {
-            IPlannerWorld w = ctl.World;
-            if (w == null) { return (i + 1).ToString(CultureInfo.InvariantCulture); }
-            double now = w.UniverseNow;
-            if (flyby)
-            {
-                FlybySolution s = ctl.FlybyWindows[i];
-                return (i + 1).ToString(CultureInfo.InvariantCulture)
-                    + ". Отлёт через " + Days(s.T0 - now)
-                    + ", прилёт через " + Days(s.T2 - now)
-                    + "\nΔV " + Dv(s.Total) + (s.Feasible ? "" : ", недобор поворота");
-            }
-
-            TransferSolution t = ctl.Windows[i];
-            return (i + 1).ToString(CultureInfo.InvariantCulture)
-                + ". Старт через " + Days(t.T0 - now)
-                + ", полёт " + Days(t.Tof)
-                + "\nΔV " + Dv(t.Total);
+            var label = new Label(text);
+            label.AddToClassList(cls);
+            label.pickingMode = PickingMode.Ignore;
+            return label;
         }
+
+        // ------------------------------------------------------------------------------------------------ the map
 
         private void DrawHeat()
         {
             PorkchopGrid g = ctl.Grid;
-            if (g == null || ctl.Settings.Mode != PlannerMode.Transfer)
+            bool has = g != null && ctl.Settings.Mode == PlannerMode.Transfer && g.NDep > 0 && g.NTof > 0;
+            lHeatEmpty.style.display = has ? DisplayStyle.None : DisplayStyle.Flex;
+            lHeatEmpty.text = ctl.Busy || g != null
+                ? "Нет данных"
+                : "Карты пока нет.\nВыберите маршрут слева и нажмите «Найти окна».";
+            legendRow.style.display = has ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!has)
             {
                 heat.image = null;
-                lHeatEmpty.style.display = DisplayStyle.Flex;
-                lHeatEmpty.text = "Нет данных — нажмите «Найти окна»";
+                overlay.SetGrid(0, 0);
+                overlay.SetSelected(false, Vector2.zero);
                 drawnGrid = null;
+                ClearMarks();
+                SetTicks(null);
+                UpdateReadout();
                 return;
             }
 
-            lHeatEmpty.style.display = DisplayStyle.None;
-            if (ReferenceEquals(g, drawnGrid) && drawnHeatSelected == ctl.Selected) { return; }
-            drawnGrid = g;
-            drawnHeatSelected = ctl.Selected;
+            double budget = shipDvAvailable != null ? shipDvAvailable() : double.NaN;
+            bool sameBudget = (double.IsNaN(budget) && double.IsNaN(drawnBudget)) || Math.Abs(budget - drawnBudget) < 1d;
+            bool sameGrid = ReferenceEquals(g, drawnGrid);
+            if (!sameGrid || !sameBudget)
+            {
+                PaintTexture(g, budget);
+                drawnGrid = g;
+                drawnBudget = budget;
+                overlay.SetGrid(g.NDep, g.NTof);
+                SetTicks(g);
+                hoverI = -1;
+            }
 
+            // markers follow the windows and the selection; they are cheap (at most ~6 labels)
+            RebuildMarks(g, !sameGrid);
+            UpdateReadout();
+        }
+
+        private void PaintTexture(PorkchopGrid g, double budget)
+        {
             if (tex == null || tex.width != g.NDep || tex.height != g.NTof)
             {
                 if (tex != null)
@@ -680,15 +1130,16 @@ namespace Galilego.Tablet
                 };
             }
 
-            float best = float.MaxValue;
+            float best = float.PositiveInfinity;   // finite MaxValue would defeat the IsFinite guard below on an all-NaN grid
             foreach (float v in g.Total)
             {
                 if (!float.IsNaN(v) && v < best) { best = v; }
             }
 
             if (!float.IsFinite(best)) { best = 0f; }
-            float cap = best * 1.8f + 1000f;
-            double budget = shipDvAvailable != null ? shipDvAvailable() : double.NaN;
+            float cap = (best * 1.8f) + 1000f;
+            gridBest = best;
+            bool anyOver = false;
             var pixels = new Color32[g.NDep * g.NTof];
             for (int i = 0; i < g.NDep; i++)
             {
@@ -704,51 +1155,200 @@ namespace Galilego.Tablet
                     {
                         float t = Mathf.Clamp01((v - best) / Mathf.Max(1f, cap - best));
                         c = NavTheme.Heat(Mathf.Pow(t, 0.6f));   // best window = brightest, one hue
-                        if (!double.IsNaN(budget) && v > budget && ((i + k) & 1) == 0) { c = NavTheme.WarnDim; }
+                        if (!double.IsNaN(budget) && v > budget)
+                        {
+                            // "more than the tank holds": the same colour, muted into the background (readable as a ramp, reads as unavailable)
+                            anyOver = true;
+                            c = Color32.Lerp(c, NavTheme.Bg, 0.62f);
+                        }
                     }
 
                     pixels[(k * g.NDep) + i] = c;
                 }
             }
 
-            for (int w = 0; w < ctl.Windows.Count; w++)
-            {
-                TransferSolution s = ctl.Windows[w];
-                int i = (int)Math.Round((s.T0 - g.T0Start) / g.StepS);
-                int k = (int)Math.Round((s.Tof / g.StepS) - g.KMin);
-                Color32 mark = w == ctl.Selected ? NavTheme.Bright : NavTheme.Warn;
-                for (int d = -2; d <= 2; d++)
-                {
-                    Put(pixels, g, i + d, k, mark);
-                    Put(pixels, g, i, k + d, mark);
-                }
-            }
-
             tex.SetPixels32(pixels);
             tex.Apply(false);
             heat.image = tex;
+            lLegendMin.text = DvNum(best);
+            lLegendMax.text = DvNum(cap) + "+ м/с";
+            legendOver.style.display = anyOver ? DisplayStyle.Flex : DisplayStyle.None;
         }
 
-        private static void Put(Color32[] pixels, PorkchopGrid g, int i, int k, Color32 c)
+        private void SetTicks(PorkchopGrid g)
         {
-            if (i >= 0 && i < g.NDep && k >= 0 && k < g.NTof) { pixels[(k * g.NDep) + i] = c; }
+            for (int j = 0; j < xTickLabels.Count; j++)
+            {
+                if (g == null) { xTickLabels[j].text = string.Empty; continue; }
+                double f = j / (double)(XTicks - 1);
+                xTickLabels[j].text = DayShort(g.T0Start + (((f * g.NDep) - 0.5d) * g.StepS));   // cell i is centred on its own sample time
+            }
+
+            for (int j = 0; j < yTickLabels.Count; j++)
+            {
+                if (g == null) { yTickLabels[j].text = string.Empty; continue; }
+                double f = j / (double)(YTicks - 1);
+                double tof = (g.KMin + (f * g.NTof) - 0.5d) * g.StepS;
+                yTickLabels[j].text = Math.Round(tof / 86400d).ToString("0", CultureInfo.InvariantCulture) + " сут";
+            }
         }
 
-        private void OnHeatClick(PointerDownEvent e)
+        private void ClearMarks()
         {
+            plotMarks.Clear();
+            markLabels.Clear();
+        }
+
+        private void RebuildMarks(PorkchopGrid g, bool gridChanged)
+        {
+            int count = ctl.Windows.Count;
+            bool rebuild = gridChanged || markLabels.Count != count;
+            if (!rebuild)
+            {
+                // the same markers: only the selected one changes
+                for (int i = 0; i < markLabels.Count; i++)
+                {
+                    markLabels[i].EnableInClassList("planner-mk--sel", i == ctl.Selected);
+                }
+            }
+            else
+            {
+                ClearMarks();
+                for (int i = 0; i < count; i++)
+                {
+                    int index = i;
+                    Vector2 cell = WindowCell(g, ctl.Windows[i]);
+                    var badge = new Label((i + 1).ToString(CultureInfo.InvariantCulture));
+                    badge.AddToClassList("planner-mk");
+                    badge.EnableInClassList("planner-mk--sel", i == ctl.Selected);
+                    badge.style.left = new Length(cell.x / g.NDep * 100f, LengthUnit.Percent);
+                    badge.style.top = new Length((1f - (cell.y / g.NTof)) * 100f, LengthUnit.Percent);
+                    badge.tooltip = "Окно " + (i + 1).ToString(CultureInfo.InvariantCulture);
+                    badge.RegisterCallback<PointerDownEvent>(e =>
+                    {
+                        if (e.button != 0) { return; }
+                        ctl.Select(index);
+                        Touch();
+                        e.StopPropagation();
+                    });
+                    plotMarks.Add(badge);
+                    markLabels.Add(badge);
+                }
+            }
+
+            if (ctl.Selected >= 0 && ctl.Selected < count)
+            {
+                overlay.SetSelected(true, WindowCell(g, ctl.Windows[ctl.Selected]));
+            }
+            else
+            {
+                overlay.SetSelected(false, Vector2.zero);
+            }
+        }
+
+        /// <summary>The cell centre (in grid units) a found window sits in.</summary>
+        private static Vector2 WindowCell(PorkchopGrid g, TransferSolution s)
+        {
+            int i = (int)Math.Round((s.T0 - g.T0Start) / g.StepS);
+            int k = (int)Math.Round((s.Tof / g.StepS) - g.KMin);
+            i = Mathf.Clamp(i, 0, g.NDep - 1);
+            k = Mathf.Clamp(k, 0, g.NTof - 1);
+            return new Vector2(i + 0.5f, k + 0.5f);
+        }
+
+        private void EmphasizeMark(int index, bool on)
+        {
+            if (index >= 0 && index < markLabels.Count) { markLabels[index].EnableInClassList("planner-mk--hover", on); }
+        }
+
+        private bool TryCell(Vector2 panelPoint, PorkchopGrid g, out int i, out int k)
+        {
+            i = k = 0;
+            Rect r = heat.contentRect;
+            if (r.width < 1f || r.height < 1f) { return false; }
+            Vector2 p = heat.WorldToLocal(panelPoint);
+            float fx = p.x / r.width;
+            float fy = 1f - (p.y / r.height);
+            if (fx < 0f || fx > 1f || fy < 0f || fy > 1f) { return false; }
+            i = Mathf.Clamp((int)(fx * g.NDep), 0, g.NDep - 1);
+            k = Mathf.Clamp((int)(fy * g.NTof), 0, g.NTof - 1);
+            return true;
+        }
+
+        private void OnPlotMove(PointerMoveEvent e)
+        {
+            PorkchopGrid g = ctl.Grid;
+            if (g == null || ctl.Settings.Mode != PlannerMode.Transfer) { return; }
+            int i, k;
+            if (!TryCell(e.position, g, out i, out k)) { ClearHover(); return; }
+            if (i == hoverI && k == hoverK) { return; }
+            hoverI = i;
+            hoverK = k;
+            overlay.SetHover(true, i, k);
+            UpdateReadout();
+        }
+
+        private void ClearHover()
+        {
+            if (hoverI < 0) { return; }
+            hoverI = -1;
+            hoverK = -1;
+            overlay.SetHover(false, 0, 0);
+            UpdateReadout();
+        }
+
+        /// <summary>The line above the map: the numbers of the cell under the pointer, or what the map can do.</summary>
+        private void UpdateReadout()
+        {
+            PorkchopGrid g = ctl.Grid;
+            bool hint = hoverI < 0 || g == null || ctl.Settings.Mode != PlannerMode.Transfer;
+            lReadout.EnableInClassList("planner-readout--hint", hint);
+            if (g == null || ctl.Settings.Mode != PlannerMode.Transfer || g.NDep <= 0)
+            {
+                lReadout.text = string.Empty;
+                return;
+            }
+
+            if (hoverI < 0 || hoverI >= g.NDep || hoverK < 0 || hoverK >= g.NTof)
+            {
+                lReadout.text = ctl.WindowCount > 0
+                    ? "Наведите — ΔV в точке · клик — выбрать окно"
+                    : string.Empty;
+                return;
+            }
+
+            float v = g.Total[(hoverI * g.NTof) + hoverK];
+            double depart = g.T0Start + (hoverI * g.StepS);
+            double tof = (g.KMin + hoverK) * g.StepS;
+            string head = DayShort(depart) + " · полёт " + Days(tof) + " · ";
+            if (float.IsNaN(v))
+            {
+                lReadout.text = head + "решения нет";
+                return;
+            }
+
+            string delta = float.IsFinite(gridBest) && v - gridBest >= 1f ? " (+" + DvNum(v - gridBest) + ")" : string.Empty;
+            lReadout.text = head + "ΔV " + Dv(v) + delta;
+        }
+
+        /// <summary>A click on the map takes the nearest found window: the planner can only build a plan for those.</summary>
+        private void OnPlotDown(PointerDownEvent e)
+        {
+            if (e.button != 0) { return; }
             PorkchopGrid g = ctl.Grid;
             if (g == null || ctl.Settings.Mode != PlannerMode.Transfer || ctl.Windows.Count == 0) { return; }
             Rect r = heat.contentRect;
             if (r.width < 1f || r.height < 1f) { return; }
-            double gi = e.localPosition.x / r.width * g.NDep;
-            double gk = (1d - (e.localPosition.y / r.height)) * g.NTof;
+            Vector2 p = heat.WorldToLocal(e.position);
+            double gi = p.x / r.width * g.NDep;
+            double gk = (1d - (p.y / r.height)) * g.NTof;
             int best = -1;
             double bestD = double.MaxValue;
             for (int i = 0; i < ctl.Windows.Count; i++)
             {
                 TransferSolution w = ctl.Windows[i];
-                double wi = (w.T0 - g.T0Start) / g.StepS;
-                double wk = (w.Tof / g.StepS) - g.KMin;
+                double wi = ((w.T0 - g.T0Start) / g.StepS) + 0.5d;   // cell centres, like the markers and the overlay
+                double wk = (w.Tof / g.StepS) - g.KMin + 0.5d;
                 double d = ((wi - gi) * (wi - gi)) + ((wk - gk) * (wk - gk));
                 if (d < bestD) { bestD = d; best = i; }
             }
@@ -760,37 +1360,70 @@ namespace Galilego.Tablet
             }
         }
 
+        // ------------------------------------------------------------------------------------------------ selected window and plan
+
         private void ShowSelected()
         {
-            lSelected.text = "";
-            lFlags.text = "";
-            lFlags.style.display = DisplayStyle.None;
-            lDvTotal.text = "—";
-            lDvPatched.text = "—";
-            lDvMiss.text = "—";
-            lPlanState.text = "—";
-            lPlanState.EnableInClassList("planner-warn", false);
-            impulseList.Clear();
-            lPlanNote.text = "";
-            if (ctl.Selected < 0 || ctl.Selected >= ctl.WindowCount || ctl.World == null) { return; }
+            int sel = ctl.Selected;
+            bool has = sel >= 0 && sel < ctl.WindowCount && ctl.World != null;
+            PlanDraft d = ctl.Draft;
 
-            var sb = new StringBuilder();
-            double now = ctl.World.UniverseNow;
-            var flags = new StringBuilder();
+            // The details are rebuilt only when what they show changed (a busy n-body run bumps the version every frame).
+            // The time bucket keeps "через N сут" honest while the game clock runs.
+            int state = d == null ? 0 : (d.Valid ? 2 + (d.Refined ? 1 : 0) + (d.Preliminary ? 2 : 0) : 1);
+            double budgetNow = CurrentBudget();
+            int key = HashCode.Combine(has ? sel : -1, ctl.WindowsVersion, state, d != null ? d.Impulses.Count : -1,
+                d != null ? d.TotalDv : 0d, double.IsFinite(budgetNow) ? (int)budgetNow : -1, TimeBucket(), (int)ctl.Settings.Mode);
+            if (detailsDrawn && key == drawnDetails) { return; }
+            detailsDrawn = true;
+            drawnDetails = key;
+
+            lNoSelection.style.display = has ? DisplayStyle.None : DisplayStyle.Flex;
+            summaryBody.style.display = has ? DisplayStyle.Flex : DisplayStyle.None;
+            lSelTag.text = has ? "№ " + (sel + 1).ToString(CultureInfo.InvariantCulture) + (sel == BestWindow() ? " · лучшее" : string.Empty) : string.Empty;
+            kvHost.Clear();
+            planKv.Clear();
+            impulseHost.Clear();
+            lFlags.text = string.Empty;
+            lFlags.style.display = DisplayStyle.None;
+            lPlanNote.text = string.Empty;
+
+            if (!has)
+            {
+                lNoSelection.text = ctl.WindowCount == 0
+                    ? "Сначала найдите окна — здесь появится стоимость выбранного окна и его параметры."
+                    : "Выберите окно в списке или на карте.";
+                lPlanEmpty.style.display = DisplayStyle.Flex;
+                lPlanEmpty.text = "Появится после выбора окна и расчёта.";
+                planBody.style.display = DisplayStyle.None;
+                return;
+            }
+
+            IPlannerWorld w = ctl.World;
+            double now = w.UniverseNow;
             bool flyby = ctl.Settings.Mode == PlannerMode.Flyby;
+            var flags = new StringBuilder();
+            double dep, mid = 0d, arr, total;
+            string viaName = ctl.Settings.Via >= 0 && ctl.Settings.Via < w.BodyCount ? NavUi.BodyName(w.BodyName(ctl.Settings.Via)) : "гиганта";
+
             if (flyby)
             {
-                FlybySolution s = ctl.FlybyWindows[ctl.Selected];
-                double alt = s.Flyby.PeriapsisRadius - ctl.World.Radius(ctl.Settings.Via);
-                sb.AppendLine("Отлёт через " + Days(s.T0 - now) + ", пролёт через " + Days(s.T1 - now) + ", прилёт через " + Days(s.T2 - now));
-                sb.AppendLine("Пролёт: высота " + Dist(alt) + ", поворот " + (s.Flyby.TurnNeeded * 180d / Math.PI).ToString("F1", CultureInfo.InvariantCulture)
-                    + "° (макс. " + (s.Flyby.TurnMax * 180d / Math.PI).ToString("F1", CultureInfo.InvariantCulture) + "°)");
-                sb.AppendLine(s.Trailing ? "Проход позади планеты: разгон" : "Проход впереди планеты: торможение");
-                sb.AppendLine("v∞ вход/выход " + (s.VInfIn.Magnitude / 1000d).ToString("F2", CultureInfo.InvariantCulture)
-                    + " / " + (s.VInfOut.Magnitude / 1000d).ToString("F2", CultureInfo.InvariantCulture)
-                    + " км/с; " + (s.Flyby.PoweredDv > 1e-3d ? "Δv∞ (с импульсом) " : "Δv∞ (даром) ")
-                    + Dv(s.FreeVelocityChange));
-                sb.Append("ΔV: отлёт " + Dv(s.DepDv) + ", у гиганта " + Dv(s.Flyby.PoweredDv) + ", захват " + Dv(s.ArrDv) + ", итого " + Dv(s.Total));
+                FlybySolution s = ctl.FlybyWindows[sel];
+                double alt = s.Flyby.PeriapsisRadius - w.Radius(ctl.Settings.Via);
+                dep = s.DepDv;
+                mid = s.Flyby.PoweredDv;
+                arr = s.ArrDv;
+                total = s.Total;
+                Kv(kvHost, "Отлёт", DateTimeOf(s.T0) + "\n" + "через " + Days(s.T0 - now));
+                Kv(kvHost, "Пролёт, " + viaName, DateTimeOf(s.T1) + "\n" + "через " + Days(s.T1 - now));
+                Kv(kvHost, "Прилёт", DateTimeOf(s.T2) + "\n" + "через " + Days(s.T2 - now));
+                Kv(kvHost, "Высота пролёта", Dist(alt));
+                Kv(kvHost, "Поворот", (s.Flyby.TurnNeeded * 180d / Math.PI).ToString("F1", CultureInfo.InvariantCulture) + "° из "
+                    + (s.Flyby.TurnMax * 180d / Math.PI).ToString("F1", CultureInfo.InvariantCulture) + "°", false, !s.Feasible);
+                Kv(kvHost, "Проход", s.Trailing ? "позади планеты: разгон" : "впереди планеты: торможение");
+                Kv(kvHost, "v∞ вход / выход", (s.VInfIn.Magnitude / 1000d).ToString("F2", CultureInfo.InvariantCulture)
+                    + " / " + (s.VInfOut.Magnitude / 1000d).ToString("F2", CultureInfo.InvariantCulture) + " км/с");
+                Kv(kvHost, s.Flyby.PoweredDv > 1e-3d ? "Δv∞ с импульсом" : "Δv∞ даром", Dv(s.FreeVelocityChange));
                 if (!s.Feasible)
                 {
                     flags.AppendLine("Планета не повернёт так сильно: недобор " + Dv(s.Flyby.DeficitDv) + " — выберите другое окно.");
@@ -798,26 +1431,46 @@ namespace Galilego.Tablet
             }
             else
             {
-                TransferSolution s = ctl.Windows[ctl.Selected];
-                sb.AppendLine("Отлёт через " + Days(s.T0 - now) + ", полёт " + Days(s.Tof));
-                sb.AppendLine("Прилёт через " + Days(s.T1 - now));
-                sb.AppendLine("v∞ " + (s.VInfDep.Magnitude / 1000d).ToString("F2", CultureInfo.InvariantCulture) + " км/с");
-                sb.Append("ΔV: отлёт " + Dv(s.DepDv) + ", захват " + Dv(s.ArrDv) + ", итого " + Dv(s.Total));
+                TransferSolution s = ctl.Windows[sel];
+                dep = s.DepDv;
+                arr = s.ArrDv;
+                total = s.Total;
+                Kv(kvHost, "Отлёт", DateTimeOf(s.T0) + "\n" + "через " + Days(s.T0 - now));
+                Kv(kvHost, "Полёт", Days(s.Tof));
+                Kv(kvHost, "Прилёт", DateTimeOf(s.T1));
+                Kv(kvHost, "v∞ отлёта", (s.VInfDep.Magnitude / 1000d).ToString("F2", CultureInfo.InvariantCulture) + " км/с");
+                int best = BestWindow();
+                if (best >= 0 && best != sel)
+                {
+                    Kv(kvHost, "К лучшему окну", "+" + Dv(s.Total - ctl.Windows[best].Total));
+                }
             }
 
-            lSelected.text = sb.ToString();
-            PlanDraft d = ctl.Draft;
+            double available = CurrentBudget();
+            bool fromDraft = d != null && d.Valid;
+            double shown = fromDraft ? d.TotalDv : total;
+            SetBudget(shown, fromDraft ? shown : dep, fromDraft ? 0d : mid, fromDraft ? 0d : arr, available, fromDraft, flyby, viaName);
+            if (!fromDraft && !double.IsNaN(available) && shown > available)
+            {
+                flags.AppendLine("Не хватает топлива: нужно " + Dv(shown) + ", есть " + Dv(available) + ".");
+            }
+
+            // the plan block
             if (d == null)
             {
-                lPlanNote.text = "План ещё не построен. Выберите окно и нажмите «Построить план».";
+                lPlanEmpty.style.display = DisplayStyle.Flex;
+                lPlanEmpty.text = "План ещё не построен. Выберите окно и нажмите «Построить план».";
+                planBody.style.display = DisplayStyle.None;
             }
             else
             {
-                lDvTotal.text = Dv(d.TotalDv);
-                lDvPatched.text = Dv(d.PatchedDv);
-                lDvMiss.text = Dist(d.MissBeforeM) + " → " + Dist(d.MissAfterM);
-                lPlanState.text = d.Refined ? (d.Preliminary ? "Ориентировочно" : "N-тела") : "Патч-коники";
-                lPlanState.EnableInClassList("planner-warn", !d.Refined || d.Preliminary);
+                lPlanEmpty.style.display = DisplayStyle.None;
+                planBody.style.display = DisplayStyle.Flex;
+                Kv(planKv, "Итого ΔV", Dv(d.TotalDv), true);
+                Kv(planKv, "Патч-коники", Dv(d.PatchedDv));
+                Kv(planKv, "Промах", Dist(d.MissBeforeM) + " → " + Dist(d.MissAfterM));
+                Kv(planKv, "Состояние", d.Refined ? (d.Preliminary ? "Ориентировочно" : "N-тела") : "Патч-коники", false, !d.Refined || d.Preliminary);
+
                 if (d.PlanePenaltyDv > 5d)
                 {
                     flags.AppendLine("Орбита не согласована с окном: +" + Dv(d.PlanePenaltyDv) + " к идеалу (плоскость/фаза).");
@@ -828,31 +1481,92 @@ namespace Galilego.Tablet
                     flags.AppendLine("Ориентировочно: окно далеко — пересчитайте за 3 сут до отлёта.");
                 }
 
-                double available = shipDvAvailable != null ? shipDvAvailable() : double.NaN;
                 if (!double.IsNaN(available) && d.TotalDv > available)
                 {
                     flags.AppendLine("Не хватает топлива: нужно " + Dv(d.TotalDv) + ", есть " + Dv(available) + ".");
                 }
 
                 lPlanNote.text = d.Note;
+                int n = 0;
                 foreach (PlannedImpulse impulse in d.Impulses)
                 {
+                    n++;
                     var row = new VisualElement();
-                    row.AddToClassList("planner-impulse");
-                    var role = new Label(impulse.Label);
-                    role.AddToClassList("planner-impulse-role");
-                    row.Add(role);
-                    var meta = new Label("Через " + Days(impulse.Time - now)
-                        + ", " + Dv(impulse.DvWorld.Magnitude)
-                        + ", СК " + (impulse.FrameBody >= 0 && impulse.FrameBody < ctl.World.BodyCount ? NavUi.BodyName(ctl.World.BodyName(impulse.FrameBody)) : "—"));
-                    meta.AddToClassList("planner-impulse-meta");
-                    row.Add(meta);
-                    impulseList.Add(row);
+                    row.AddToClassList("pi");
+                    var head = new VisualElement();
+                    head.AddToClassList("pi-head");
+                    var num = Cell(n.ToString(CultureInfo.InvariantCulture), "planner-mk");
+                    num.AddToClassList("planner-mk--inline");
+                    head.Add(num);
+                    head.Add(Cell(impulse.Label, "pi-role"));
+                    head.Add(Cell(Dv(impulse.DvWorld.Magnitude), "pi-dv"));
+                    row.Add(head);
+                    string frame = impulse.FrameBody >= 0 && impulse.FrameBody < w.BodyCount ? NavUi.BodyName(w.BodyName(impulse.FrameBody)) : "—";
+                    row.Add(Cell("через " + Days(impulse.Time - now) + " · " + DateTimeOf(impulse.Time) + " · СК " + frame, "pi-meta"));
+                    impulseHost.Add(row);
                 }
             }
 
-            lFlags.text = flags.ToString();
-            lFlags.style.display = flags.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+            string flagText = flags.ToString().TrimEnd('\r', '\n');
+            lFlags.text = flagText;
+            lFlags.style.display = flagText.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+        }
+
+        private double CurrentBudget()
+        {
+            return shipDvAvailable != null ? shipDvAvailable() : double.NaN;
+        }
+
+        /// <summary>
+        /// The cost as one bar: the parts (departure / gravity assist / capture) side by side, the ship's ΔV as the scale.
+        /// Over budget the bar turns red and a tick shows where the tank ends.
+        /// </summary>
+        private void SetBudget(double total, double a, double b, double c, double available, bool fromDraft, bool flyby, string viaName)
+        {
+            lHeroDv.text = DvNum(total);
+            lHeroSub.text = fromDraft ? "по расчёту плана в n-телах" : "оценка до расчёта плана";
+
+            bool known = !double.IsNaN(available) && available > 0d;
+            double scale = Math.Max(known ? available : 0d, total);
+            if (!(scale > 0d)) { scale = 1d; }
+            bool over = known && total > available + 0.5d;
+            budgetTrack.EnableInClassList("planner-bar--over", over);
+            segA.style.width = new Length((float)(Math.Max(0d, a) / scale * 100d), LengthUnit.Percent);
+            segB.style.width = new Length((float)(Math.Max(0d, b) / scale * 100d), LengthUnit.Percent);
+            segC.style.width = new Length((float)(Math.Max(0d, c) / scale * 100d), LengthUnit.Percent);
+            budgetTick.style.display = over ? DisplayStyle.Flex : DisplayStyle.None;
+            if (over) { budgetTick.style.left = new Length((float)(available / scale * 100d), LengthUnit.Percent); }
+
+            lBudget.EnableInClassList("planner-budget--over", over);
+            lBudget.EnableInClassList("planner-budget--tight", !over && known && total > available * 0.9d);
+            if (!known)
+            {
+                lBudget.text = "Запас ΔV аппарата неизвестен";
+            }
+            else if (over)
+            {
+                lBudget.text = "Не хватает " + Dv(total - available) + " (запас " + Dv(available) + ")";
+            }
+            else
+            {
+                string left = "останется " + Dv(available - total);
+                lBudget.text = (total > available * 0.9d ? "Почти весь запас " + Dv(available) + ": " : "Запас " + Dv(available) + ": ") + left;
+            }
+
+            if (fromDraft)
+            {
+                lBudgetParts.text = string.Empty;
+            }
+            else if (flyby)
+            {
+                lBudgetParts.text = "отлёт " + DvNum(a) + " · у " + viaName + " " + DvNum(b) + " · захват " + DvNum(c);
+            }
+            else
+            {
+                lBudgetParts.text = "отлёт " + DvNum(a) + " · захват " + DvNum(c);
+            }
+
+            lBudgetParts.style.display = string.IsNullOrEmpty(lBudgetParts.text) ? DisplayStyle.None : DisplayStyle.Flex;
         }
 
         private bool HasPlannerManeuvers()
@@ -870,14 +1584,22 @@ namespace Galilego.Tablet
 
         // ------------------------------------------------------------------------------------------------ small helpers
 
+        private static string DvNum(double ms)
+        {
+            if (!double.IsFinite(ms)) { return "—"; }
+            return Math.Abs(ms) < 100d ? ms.ToString("F1", CultureInfo.InvariantCulture) : ms.ToString("N0", Grouped);
+        }
+
         private static string Dv(double ms)
         {
-            return double.IsFinite(ms) ? ms.ToString("F1", CultureInfo.InvariantCulture) + " м/с" : "—";
+            return double.IsFinite(ms) ? DvNum(ms) + " м/с" : "—";
         }
 
         private static string Days(double s)
         {
-            return double.IsFinite(s) ? (s / 86400d).ToString("F1", CultureInfo.InvariantCulture) + " сут" : "—";
+            if (!double.IsFinite(s)) { return "—"; }
+            double days = s / 86400d;
+            return (Math.Abs(days) >= 100d ? days.ToString("F0", CultureInfo.InvariantCulture) : days.ToString("F1", CultureInfo.InvariantCulture)) + " сут";
         }
 
         private static string Dist(double m)
@@ -889,26 +1611,77 @@ namespace Galilego.Tablet
             return m.ToString("F0", CultureInfo.InvariantCulture) + " м";
         }
 
+        /// <summary>"dd.MM.yyyy"; the in-world calendar, or a dash when the tablet has none.</summary>
+        private string DayOf(double universeSeconds)
+        {
+            string full = dateText != null ? dateText(universeSeconds) : null;
+            if (string.IsNullOrEmpty(full)) { return "—"; }
+            return full.Length >= 10 ? full.Substring(0, 10) : full;
+        }
+
+        /// <summary>"dd.MM.yy" for the axis ticks.</summary>
+        private string DayShort(double universeSeconds)
+        {
+            string day = DayOf(universeSeconds);
+            return day.Length == 10 ? day.Substring(0, 6) + day.Substring(8) : day;
+        }
+
+        /// <summary>"dd.MM.yyyy HH:mm".</summary>
+        private string DateTimeOf(double universeSeconds)
+        {
+            string full = dateText != null ? dateText(universeSeconds) : null;
+            if (string.IsNullOrEmpty(full)) { return "—"; }
+            return full.Length >= 16 ? full.Substring(0, 16) : full;
+        }
+
         private static void On(Button b, bool on)
         {
             b.EnableInClassList("btn--on", on);
         }
 
-        /// <summary>A numbered step: the form reads top to bottom as a sequence, so the number says where you are.</summary>
-        private static VisualElement Card(int step, string title)
+        private static VisualElement Section()
         {
-            var card = new VisualElement();
-            card.AddToClassList("planner-card");
-            var head = new VisualElement();
-            head.AddToClassList("planner-card-head");
-            var num = new Label(step.ToString("D2", CultureInfo.InvariantCulture));
-            num.AddToClassList("planner-step");
-            head.Add(num);
-            var label = new Label(title);
-            label.AddToClassList("planner-card-title");
-            head.Add(label);
-            card.Add(head);
-            return card;
+            var section = new VisualElement();
+            section.AddToClassList("planner-sec");
+            return section;
+        }
+
+        private static VisualElement Column(string cls)
+        {
+            var column = new VisualElement();
+            column.AddToClassList("planner-col");
+            column.AddToClassList(cls);
+            return column;
+        }
+
+        private static ScrollView Scroll()
+        {
+            var scroll = new ScrollView(ScrollViewMode.Vertical);
+            scroll.AddToClassList("planner-scroll");
+            NavUi.KeepStyled(scroll);
+            return scroll;
+        }
+
+        private static Label Head(string text)
+        {
+            var label = new Label(text);
+            label.AddToClassList("planner-h");
+            return label;
+        }
+
+        private static void Kv(VisualElement host, string key, string value, bool strong = false, bool warn = false)
+        {
+            var row = new VisualElement();
+            row.AddToClassList("kv");
+            var k = new Label(key);
+            k.AddToClassList("kv-k");
+            var v = new Label(value);
+            v.AddToClassList("kv-v");
+            if (strong) { v.AddToClassList("kv-v--strong"); }
+            if (warn) { v.AddToClassList("kv-v--warn"); }
+            row.Add(k);
+            row.Add(v);
+            host.Add(row);
         }
 
         private static VisualElement Row()
@@ -923,20 +1696,6 @@ namespace Galilego.Tablet
             var label = new Label(text);
             label.AddToClassList("planner-label");
             return label;
-        }
-
-        private static Label Tile(VisualElement host, string caption)
-        {
-            var tile = new VisualElement();
-            tile.AddToClassList("planner-tile");
-            var cap = new Label(caption);
-            cap.AddToClassList("planner-tile-cap");
-            tile.Add(cap);
-            var value = new Label("—");
-            value.AddToClassList("planner-tile-val");
-            tile.Add(value);
-            host.Add(tile);
-            return value;
         }
 
         private static Button Btn(string text, Action action)
@@ -961,7 +1720,7 @@ namespace Galilego.Tablet
             return dd;
         }
 
-        private TextField Field(double initial, Action<double> set)
+        private TextField Field(double initial, Action<double> set, Action changed = null)
         {
             var field = new TextField { value = initial.ToString("0.###", CultureInfo.InvariantCulture) };
             field.AddToClassList("tf");
@@ -972,6 +1731,7 @@ namespace Galilego.Tablet
                     && double.IsFinite(v))
                 {
                     set(v);
+                    if (changed != null) { changed(); }
                 }
             });
             return field;

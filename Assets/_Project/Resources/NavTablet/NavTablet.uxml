@@ -3,12 +3,15 @@
     <Style src="NavTabletPlanner.uss" />
 
     <!--
-        Layout: full-bleed map + floating windows over the whole tablet screen.
+        Layout: full-bleed map + floating windows over the map well.
           stage = top bar / map / line-length bar (unchanged)
           side  = a full-screen overlay above the stage:
-                  windows (draggable, resizable) + the icon rail on the right edge
+                  windows (draggable, resizable, kept inside the map well: they never cover the
+                  top bar or the trail bar) + the icon rail on the right edge
         A rail key toggles its window; windows can all be open at once, are dragged by the
         title bar, resized from any edge/corner and keep their last position and size.
+        The title-bar button (or a double click on the bar) maximizes a window to the whole
+        workspace and restores it; the planner is meant to be used that way for long sessions.
         The map never loses width to a dock. There is no close key: the rail key is the
         open/close control.
         The planner content is added to #page-planner from NavTabletView (code-built form).
@@ -118,6 +121,9 @@
                             <ui:Label text="Тела" class="win-title" picking-mode="Ignore" />
                             <ui:Label text="Центр и системы координат" class="win-sub" picking-mode="Ignore" />
                         </ui:VisualElement>
+                        <ui:Button name="max-frames" class="win-btn">
+                            <nav:NavWinGlyph class="win-glyph" />
+                        </ui:Button>
                     </ui:VisualElement>
                     <ui:VisualElement name="page-frames" class="page">
                         <ui:Label name="frames-desc" class="help" text="Центр — что держать в середине карты. ИСК — система координат, в которой нарисованы орбиты: центр тела неподвижен, оси не вращаются. Квадрат слева показывает или прячет след тела." />
@@ -141,6 +147,9 @@
                             <ui:Label text="План полёта" class="win-title" picking-mode="Ignore" />
                             <ui:Label text="Манёвры и отжиги" class="win-sub" picking-mode="Ignore" />
                         </ui:VisualElement>
+                        <ui:Button name="max-plan" class="win-btn">
+                            <nav:NavWinGlyph class="win-glyph" />
+                        </ui:Button>
                     </ui:VisualElement>
                     <ui:VisualElement name="page-plan" class="page">
                         <ui:VisualElement class="stats">
@@ -183,8 +192,11 @@
                             <ui:Label text="Планировщик" class="win-title" picking-mode="Ignore" />
                             <ui:Label text="Поиск окон перелёта" class="win-sub" picking-mode="Ignore" />
                         </ui:VisualElement>
+                        <ui:Button name="max-planner" class="win-btn">
+                            <nav:NavWinGlyph class="win-glyph" />
+                        </ui:Button>
                     </ui:VisualElement>
-                    <ui:VisualElement name="page-planner" class="page" />
+                    <ui:VisualElement name="page-planner" class="page page--planner" />
                     <nav:NavResizeGrip class="win-resize" />
                 </ui:VisualElement>
 
