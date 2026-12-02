@@ -47,7 +47,7 @@ public static class PlayShowHullRingWindow
             return 2;
         }
 
-        var visual = part.Visual.Root.GetComponent<HullRingWindowVisual>();
+        var visual = part.Visual.Root.GetComponent<ProceduralHullRing>();
         Transform ring = part.Visual.Root.transform;
 
         GameObject shotGo = GameObject.Find(ShotCameraName);

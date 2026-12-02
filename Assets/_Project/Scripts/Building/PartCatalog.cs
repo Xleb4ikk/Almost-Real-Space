@@ -321,75 +321,167 @@ namespace Galilego.Building
                 return;
             }
 
+            // Satin aluminium skin.
             Material hull = CreateHullRingMaterial(
                 "HullRingHull", new Color(0.63f, 0.645f, 0.655f), 1f, 0.50f);
+
+            // The cavity is a service channel for wires and pipes: dark zinc-chromate
+            // primer, kept readable by a faint self-lit term instead of a black slot.
             Material primer = CreateHullRingMaterial(
-                "HullRingPrimer", new Color(0.10f, 0.28f, 0.12f), 0f, 0.22f);
-            // The cavity is deep and shadowed: a faint green self-lit term keeps
-            // the 96 mm recess readable instead of a black hole.
-            primer.SetColor("_EmissiveColor", new Color(0.010f, 0.030f, 0.012f));
+                "HullRingPrimer", new Color(0.12f, 0.26f, 0.14f), 0f, 0.22f);
+            primer.SetColor("_EmissiveColor", new Color(0.008f, 0.024f, 0.010f));
             primer.SetFloat("_EmissiveColorMode", 1f);
             primer.SetFloat("_EmissiveIntensity", 1f);
-            Material liner = CreateHullRingMaterial(
-                "HullRingLiner", new Color(0.50f, 0.48f, 0.42f), 0f, 0.25f, true);
-            // The liner sits inside a closed cavity and gets almost no direct
-            // light; a faint warm self-lit term keeps it readable as a sealed wall.
-            liner.SetColor("_EmissiveColor", new Color(0.025f, 0.023f, 0.018f));
-            liner.SetColor("_EmissiveColorLDR", new Color(0.025f, 0.023f, 0.018f));
+
+            // The sealed liner is the SAME paint as the hull lips (a smooth, monolithic
+            // wall): no cream panels, no frames. Double-sided: it is a concave surface.
+            Color linerColor = new Color(0.60f, 0.605f, 0.60f);
+            Material liner = CreateHullRingMaterial("HullRingLiner", linerColor, 0f, 0.30f, true);
+            liner.SetColor("_EmissiveColor", new Color(0.020f, 0.020f, 0.019f));
+            liner.SetColor("_EmissiveColorLDR", new Color(0.020f, 0.020f, 0.019f));
             liner.SetFloat("_EmissiveColorMode", 1f);
             liner.SetFloat("_EmissiveIntensity", 1f);
-            Material solder = CreateHullRingMaterial(
-                "HullRingSolder", new Color(0.16f, 0.13f, 0.11f), 1f, 0.45f, true);
+
+            // Weld bead: liner colour. ProceduralHullRing lights it up for a moment
+            // after the weld through a property block (_EmissiveColor), then it cools.
+            Material solder = CreateHullRingMaterial("HullRingWeld", linerColor, 0f, 0.30f, true);
+            solder.SetColor("_EmissiveColor", new Color(0.020f, 0.020f, 0.019f));
+            solder.SetColor("_EmissiveColorLDR", new Color(0.020f, 0.020f, 0.019f));
+            solder.SetFloat("_EmissiveColorMode", 1f);
+            solder.SetFloat("_EmissiveIntensity", 1f);
+
             Material steel = CreateHullRingMaterial(
                 "HullRingSteel", new Color(0.20f, 0.21f, 0.22f), 1f, 0.48f);
+
+            // Legacy status-band materials. The band is gone; kept so the registry and
+            // old probes still have something to point at.
             Material indicatorOpen = CreateHullRingMaterial(
                 "HullRingIndicatorOpen", new Color(0.055f, 0.42f, 0.10f), 0f, 0.30f);
-            indicatorOpen.SetColor("_EmissiveColor", new Color(0.020f, 0.110f, 0.030f));
-            indicatorOpen.SetFloat("_EmissiveColorMode", 1f);
-            indicatorOpen.SetFloat("_EmissiveIntensity", 1f);
             Material indicatorSealed = CreateHullRingMaterial(
                 "HullRingIndicatorSealed", new Color(0.72f, 0.36f, 0.055f), 0f, 0.30f);
-            indicatorSealed.SetColor("_EmissiveColor", new Color(0.130f, 0.050f, 0.005f));
-            indicatorSealed.SetFloat("_EmissiveColorMode", 1f);
-            indicatorSealed.SetFloat("_EmissiveIntensity", 1f);
             RegisterHullRingMaterials(hull, primer, liner, solder, steel, indicatorOpen, indicatorSealed);
 
-            // M-05W: the authored Blender materials, translated to the same HDRP family.
-            // Natural glazing: a cool green tint plus a clear coat that catches the
-            // sky. The coat supplies the sheen (and the grazing-angle brightening);
-            // the base stays dark so the pane reads as tinted glass instead of a
-            // milky film when the sunlit sky is behind it.
-            Material glass = CreateHullRingGlassMaterial(
-                "HullRingWindowGlass", new Color(0.38f, 0.58f, 0.56f), 0.24f);
+            // M-05W window unit.
+            Material glass = CreateHullRingGlassMaterial("HullRingWindowGlass");
             Material gasket = CreateHullRingMaterial(
                 "HullRingWindowGasket", new Color(0.012f, 0.012f, 0.013f), 0f, 0.28f);
             Material bracket = CreateHullRingMaterial(
-                "HullRingWindowBracket", new Color(0.40f, 0.41f, 0.42f), 1f, 0.64f);
+                "HullRingWindowFrame", new Color(0.34f, 0.35f, 0.37f), 1f, 0.58f);
             Material recess = CreateHullRingMaterial(
-                "HullRingWindowRecess", new Color(0.006f, 0.006f, 0.007f), 0f, 0.20f);
+                "HullRingWindowRecess", new Color(0.010f, 0.011f, 0.013f), 0f, 0.20f);
             Material stencil = CreateHullRingMaterial(
                 "HullRingWindowStencil", new Color(0.045f, 0.047f, 0.052f), 0f, 0.45f);
             RegisterHullRingWindowMaterials(glass, gasket, bracket, recess, stencil);
         }
 
         /// <summary>
-        /// HDRP transparent glass. Alpha blend, NOT transmission: HDRP's
-        /// transmission pass makes the pane disappear when it is viewed from
-        /// inside the ring (the player walks through the segment), so the
-        /// window read as an empty hole from the cabin side. Double-sided so
-        /// the same pane renders from outside and inside; the cool tint keeps
-        /// it reading as glass without turning it into a black plate.
+        /// HDRP transparent glass. Alpha blend, NOT transmission: HDRP's transmission
+        /// pass makes the pane vanish when it is viewed from inside the ring (the player
+        /// walks through the segment). Double-sided: one pane, both sides.
+        ///
+        /// The look is the same from outside and from inside (the old pane was green
+        /// from one side and blue from the other: it tinted whatever was behind it, and
+        /// behind it was the green cavity on one side and the sky on the other):
+        ///  * a neutral smoky blue-grey tint, low alpha;
+        ///  * a baked "sheen" texture: soft diagonal reflection bands and a slightly
+        ///    denser, teal edge, so the pane reads as glass even over a flat background;
+        ///  * smoothness 1 plus a clear coat for the real specular highlight;
+        ///  * _EnableBlendModePreserveSpecularLighting keeps the highlight at full
+        ///    strength where the pane is nearly clear.
         ///
         /// Render queue: the sky is a set of CAMERA-CENTRED proxy spheres, not a
         /// skybox. The atmosphere (3000 own / 3005 foreign), star field (3001),
         /// star discs (3003…3012) and clouds (3050) have their bounds centre on
         /// the camera, so in the same queue they sort as "closer" than the pane
-        /// and paint over it: from inside the cabin the window showed the world
-        /// with no glass at all. Glazing must be drawn after every one of them.
+        /// and paint over it. Glazing must be drawn after every one of them.
         /// </summary>
         private const int HullRingWindowGlassQueue = 3100;
 
-        private static Material CreateHullRingGlassMaterial(string name, Color tint, float alpha)
+        private static Texture2D hullRingGlassTexture;
+
+        /// <summary>
+        /// 256 x 256 glass sheen: base smoky tint with a diagonal reflection and a
+        /// teal edge. u, v are 0..1 over the pane (the mesh writes them that way).
+        /// </summary>
+        private static Texture2D CreateHullRingGlassTexture()
+        {
+            if (hullRingGlassTexture != null)
+            {
+                return hullRingGlassTexture;
+            }
+
+            const int Size = 256;
+            var tex = new Texture2D(Size, Size, TextureFormat.RGBA32, true, false)
+            {
+                name = "HullRingGlassSheen",
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+                anisoLevel = 4,
+                hideFlags = HideFlags.DontSave,
+            };
+
+            var pixels = new Color32[Size * Size];
+            for (int y = 0; y < Size; y++)
+            {
+                float v = (y + 0.5f) / Size;
+                for (int x = 0; x < Size; x++)
+                {
+                    float u = (x + 0.5f) / Size;
+
+                    // Base: smoky blue-grey, nearly clear.
+                    float r = 0.16f;
+                    float g = 0.23f;
+                    float b = 0.29f;
+                    float a = 0.17f;
+
+                    // Reflection bands: a wide soft one, a thin bright one, a faint wide one.
+                    float s = (u * 0.82f) + (v * 0.57f);
+                    float sheen = (0.85f * Band(s, 0.34f, 0.060f))
+                        + (0.55f * Band(s, 0.455f, 0.014f))
+                        + (0.30f * Band(s, 0.63f, 0.110f));
+                    sheen *= Mathf.Lerp(0.55f, 1f, v);        // sky is brighter at the top
+                    r = Mathf.Lerp(r, 0.88f, sheen);
+                    g = Mathf.Lerp(g, 0.94f, sheen);
+                    b = Mathf.Lerp(b, 1.00f, sheen);
+                    a += 0.26f * sheen;
+
+                    // Edge of the sheet: thicker glass looks denser and a little green.
+                    float edge = Mathf.Min(Mathf.Min(u, 1f - u), Mathf.Min(v, 1f - v));
+                    float rim = 1f - Mathf.Clamp01(edge / 0.06f);
+                    rim *= rim;
+                    r = Mathf.Lerp(r, 0.10f, rim * 0.6f);
+                    g = Mathf.Lerp(g, 0.30f, rim * 0.6f);
+                    b = Mathf.Lerp(b, 0.30f, rim * 0.6f);
+                    a += 0.20f * rim;
+
+                    pixels[(y * Size) + x] = new Color32(
+                        (byte)Mathf.RoundToInt(Mathf.Clamp01(r) * 255f),
+                        (byte)Mathf.RoundToInt(Mathf.Clamp01(g) * 255f),
+                        (byte)Mathf.RoundToInt(Mathf.Clamp01(b) * 255f),
+                        (byte)Mathf.RoundToInt(Mathf.Clamp01(a) * 255f));
+                }
+            }
+
+            tex.SetPixels32(pixels);
+            tex.Apply(true, true);
+            hullRingGlassTexture = tex;
+            return tex;
+        }
+
+        /// <summary>Smooth bell-shaped band of the given centre and half width.</summary>
+        private static float Band(float s, float centre, float half)
+        {
+            float d = Mathf.Abs(s - centre) / half;
+            if (d >= 1f)
+            {
+                return 0f;
+            }
+
+            float t = 1f - d;
+            return t * t * (3f - (2f * t));
+        }
+
+        private static Material CreateHullRingGlassMaterial(string name)
         {
             Shader shader = Shader.Find("HDRP/Lit");
             if (shader == null)
@@ -399,8 +491,8 @@ namespace Galilego.Building
             }
 
             var material = new Material(shader) { name = name, hideFlags = HideFlags.DontSave };
-            var color = new Color(tint.r, tint.g, tint.b, alpha);
-            material.SetColor("_BaseColor", color);
+            material.SetColor("_BaseColor", Color.white);
+            material.SetTexture("_BaseColorMap", CreateHullRingGlassTexture());
             material.SetFloat("_Metallic", 0f);
             material.SetFloat("_Smoothness", 1f);
             material.SetFloat("_SmoothnessTextureChannel", 0f);
@@ -422,8 +514,6 @@ namespace Galilego.Building
             material.SetFloat("_ReceivesSSR", 1f);
             material.SetFloat("_ReceivesSSRTransparent", 0f);
             material.SetFloat("_TransparentSortPriority", 0f);
-            // A clear coat gives the pane a glossy sky reflection even where the
-            // tint is light — the "glass" read without darkening the window.
             material.SetFloat("_CoatMask", 1f);
             material.SetFloat("_CoatSmoothness", 1f);
             material.EnableKeyword("_CLEARCOAT");
@@ -586,47 +676,29 @@ namespace Galilego.Building
         }
 
         /// <summary>
-        /// Authored M-05W model (Blender): the glazed hull ring. Registered by the
-        /// builder at startup, measured once — the visual scales it to the ring
-        /// metrics, so a 1 m and a 5 m ring are the same design.
+        /// Legacy: the authored Blender model of the M-05W. The glazed ring is procedural
+        /// now (see ProceduralHullRing), so the model is only remembered, never
+        /// instantiated or measured. The builder still calls this with its scene field.
         /// </summary>
         public static GameObject HullRingWindowModel { get; private set; }
-
-        public static float HullRingWindowModelRadius { get; private set; } = 2.5095f;
-
-        public static float HullRingWindowModelHeight { get; private set; } = 1.01f;
-
-        public static Vector3 HullRingWindowModelCenter { get; private set; }
-
-        public static float HullRingWindowModelBottom { get; private set; }
 
         public static void RegisterHullRingWindowModel(GameObject prefab)
         {
             HullRingWindowModel = prefab;
-            if (prefab == null)
-            {
-                return;
-            }
+        }
 
-            GameObject probe = UnityEngine.Object.Instantiate(prefab);
-            probe.hideFlags = HideFlags.HideAndDontSave;
-            probe.transform.position = Vector3.zero;
-            Bounds bounds = EngineTemplate.MeasureWorldBounds(probe);
-            if (Application.isPlaying)
-            {
-                UnityEngine.Object.Destroy(probe);
-            }
-            else
-            {
-                UnityEngine.Object.DestroyImmediate(probe);
-            }
-
-            HullRingWindowModelRadius = Mathf.Max(0.05f, Mathf.Max(bounds.size.x, bounds.size.z) * 0.5f);
-            HullRingWindowModelHeight = Mathf.Max(0.05f, bounds.size.y);
-            HullRingWindowModelCenter = new Vector3(
-                (bounds.min.x + bounds.max.x) * 0.5f, 0f,
-                (bounds.min.z + bounds.max.z) * 0.5f);
-            HullRingWindowModelBottom = bounds.min.y;
+        /// <summary>Give a ring every material of the shared hull-ring set.</summary>
+        public static void ApplyHullRingMaterials(ProceduralHullRing ring, Material fallbackSide, Material fallbackCap)
+        {
+            ring.HullMaterial = HullRingHullMaterial != null ? HullRingHullMaterial : fallbackSide;
+            ring.PrimerMaterial = HullRingPrimerMaterial != null ? HullRingPrimerMaterial : fallbackCap;
+            ring.LinerMaterial = HullRingLinerMaterial != null ? HullRingLinerMaterial : fallbackCap;
+            ring.SolderMaterial = HullRingSolderMaterial != null ? HullRingSolderMaterial : fallbackSide;
+            ring.SteelMaterial = HullRingSteelMaterial != null ? HullRingSteelMaterial : fallbackSide;
+            ring.FrameMaterial = HullRingWindowBracketMaterial;
+            ring.GlassMaterial = HullRingWindowGlassMaterial;
+            ring.GasketMaterial = HullRingWindowGasketMaterial;
+            ring.RecessMaterial = HullRingWindowRecessMaterial;
         }
 
         /// <summary>Assembled part visual: pivot root and its renderers.</summary>
@@ -778,66 +850,20 @@ namespace Galilego.Building
                 }
 
                 case PartKind.HullRing:
+                case PartKind.HullRingWindow:
                 {
+                    // M-05 and M-05W are one procedural part: the glazed ring is the same
+                    // wall with two window units (frame, gaskets, two panes) cut into it.
                     EnsureHullRingMaterials();
                     var ring = root.AddComponent<ProceduralHullRing>();
                     ring.Radius = metrics.Radius;
                     ring.Height = metrics.Height;
+                    ring.Windows = kind == PartKind.HullRingWindow ? 2 : 0;
+                    ring.Cavity = kind == PartKind.HullRingWindow
+                        ? HullRingMesh.WindowCavity : HullRingMesh.StandardCavity;
                     ring.Sealed = hullRingSealed;
-                    ring.HullMaterial = HullRingHullMaterial != null ? HullRingHullMaterial : tankSide;
-                    ring.PrimerMaterial = HullRingPrimerMaterial != null ? HullRingPrimerMaterial : tankCap;
-                    ring.LinerMaterial = HullRingLinerMaterial != null ? HullRingLinerMaterial : tankCap;
-                    ring.SolderMaterial = HullRingSolderMaterial != null ? HullRingSolderMaterial : tankSide;
-                    ring.SteelMaterial = HullRingSteelMaterial != null ? HullRingSteelMaterial : tankSide;
-                    ring.IndicatorMaterial = hullRingSealed
-                        ? (HullRingIndicatorSealedMaterial != null ? HullRingIndicatorSealedMaterial : tankSide)
-                        : (HullRingIndicatorOpenMaterial != null ? HullRingIndicatorOpenMaterial : tankSide);
+                    ApplyHullRingMaterials(ring, tankSide, tankCap);
                     ring.Rebuild();
-                    break;
-                }
-
-                case PartKind.HullRingWindow:
-                {
-                    EnsureHullRingMaterials();
-                    if (HullRingWindowModel == null)
-                    {
-                        // The authored model was not registered (scene not wired):
-                        // keep the part functional with the procedural M-05 mesh.
-                        var fallback = root.AddComponent<ProceduralHullRing>();
-                        fallback.Radius = metrics.Radius;
-                        fallback.Height = metrics.Height;
-                        fallback.Sealed = hullRingSealed;
-                        fallback.HullMaterial = HullRingHullMaterial != null ? HullRingHullMaterial : tankSide;
-                        fallback.PrimerMaterial = HullRingPrimerMaterial != null ? HullRingPrimerMaterial : tankCap;
-                        fallback.LinerMaterial = HullRingLinerMaterial != null ? HullRingLinerMaterial : tankCap;
-                        fallback.SolderMaterial = HullRingSolderMaterial != null ? HullRingSolderMaterial : tankSide;
-                        fallback.SteelMaterial = HullRingSteelMaterial != null ? HullRingSteelMaterial : tankSide;
-                        fallback.Rebuild();
-                        break;
-                    }
-
-                    var window = root.AddComponent<HullRingWindowVisual>();
-                    window.Radius = metrics.Radius;
-                    window.Height = metrics.Height;
-                    window.Sealed = hullRingSealed;
-                    window.Model = HullRingWindowModel;
-                    window.ModelRadius = HullRingWindowModelRadius;
-                    window.ModelHeight = HullRingWindowModelHeight;
-                    window.ModelCenter = HullRingWindowModelCenter;
-                    window.ModelBottom = HullRingWindowModelBottom;
-                    window.HullMaterial = HullRingHullMaterial != null ? HullRingHullMaterial : tankSide;
-                    window.PrimerMaterial = HullRingPrimerMaterial != null ? HullRingPrimerMaterial : tankCap;
-                    window.LinerMaterial = HullRingLinerMaterial != null ? HullRingLinerMaterial : tankCap;
-                    window.SolderMaterial = HullRingSolderMaterial != null ? HullRingSolderMaterial : tankSide;
-                    window.SteelMaterial = HullRingSteelMaterial != null ? HullRingSteelMaterial : tankSide;
-                    window.BracketMaterial = HullRingWindowBracketMaterial != null
-                        ? HullRingWindowBracketMaterial : tankSide;
-                    window.GlassMaterial = HullRingWindowGlassMaterial;
-                    window.GasketMaterial = HullRingWindowGasketMaterial;
-                    window.RecessMaterial = HullRingWindowRecessMaterial;
-                    window.StencilMaterial = HullRingWindowStencilMaterial;
-                    window.IndicatorMaterial = HullRingIndicatorSealedMaterial;
-                    window.Rebuild();
                     break;
                 }
 

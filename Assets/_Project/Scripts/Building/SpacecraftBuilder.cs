@@ -74,7 +74,7 @@ namespace Galilego.Building
         public GameObject RcsBlockPrefab;
 
         [Tooltip("Авторская модель остеклённого кольца M-05W (Models/Parts/HullRingWindow/HullRingWindow.fbx). Пусто — M-05W рисуется процедурным M-05.")]
-        public GameObject HullRingWindowPrefab;
+        public GameObject HullRingWindowPrefab;   // legacy: the M-05W is procedural now, this field is only kept for the scene
 
         [Tooltip("Материал боковины бака.")]
         public Material TankSideMaterial;
@@ -1720,6 +1720,7 @@ namespace Galilego.Building
             }
 
             RefreshVisualLocals();
+            RefreshHullRingJoins();
             return part;
         }
 
@@ -1832,6 +1833,7 @@ namespace Galilego.Building
             ClearDeleteHighlight();
             ClearSelection();
             RefreshVisualLocals();
+            RefreshHullRingJoins();
         }
 
         /// <summary>Remove every part of a "placed together" group (an RCS ring).</summary>

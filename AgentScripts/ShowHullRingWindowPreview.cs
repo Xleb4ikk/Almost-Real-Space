@@ -31,14 +31,7 @@ public static class ShowHullRingWindowPreview
 
     private static int Show(bool sealedRing)
     {
-        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(ModelPath);
-        if (prefab == null)
-        {
-            Debug.LogError("[Show] model not found");
-            return 1;
-        }
-
-        PartCatalog.RegisterHullRingWindowModel(prefab);
+        // The M-05W is procedural now: no FBX is needed.
         PartCatalog.EnsureHullRingMaterials();
         Clear();
 
@@ -87,7 +80,7 @@ public static class ShowHullRingWindowPreview
     /// <summary>Report which model parts are visible in the current preview.</summary>
     public static int Inspect()
     {
-        HullRingWindowVisual visual = Object.FindObjectsByType<HullRingWindowVisual>(
+        ProceduralHullRing visual = Object.FindObjectsByType<ProceduralHullRing>(
             FindObjectsInactive.Include, FindObjectsSortMode.None).FirstOrDefault();
         if (visual == null)
         {
@@ -98,10 +91,12 @@ public static class ShowHullRingWindowPreview
         var sb = new System.Text.StringBuilder();
         sb.AppendLine("[Inspect] Sealed=" + visual.Sealed + " radius=" + visual.Radius
             + " height=" + visual.Height);
+        sb.AppendLine("[Inspect] windows=" + visual.Windows + " fit=" + visual.HasWindows
+            + " joinBottom=" + visual.JoinBottom + " joinTop=" + visual.JoinTop);
         foreach (Renderer renderer in visual.GetComponentsInChildren<Renderer>(true))
         {
             string name = renderer.name.ToLowerInvariant();
-            if (name.Contains("liner") || name.Contains("glass") || name.Contains("outer"))
+            if (true)
             {
                 sb.AppendLine("[Inspect] " + renderer.name
                     + " enabled=" + renderer.enabled
