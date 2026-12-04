@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
 using Galilego.Events;
+using Galilego.Planning;
 using Galilego.Tablet;
 using Galilego.Universe;
 using UnityEngine;
@@ -170,6 +171,197 @@ namespace Galilego.AgentScripts
         public static Task<string> ShootPlan() { return Shoot(NavTab.Plan, "AgentScripts/out/nav-plan.png"); }
         public static Task<string> ShootFrames() { return Shoot(NavTab.Frames, "AgentScripts/out/nav-frames.png"); }
         public static Task<string> ShootPlanner() { return Shoot(NavTab.Planner, "AgentScripts/out/nav-planner.png"); }
+
+        /// <summary>The route window with a real direct transfer built end to end.</summary>
+        public static Task<string> ShootRoute() { return ShootRouteResult(false, "AgentScripts/out/nav-route.png"); }
+
+        /// <summary>The route window before any plan exists: the empty-state instructions.</summary>
+        public static async Task<string> ShootRouteEmpty()
+        {
+            if (!Resolve()) { return "rig not built"; }
+            view.CloseAllTabs();
+            view.ShowTab(NavTab.Route);
+            view.Tick(0.2f, 0d);
+            await Task.Delay(350);
+            return SaveTarget("AgentScripts/out/nav-route-empty.png");
+        }
+
+        /// <summary>The route window for a gravity assist: the flyby node selected and the scrub on it.</summary>
+        public static Task<string> ShootRouteFlyby() { return ShootRouteResult(true, "AgentScripts/out/nav-route-flyby.png"); }
+
+        /// <summary>Debug helper: put the capsule in a clean 200 km orbit so the planner accepts a plan.</summary>
+        public static async Task<string> PrepareOrbit()
+        {
+            var runner = Object.FindAnyObjectByType<SimulationRunner>();
+            var cheat = Object.FindAnyObjectByType<CheatMenu>();
+            if (runner == null || cheat == null) { return "no runner/cheat"; }
+            cheat.OrbitCapsule();
+            for (int frame = 0; frame < 120; frame++)
+            {
+                await Task.Delay(50);
+                if (runner.Regime == VesselRegime.Flying && runner.RawThrottle < 1e-6d) { break; }
+            }
+
+            // Let the seat / contact-zone frames settle before the planner samples the ship.
+            await Task.Delay(800);
+            if (view != null)
+            {
+                view.ShipMassKg = runner.Ship != null ? runner.Ship.Mass : view.ShipMassKg;
+                view.ThrustN = runner.MainThrustNewtons > 0d ? runner.MainThrustNewtons : view.ThrustN;
+            }
+
+            return "regime=" + runner.Regime + " throttle=" + runner.RawThrottle
+                + " body=" + (runner.DominantBody != null ? runner.DominantBody.Name : "?");
+        }
+
+        private static async Task<string> ShootRouteResult(bool flyby, string path)
+        {
+            if (!Resolve() || planner == null || plannerWorld == null) { return "rig not built"; }
+            view.CloseAllTabs();
+            view.ShowTab(NavTab.Route);
+
+            int from = plannerWorld.ShipBody();
+            int parent = from >= 0 ? plannerWorld.ParentOf(from) : -1;
+            int target = -1, via = -1;
+            for (int i = 0; i < plannerWorld.BodyCount; i++)
+            {
+                if (i == from || plannerWorld.ParentOf(i) != parent) { continue; }
+                if (target < 0) { via = i; }
+                target = i;
+            }
+
+            if (target >= 0 && via == target) { via = -1; }
+            if (target < 0)
+            {
+                // The ship may be on a moon: fall back to any body with a common parent.
+                for (int i = 0; i < plannerWorld.BodyCount && target < 0; i++)
+                {
+                    if (i == from || i == parent || plannerWorld.ParentOf(i) < 0) { continue; }
+                    target = i;
+                }
+            }
+
+            if (flyby && via < 0) { return "no third body for a flyby"; }
+            if (target < 0) { return "no target body"; }
+
+            planner.Settings.Mode = flyby ? PlannerMode.Flyby : PlannerMode.Transfer;
+            planner.Settings.To = target;
+            planner.Settings.Via = flyby ? via : -1;
+            bool found = planner.Search();
+            PlanDraft draft = null;
+            if (found && planner.BeginDraft())
+            {
+                for (int frame = 0; frame < 400 && planner.Busy; frame++)
+                {
+                    planner.Tick(50d);
+                    view.Tick(0.05f, 0d);
+                    await Task.Delay(50);
+                }
+
+                draft = planner.Draft;
+            }
+
+            // A far flyby window can make the n-body refinement throw (a planner-side issue); for the
+            // preview, fall back to the patch-conic draft so the route window itself can be checked.
+            if (flyby && (draft == null || !draft.Valid) && planner.FlybyWindows.Count > 0 && planner.FlybySpec != null)
+            {
+                var rq = new FlybyRequest
+                {
+                    From = planner.FromBody, Via = planner.Settings.Via, To = planner.Settings.To,
+                    Capture = planner.Settings.Capture, ArrivalAltitudeM = planner.Settings.ArrivalAltitudeKm * 1e3,
+                    CaptureEccentricity = planner.Settings.CaptureEccentricity,
+                };
+                draft = FlybyPlanner.MakeDraft(planner.World, rq, planner.FlybySpec,
+                    planner.FlybyWindows[planner.Selected], null);
+            }
+
+            var swRoute = new System.Diagnostics.Stopwatch();
+            swRoute.Start();
+            var route = NavRouteBuilder.Build(planner.World, planner.Propagator, draft, planner.Settings,
+                planner.FromBody, view.ShipMassKg, view.ThrustN, view.IspS);
+            swRoute.Stop();
+            view.SetRoute(route);
+            if (route.Valid && route.Nodes.Count > 0)
+            {
+                int node = flyby ? 2 : route.Nodes.Count - 1;
+                view.SelectRouteNode(System.Math.Min(node, route.Nodes.Count - 1));
+            }
+
+            view.Tick(0.2f, 0d);
+            await Task.Delay(400);
+            string saved = SaveTarget(path);
+            return saved + " | found=" + found + " status='" + planner.Status + "' route=" + route.Valid
+                + " nodes=" + route.Nodes.Count + " path=" + route.Path.Count + " note='" + route.Note
+                + "' warn='" + route.Warning + "' buildMs=" + swRoute.ElapsedMilliseconds;
+        }
+
+        public static string DiagRoute()
+        {
+            if (!Resolve() || planner == null || plannerWorld == null) { return "rig not built"; }
+            var swBuild = new System.Diagnostics.Stopwatch();
+            swBuild.Start();
+            var route = NavRouteBuilder.Build(planner.World, planner.Propagator, planner.Draft, planner.Settings,
+                planner.FromBody, view.ShipMassKg, view.ThrustN, view.IspS);
+            swBuild.Stop();
+            const double Au = 1.495978707e11d;
+            var sb = new StringBuilder();
+            sb.AppendLine("buildMs=" + swBuild.ElapsedMilliseconds + " valid=" + route.Valid + " from=" + route.FromBody
+                + " via=" + route.ViaBody + " to=" + route.ToBody
+                + " parent=" + route.ParentBody + " flightD=" + (route.FlightSeconds / 86400d).ToString("F3"));
+            sb.AppendLine("basis R=" + route.Right + " U=" + route.Up);
+            for (int i = 0; i < route.Bodies.Count; i++)
+            {
+                var b = route.Bodies[i];
+                double r0 = b.Orbit.Count > 0 ? b.Orbit[0].Magnitude / Au : 0d;
+                double t0 = b.Track.Count > 0 ? b.Track[0].Magnitude / Au : 0d;
+                double t1 = b.Track.Count > 0 ? b.Track[b.Track.Count - 1].Magnitude / Au : 0d;
+                sb.AppendLine("body " + b.Index + " " + b.Name + " orbit=" + b.Orbit.Count + " r0=" + r0.ToString("F4")
+                    + " track=" + b.Track.Count + " t0=" + t0.ToString("F4") + " t1=" + t1.ToString("F4")
+                    + " flags=" + (b.IsParent ? "P" : "") + (b.IsFrom ? "F" : "") + (b.IsVia ? "V" : "") + (b.IsTo ? "T" : ""));
+            }
+
+            double min = double.MaxValue, max = 0d;
+            for (int i = 0; i < route.Path.Count; i++)
+            {
+                double r = route.Path[i].RelPos.Magnitude / Au;
+                min = System.Math.Min(min, r); max = System.Math.Max(max, r);
+            }
+
+            sb.AppendLine("path=" + route.Path.Count + " rmin=" + min.ToString("F4") + " rmax=" + max.ToString("F4"));
+            if (route.Path.Count > 0)
+            {
+                sb.AppendLine("path first r=" + (route.Path[0].RelPos.Magnitude / Au).ToString("F4")
+                    + " last r=" + (route.Path[route.Path.Count - 1].RelPos.Magnitude / Au).ToString("F4"));
+            }
+
+            for (int i = 0; i < route.Nodes.Count; i++)
+            {
+                var n = route.Nodes[i];
+                sb.AppendLine("node " + n.Number + " " + n.Role + " t=" + (n.SinceDepartS / 86400d).ToString("F3")
+                    + "d r=" + (n.RelPos.Magnitude / Au).ToString("F4") + " dv=" + n.DvMps.ToString("F0")
+                    + " frame=" + n.FrameName);
+            }
+
+            if (route.Valid && route.Path.Count > 0)
+            {
+                int mid = route.Path.Count / 2;
+                route.Project(route.Path[mid].RelPos, out double x, out double y);
+                sb.AppendLine("mid planar=" + (x / Au).ToString("F4") + "," + (y / Au).ToString("F4"));
+            }
+
+            if (go != null)
+            {
+                var doc = go.GetComponent<UIDocument>();
+                var plot = doc != null ? doc.rootVisualElement.Q<NavRoutePlot>("route-plot") : null;
+                if (plot != null)
+                {
+                    sb.AppendLine("plot: " + plot.DebugInfo + " world=" + plot.worldBound);
+                }
+                else { sb.AppendLine("plot not found"); }
+            }
+
+            return sb.ToString();
+        }
 
         /// <summary>The planner with a real search done: windows table, porkchop map, selected window, optional n-body plan.</summary>
         public static Task<string> ShootPlannerFound() { return ShootPlannerResult(false, false, "AgentScripts/out/nav-planner-found.png"); }
@@ -343,6 +535,11 @@ namespace Galilego.AgentScripts
                 view = found;
                 previewPanel = doc.panelSettings;
                 target = previewPanel != null ? previewPanel.targetTexture : null;
+                if (planner == null)
+                {
+                    planner = view.PlannerController;
+                    plannerWorld = planner != null ? planner.World as GamePlannerWorld : null;
+                }
                 return true;
             }
 
