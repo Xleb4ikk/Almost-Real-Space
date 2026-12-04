@@ -1584,9 +1584,9 @@ namespace Galilego.Building
                     // Fixed model; the ring size is the only preset choice.
                     return new PartPreset { Kind = kind, Count = RcsBlockPlacement.DefaultCount };
                 case PartKind.HullRing:
-                    // Radius is a fallback (a ring on a node takes the node radius).
-                    // Always placed open; an empty-hand RMB on the installed ring
-                    // seals it, the next one unseals it again.
+                    // Diameter and height are the slot's own preset; the aim sets
+                    // the position. Always placed open; an empty-hand RMB on the
+                    // installed ring seals it, the next one unseals it again.
                     return new PartPreset
                     {
                         Kind = kind,
@@ -1595,8 +1595,8 @@ namespace Galilego.Building
                         Count = 0,
                     };
                 case PartKind.HullRingWindow:
-                    // Same segment as the M-05, glazed: the radius comes from the
-                    // host node, the height from the aim. Placed glazed; the
+                    // Same segment as the M-05, glazed: diameter and height are the
+                    // slot's preset, the aim sets the position. Placed glazed; the
                     // empty-hand RMB blanks/unblanks the two windows.
                     return new PartPreset
                     {
@@ -1634,8 +1634,8 @@ namespace Galilego.Building
 
             if (PartCatalog.IsHullRing(preset.Kind))
             {
-                // Diameter is replaced by the host node at placement; the height
-                // is the preset's. The state depends on the empty-hand RMB.
+                // Diameter and height are the preset's; the aim only positions the
+                // ring. The state depends on the empty-hand RMB.
                 return PartCatalog.MeasureHullRingKind(
                     preset.Kind, preset.Radius, preset.Height, false);
             }

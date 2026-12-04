@@ -31,8 +31,9 @@ namespace Galilego.Building
         public const float SeparatorMinRadius = 0.3f;
         public const float SeparatorMaxRadius = 5f;
 
-        // Hull ring (M-05): diameter comes from the host node, the player picks
-        // the height with the aim. Wall 128 mm = 16 outer + 96 cavity + 16 liner.
+        // Hull ring (M-05): a hull segment with its own diameter and height (both
+        // from the slot preset); the host node only supplies the axis and the
+        // position. Wall 128 mm = 16 outer + 96 cavity + 16 liner.
         public const float HullRingDefaultRadius = 1.5f;
         public const float HullRingDefaultHeight = 1f;
         public const float HullRingMinRadius = 0.3f;
@@ -235,9 +236,8 @@ namespace Galilego.Building
         }
 
         /// <summary>
-        /// Hull ring metrics: the radius comes from the host node (the outer skin
-        /// is flush with it), the height from the aim. The mass follows the state:
-        /// an open ring has no liner panels.
+        /// Hull ring metrics: radius and height are the part's own (slot preset);
+        /// the mass follows the state: an open ring has no liner panels.
         /// </summary>
         public static PartMetrics MeasureHullRing(float radius, float height, bool sealedRing)
         {

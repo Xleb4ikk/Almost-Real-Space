@@ -57,6 +57,23 @@ The fitted metrics are what the ghost shows, what `CheckPlacement` tests and
 what `AddPart` stores — there is no second "logical" size behind the visual.
 Fairings already fitted their plate to the node and are left alone.
 
+### Hull ring diameter is a part parameter
+
+The M-05 / M-05W segment used to take its diameter from the host node and the
+slot menu only offered the height. The diameter is now a preset value like the
+tank's (slot RMB menu and the stats column: `Диаметр кольца`, 0.6–10 m; the
+host is chosen on a 0.1 m grid, `HullRingMinRadius…MaxRadius`). The aim matches
+the ring's **axis and position** to the node; the diameter stays the player's.
+
+* Equal to the host's (`±3 mm`) — `RefreshHullRingJoins` drops both flanges and
+  the pair reads as one tube.
+* Different — the ring stands as a step: a wider collar or a narrower neck.
+  `CylindersOverlap` treats the shared node plane as contact, not intersection,
+  so the mismatch never blocks placement.
+
+Do not reintroduce the host-radius override "for convenience": it silently
+discards the number the player just set in the menu.
+
 ### Eyedropper (middle mouse)
 
 `SpacecraftBuilder.TryGetAimedPart` raycasts the draft analytically (centre ray,
@@ -108,6 +125,9 @@ the order the parts were placed.
    `ВЗЯТО: …` plate appears above the hotbar.
 5. Place a part, `Ctrl+Z` — the part is gone; `Ctrl+Y` — it is back.
 6. Open `I → СХЕМА`: rows top-down, click tints a part, `×` deletes it.
+7. RMB a hull-ring slot: `Диаметр кольца` (0.6–10 m) and `Высота кольца`. Set
+   Ø5 m and aim at a Ø3 m tank top — the ghost is a collar; set Ø3 m — the ghost
+   is flush and the placed pair loses its flanges.
 
 The feedback state is readable from code as `SpacecraftBuilder.Aim`
 (`Visible/Connected/Valid/Fitted/CanFit/Name/TargetName/Diameter/NodeDiameter/

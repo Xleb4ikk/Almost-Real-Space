@@ -14,8 +14,9 @@ namespace Galilego.Building
     ///
     /// Flow in build mode:
     ///   1. The "Кольцо корпуса M-05 / M-05W" hotbar slot shows the ring on a free stack
-    ///      node. Its diameter is taken from that node (the outer skin is flush with
-    ///      the host); the pad fallback uses the preset diameter.
+    ///      node. The node gives the axis and the position; the diameter and the
+    ///      height come from the slot preset (RMB menu). A ring whose diameter
+    ///      equals the host's joins it seamlessly, a different one stands as a step.
     ///   2. RMB starts the height drag. Moving the aim up or down changes the ring
     ///      height (release — place). A plain click keeps the preset height.
     ///   3. A ring that touches another ring of the same radius has no flange on that
@@ -28,7 +29,7 @@ namespace Galilego.Building
     ///      while it is open, seal it and they are gone from sight.
     ///
     /// The aim math is the fairing's vertical plane through the axis (FairingAim),
-    /// but only the height is read: the radius is locked to the host node.
+    /// but only the height is read: the radius is the preset's.
     /// </summary>
     public sealed partial class SpacecraftBuilder
     {
@@ -288,15 +289,15 @@ namespace Galilego.Building
             BuildMath.SnapHit snap = default;
             int host = -1;
 
-            // A free TOP node of a stack part: the ring takes its radius.
+            // A free TOP node of a stack part: the ring sits on it, concentric
+            // with its axis. The node gives the position only — the diameter
+            // stays the preset's (an equal one joins seamlessly, a different
+            // one stands as a step).
             if (BuildMath.TryFindSnap(parts, fallback, rayOrigin, rayDirection, coneTangent,
                     out BuildMath.SnapHit hit)
                 && hit.OnTop && parts[hit.PartIndex].Kind != PartKind.Capsule)
             {
-                PartMetrics partner = parts[hit.PartIndex].Metrics;
-                float radius = Mathf.Clamp(
-                    partner.TopRadius, PartCatalog.HullRingMinRadius, PartCatalog.HullRingMaxRadius);
-                metrics = PartCatalog.MeasureHullRingKind(kind, radius, fallback.Height, false);
+                metrics = fallback;
                 pivot = hit.Pivot;
                 host = hit.PartIndex;
                 hasSnap = true;
@@ -311,10 +312,7 @@ namespace Galilego.Building
                 if (onPad && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near)
                     && near.OnTop && parts[near.PartIndex].Kind != PartKind.Capsule)
                 {
-                    PartMetrics partner = parts[near.PartIndex].Metrics;
-                    float radius = Mathf.Clamp(
-                        partner.TopRadius, PartCatalog.HullRingMinRadius, PartCatalog.HullRingMaxRadius);
-                    metrics = PartCatalog.MeasureHullRingKind(kind, radius, fallback.Height, false);
+                    metrics = fallback;
                     pivot = near.Pivot;
                     host = near.PartIndex;
                     hasSnap = true;
@@ -334,10 +332,7 @@ namespace Galilego.Building
                 if (valid && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near)
                     && near.OnTop && parts[near.PartIndex].Kind != PartKind.Capsule)
                 {
-                    PartMetrics partner = parts[near.PartIndex].Metrics;
-                    float radius = Mathf.Clamp(
-                        partner.TopRadius, PartCatalog.HullRingMinRadius, PartCatalog.HullRingMaxRadius);
-                    metrics = PartCatalog.MeasureHullRingKind(kind, radius, fallback.Height, false);
+                    metrics = fallback;
                     pivot = near.Pivot;
                     host = near.PartIndex;
                     hasSnap = true;

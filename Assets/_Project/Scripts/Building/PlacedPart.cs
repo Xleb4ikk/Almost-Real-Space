@@ -49,7 +49,7 @@ namespace Galilego.Building
         /// <summary>Tank form (irrelevant for other parts).</summary>
         public TankForm Form;
 
-        /// <summary>Tank — bottom radius; separator — radius; irrelevant for the engine.</summary>
+        /// <summary>Tank — bottom radius; separator, hull ring — radius; irrelevant for the engine.</summary>
         public float Radius;
 
         /// <summary>Tank top radius (equal to Radius — cylinder).</summary>

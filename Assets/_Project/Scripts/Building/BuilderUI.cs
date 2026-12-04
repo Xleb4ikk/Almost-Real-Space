@@ -849,7 +849,7 @@ namespace Galilego.Building
             bool rcs = kind == PartKind.RcsBlock || kind == PartKind.Fairing;
             bool hullRing = PartCatalog.IsHullRing(kind);
             bool hasSize = kind != PartKind.Engine && !rcs && !hullRing;
-            int editors = tank ? (slot.Preset.Form == TankForm.Cone ? 3 : 2) : 1;
+            int editors = tank ? (slot.Preset.Form == TankForm.Cone ? 3 : 2) : (hullRing ? 2 : 1);
             float bodyH = hasSize || rcs || hullRing
                 ? (tank ? ShapeRowHeight + LoadRowHeight(PropellantLoads.All.Count) : 0f)
                     + (editors * EditorHeight)
@@ -918,10 +918,17 @@ namespace Galilego.Building
             }
             else if (hullRing)
             {
-                // Diameter is not a preset value: the ring takes the host node's
-                // radius. Height is the default for a plain click; the aim drag
-                // overrides it at placement. Empty-hand RMB on the placed ring
-                // seals/unseals its liner.
+                // Diameter and height are both part parameters: the host node
+                // only gives the ring its position and axis. Rings of equal
+                // diameter join seamlessly (RefreshHullRingJoins); a different
+                // one stands as a step — a collar or a narrower neck. Height is
+                // the default for a plain click; the aim drag overrides it at
+                // placement. Empty-hand RMB on the placed ring seals/unseals.
+                float diameter = preset.Radius * 2f;
+                DrawEditor(px, ref py, pw, "Диаметр кольца", ref diameter,
+                    PartCatalog.HullRingMinRadius * 2f, PartCatalog.HullRingMaxRadius * 2f,
+                    SlotMenuIdBase + 20, "F1");
+                preset.Radius = diameter * 0.5f;
                 DrawEditor(px, ref py, pw, "Высота кольца", ref preset.Height,
                     PartCatalog.HullRingMinHeight, PartCatalog.HullRingMaxHeight, SlotMenuIdBase + 10, "F2");
             }
@@ -1172,7 +1179,7 @@ namespace Galilego.Building
             }
             else if (PartCatalog.IsHullRing(preset.Kind))
             {
-                dims = "Ø по узлу  ·  H " + m.Height.ToString("F2")
+                dims = "Ø " + (m.Radius * 2f).ToString("F1") + " м  ·  H " + m.Height.ToString("F2")
                     + (preset.Kind == PartKind.HullRingWindow
                         ? " м  ·  стекло в окнах  ·  ПКМ (пусто) — запаять/распаять"
                         : " м  ·  ПКМ (пусто) — запаять/распаять");
@@ -2343,7 +2350,7 @@ namespace Galilego.Building
             int rows = engine ? 7
                 : (kind == PartKind.FuelTank ? 7
                     : (capsule ? 4 : (rcs ? 4 : (hullRing ? 6 : 3))));
-            int editors = engine || capsule ? 0 : (tank ? (IsCone(m) ? 3 : 2) : 1);
+            int editors = engine || capsule ? 0 : (tank ? (IsCone(m) ? 3 : 2) : (hullRing ? 2 : 1));
 
             // Editors (shape, load, sizes): heading + label/button rows. A size
             // editor takes a label + a button row (EditorHeight). A tank adds
@@ -2449,13 +2456,13 @@ namespace Galilego.Building
                     AddStat(x, ref y, w, "Масса оболочки", "≈ " + FairingShell.ArealDensityKgPerM2.ToString("0") + " кг/м²");
                     break;
                 case PartKind.HullRing:
-                    AddStat(x, ref y, w, "Диаметр", "по узлу хоста");
+                    AddStat(x, ref y, w, "Диаметр", (m.Radius * 2f).ToString("F1") + " м");
                     AddStat(x, ref y, w, "Высота", m.Height.ToString("F2") + " м");
                     AddStat(x, ref y, w, "Стена", "128 мм = 16 / 96 / 16");
                     AddStat(x, ref y, w, "Лайнер", "ПКМ пустой рукой — запаять/распаять");
                     break;
                 case PartKind.HullRingWindow:
-                    AddStat(x, ref y, w, "Диаметр", "по узлу хоста");
+                    AddStat(x, ref y, w, "Диаметр", (m.Radius * 2f).ToString("F1") + " м");
                     AddStat(x, ref y, w, "Высота", m.Height.ToString("F2") + " м");
                     AddStat(x, ref y, w, "Стена", "138 мм = 16 / 106 / 16");
                     AddStat(x, ref y, w, "Окна", "2 × 54° · стекло 10 мм");
@@ -2533,8 +2540,12 @@ namespace Galilego.Building
             else if (PartCatalog.IsHullRing(kind))
             {
                 PartPreset before = preset;
+                float diameter = preset.Radius * 2f;
+                DrawEditor(x, ref y, w, "Диаметр кольца", ref diameter,
+                    PartCatalog.HullRingMinRadius * 2f, PartCatalog.HullRingMaxRadius * 2f, 40, "F1");
+                preset.Radius = diameter * 0.5f;
                 DrawEditor(x, ref y, w, "Высота кольца", ref preset.Height,
-                    PartCatalog.HullRingMinHeight, PartCatalog.HullRingMaxHeight, 40, "F2");
+                    PartCatalog.HullRingMinHeight, PartCatalog.HullRingMaxHeight, 50, "F2");
                 if (!SamePreset(before, preset))
                 {
                     ApplyPresetEdit(layout.Owner, layout.Card, preset);
@@ -2839,12 +2850,12 @@ namespace Galilego.Building
                         + "\n<b>Долек: X / Z. Завершить: F. Alt+ПКМ — убрать секцию. Сбросить в полёте: B.</b>"
                         + "\nГотовый обтекатель снова редактируется: прицельтесь в него и нажмите ПКМ (деталь в руке не нужна).";
                 case PartKind.HullRing:
-                    return "Кольцо корпуса M-05: двойная стенка 128 мм — 16 мм обшивка, 96 мм пустая полость под трубы и провода, 16 мм лайнер. Диаметр берётся у узла хоста."
+                    return "Кольцо корпуса M-05: двойная стенка 128 мм — 16 мм обшивка, 96 мм пустая полость под трубы и провода, 16 мм лайнер. Диаметр и высота настраиваются."
                         + "\n<b>ПКМ с зажатием: ведите прицел вверх-вниз — высота; отпустите — поставить.</b> Кольцо ставится открытым."
                         + "\n<b>Запаять/распаять: пустая рука (слот 8/9), прицельтесь в кольцо и нажмите ПКМ.</b>"
                         + "\n<b>Снаружи: зелёная полоса — полость открыта, янтарная — запаяно.</b>";
                 case PartKind.HullRingWindow:
-                    return "Остеклённое кольцо корпуса M-05W: тот же сегмент, что и M-05, но в наружной обшивке прорезаны два окна по 54°, закрытые 10-мм стеклом. Диаметр берётся у узла хоста."
+                    return "Остеклённое кольцо корпуса M-05W: тот же сегмент, что и M-05, но в наружной обшивке прорезаны два окна по 54°, закрытые 10-мм стеклом. Диаметр и высота настраиваются."
                         + "\n<b>ПКМ с зажатием: ведите прицел вверх-вниз — высота; отпустите — поставить.</b> Кольцо ставится распаянным."
                         + "\n<b>Запаять/распаять: пустая рука, прицельтесь в кольцо и нажмите ПКМ — лайнер ставится только на металлические секторы. Остекление при этом остаётся на месте.</b>"
                         + "\n<b>Стекло всегда в окнах: запайка его не закрывает.</b>";
