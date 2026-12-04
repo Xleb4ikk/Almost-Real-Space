@@ -14,11 +14,11 @@ namespace Galilego.Building
     ///
     /// Flow in build mode:
     ///   1. The "Кольцо корпуса M-05 / M-05W" hotbar slot shows the ring on a free stack
-    ///      node. The node gives the axis and the position; the diameter and the
-    ///      height come from the slot preset (RMB menu). A ring whose diameter
-    ///      equals the host's joins it seamlessly, a different one stands as a step.
-    ///   2. RMB starts the height drag. Moving the aim up or down changes the ring
-    ///      height (release — place). A plain click keeps the preset height.
+    ///      node. The node gives the axis and the position. On another ring the
+    ///      diameter follows that ring — a hull stack stays one tube; on anything
+    ///      else the diameter is the slot preset's (RMB menu), the height too.
+    ///   2. RMB starts the height drag in 0.25 m steps: up/down (release — place).
+    ///      A plain click keeps the preset height. The diameter is never dragged.
     ///   3. A ring that touches another ring of the same radius has no flange on that
     ///      end: the two read as one monolithic tube (RefreshHullRingJoins). They stay
     ///      separate parts: own collider, own Alt highlight, own seal state.
@@ -28,8 +28,10 @@ namespace Galilego.Building
     ///      changes. The cavity is the service channel for wires and pipes: lay them
     ///      while it is open, seal it and they are gone from sight.
     ///
-    /// The aim math is the fairing's vertical plane through the axis (FairingAim),
-    /// but only the height is read: the radius is the preset's.
+    /// The drag accumulates the mouse delta (the cursor is locked) and quantises
+    /// it to 0.25 m steps, not the fairing's aim plane: that plane tilts with the
+    /// camera, so a sideways pull on it moved the height as well. The fairing
+    /// still uses it (FairingAim).
     /// </summary>
     public sealed partial class SpacecraftBuilder
     {
@@ -41,9 +43,19 @@ namespace Galilego.Building
             public float Radius;
             public float Height;
             public float StartHeight;
-            public float AnchorAimY;
+            public float Drag;
             public bool Valid;
         }
+
+        /// <summary>Step of the ring's height and diameter while the aim is dragged, m.</summary>
+        private const float HullRingStepMeters = 0.25f;
+
+        /// <summary>
+        /// Mouse travel per step, in Mouse X/Y axis units (≈0.1 per pixel), at
+        /// 1080p. The cursor is LOCKED in build mode, so a drag has to accumulate
+        /// the per-frame delta — the cursor position never changes.
+        /// </summary>
+        private const float HullRingStepAxis = 3f;
 
         private HullRingAimState hullRingAim;
 
@@ -62,11 +74,9 @@ namespace Galilego.Building
         // toggles its state (seal / unseal, blank / unblank) instead of placing.
         private int hullRingSealTarget = -1;
 
-        // HUD
-        private string hullRingHudTitle;
-        private string hullRingHudValues;
+        // Readout on the reticle while the size drag runs.
         private bool hullRingHudValid = true;
-        private GUIStyle hullRingHudStyle;
+        private GUIStyle hullRingReadoutStyle;
         private GUIStyle hullRingSealStyle;
 
         // ─── Materials ───────────────────────────────────────────────────────
@@ -290,16 +300,16 @@ namespace Galilego.Building
             int host = -1;
 
             // A free TOP node of a stack part: the ring sits on it, concentric
-            // with its axis. The node gives the position only — the diameter
-            // stays the preset's (an equal one joins seamlessly, a different
-            // one stands as a step).
+            // with its axis. On another ring the diameter follows it — a hull
+            // stack must stay one tube (the seams drop their flanges); on any
+            // other host the preset's diameter is used.
             if (BuildMath.TryFindSnap(parts, fallback, rayOrigin, rayDirection, coneTangent,
                     out BuildMath.SnapHit hit)
                 && hit.OnTop && parts[hit.PartIndex].Kind != PartKind.Capsule)
             {
-                metrics = fallback;
                 pivot = hit.Pivot;
                 host = hit.PartIndex;
+                metrics = HullRingMetricsOn(kind, host, fallback);
                 hasSnap = true;
                 snap = hit;
                 valid = CheckPlacement(pivot, metrics, host, kind);
@@ -312,9 +322,9 @@ namespace Galilego.Building
                 if (onPad && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near)
                     && near.OnTop && parts[near.PartIndex].Kind != PartKind.Capsule)
                 {
-                    metrics = fallback;
                     pivot = near.Pivot;
                     host = near.PartIndex;
+                    metrics = HullRingMetricsOn(kind, host, fallback);
                     hasSnap = true;
                     snap = near;
                     valid = CheckPlacement(pivot, metrics, host, kind);
@@ -332,9 +342,9 @@ namespace Galilego.Building
                 if (valid && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near)
                     && near.OnTop && parts[near.PartIndex].Kind != PartKind.Capsule)
                 {
-                    metrics = fallback;
                     pivot = near.Pivot;
                     host = near.PartIndex;
+                    metrics = HullRingMetricsOn(kind, host, fallback);
                     hasSnap = true;
                     snap = near;
                     valid = CheckPlacement(pivot, metrics, host, kind);
@@ -359,6 +369,24 @@ namespace Galilego.Building
                 ghost.Root.transform.localRotation = Quaternion.identity;
                 ghost.SetMaterial(valid ? ghostMaterial : invalidMaterial);
             }
+        }
+
+        /// <summary>
+        /// Sizes of the ring ghost on a node: stacked on another ring it takes that
+        /// ring's diameter, so the hull stays one tube and the seams drop their
+        /// flanges (RefreshHullRingJoins needs equal radii). Any other host — tank,
+        /// separator — keeps the preset's diameter, which the player sets.
+        /// </summary>
+        private PartMetrics HullRingMetricsOn(PartKind kind, int hostIndex, PartMetrics fallback)
+        {
+            if (hostIndex < 0 || hostIndex >= parts.Count || !PartCatalog.IsHullRing(parts[hostIndex].Kind))
+            {
+                return fallback;
+            }
+
+            float radius = Mathf.Clamp(parts[hostIndex].Metrics.TopRadius,
+                PartCatalog.HullRingMinRadius, PartCatalog.HullRingMaxRadius);
+            return PartCatalog.MeasureHullRingKind(kind, radius, fallback.Height, false);
         }
 
         // ─── Height drag (RMB held) ──────────────────────────────────────────
@@ -387,39 +415,27 @@ namespace Galilego.Building
                 Radius = hullRingCandidateRadius,
                 Height = height,
                 StartHeight = height,
+                Drag = 0f,
                 Valid = true,
             };
 
-            st.AnchorAimY = AimHeightAt(st.Pivot, st.Pivot.y);
             hullRingAim = st;
 
             HideGhost();
             EnsureHullRingAimGhost(st.Kind);
             UpdateHullRingAimGhost(st);
-            SetHullRingHud(st);
+            hullRingHudValid = st.Valid;
             ghostVisible = false;
             ghostValid = false;
         }
 
-        /// <summary>Height the aim ray picks on the vertical plane through the ring axis.</summary>
-        private bool TryAimHeight(Vector3 pivot, out float aimY)
+        /// <summary>
+        /// Mouse travel per 0.25 m step at the current resolution: the same share of
+        /// the screen, so the drag feels identical at 720p and 4K.
+        /// </summary>
+        private static float HullRingStepAxisNow()
         {
-            aimY = pivot.y;
-            Camera camera = Camera.main;
-            if (camera == null)
-            {
-                return false;
-            }
-
-            Vector3 rayOrigin = Zone.RenderToSite(camera.transform.position);
-            Vector3 rayDirection = Zone.transform.InverseTransformDirection(camera.transform.forward);
-            return FairingAim.TryAimRing(rayOrigin, rayDirection, new Vector2(pivot.x, pivot.z),
-                BuildMath.SnapReach + 10f, out _, out aimY, out _);
-        }
-
-        private float AimHeightAt(Vector3 pivot, float fallback)
-        {
-            return TryAimHeight(pivot, out float aimY) ? aimY : fallback;
+            return HullRingStepAxis * Mathf.Max(0.6f, Screen.height / 1080f);
         }
 
         private void UpdateHullRingAim()
@@ -436,22 +452,26 @@ namespace Galilego.Building
                 return;
             }
 
-            if (TryAimHeight(st.Pivot, out float aimY))
-            {
-                // Relative drag: a plain click keeps the preset height; pulling the
-                // crosshair up makes the ring taller, down makes it shorter.
-                st.Height = Mathf.Clamp(
-                    st.StartHeight + (aimY - st.AnchorAimY),
-                    PartCatalog.HullRingMinHeight,
-                    PartCatalog.HullRingMaxHeight);
-            }
+            // Height drag in whole 0.25 m steps: up makes the ring taller, down
+            // shorter. The diameter is not a drag value any more — a ring stacked
+            // on a ring continues its diameter (HullRingMetricsOn), so a sideways
+            // pull would only fight the hull. The mouse is accumulated per frame
+            // (the cursor is locked), not read as a cursor position.
+            st.Drag += PlayerInput.MouseDelta().y;
+            float step = HullRingStepAxisNow();
+            float stepsY = Mathf.Round(st.Drag / step);
+
+            st.Height = Mathf.Clamp(
+                st.StartHeight + (stepsY * HullRingStepMeters),
+                PartCatalog.HullRingMinHeight,
+                PartCatalog.HullRingMaxHeight);
 
             PartMetrics metrics = PartCatalog.MeasureHullRingKind(st.Kind, st.Radius, st.Height, false);
             st.Valid = st.HostIndex < parts.Count
                 && CheckPlacement(st.Pivot, metrics, st.HostIndex, st.Kind);
 
             UpdateHullRingAimGhost(st);
-            SetHullRingHud(st);
+            hullRingHudValid = st.Valid;
 
             ghostVisible = false;
             ghostValid = false;
@@ -536,14 +556,10 @@ namespace Galilego.Building
         {
             if (hullRingAim == null && hullRingAimGhost == null)
             {
-                hullRingHudTitle = null;
-                hullRingHudValues = null;
                 return;
             }
 
             hullRingAim = null;
-            hullRingHudTitle = null;
-            hullRingHudValues = null;
             if (hullRingAimGhost != null)
             {
                 hullRingAimGhost.gameObject.SetActive(false);
@@ -639,52 +655,52 @@ namespace Galilego.Building
             }
         }
 
-        private void SetHullRingHud(HullRingAimState st)
-        {
-            PartMetrics metrics = PartCatalog.MeasureHullRingKind(st.Kind, st.Radius, st.Height, false);
-            bool glazed = st.Kind == PartKind.HullRingWindow;
-            hullRingHudValid = st.Valid;
-            hullRingHudTitle = glazed
-                ? "КОЛЬЦО КОРПУСА M-05W · 2 ОКНА 54° · ПОЛОСТЬ ОТКРЫТА"
-                : "КОЛЬЦО КОРПУСА M-05 · ПОЛОСТЬ ОТКРЫТА";
-            string mass = metrics.MassKg >= 1000d
-                ? (metrics.MassKg / 1000d).ToString("F1") + " т"
-                : metrics.MassKg.ToString("F0") + " кг";
-            hullRingHudValues = "Ø " + (st.Radius * 2f).ToString("F1") + " м  ·  высота "
-                + st.Height.ToString("F2") + " м\n"
-                + "Масса " + mass + (glazed
-                    ? (HullRingMesh.WindowsFit(st.Radius, st.Height)
-                        ? "  ·  стена 138 мм · стекло в окнах"
-                        : "  ·  мало высоты для окон (от 0.30 м)")
-                    : "  ·  стена 128 мм (16 / 96 / 16)")
-                + "\nПКМ вверх/вниз — высота · отпустите — поставить";
-        }
-
+        /// <summary>
+        /// Two numbers on the reticle while the size drag runs: height above it,
+        /// diameter below. No plate — the game's other world labels (hotbar toast,
+        /// aim HUD) are stroked text, so this one is too.
+        /// </summary>
         private void DrawHullRingHud()
         {
-            if (hullRingAim == null || string.IsNullOrEmpty(hullRingHudTitle))
+            if (hullRingAim == null)
             {
                 return;
             }
 
             EnsureHullRingHudStyle();
             float scale = Mathf.Max(0.5f, Screen.height / 1080f);
-            hullRingHudStyle.fontSize = UiFonts.FitSize(Mathf.RoundToInt(17f * scale));
-            float w = 500f * scale;
-            float h = 116f * scale;
-            var box = new Rect((Screen.width * 0.5f) + (70f * scale),
-                (Screen.height * 0.5f) + (30f * scale), w, h);
+            float centerX = Screen.width * 0.5f;
+            float centerY = Screen.height * 0.5f;
+
+            DrawHullRingReadout(new Vector2(centerX, centerY - (76f * scale)),
+                "H", hullRingAim.Height, scale);
+            DrawHullRingReadout(new Vector2(centerX, centerY + (76f * scale)),
+                "Ø", hullRingAim.Radius * 2f, scale);
+        }
+
+        /// <summary>One big stroked number centred on the reticle: "H 1,00 м".</summary>
+        private void DrawHullRingReadout(Vector2 center, string label, float meters, float scale)
+        {
+            hullRingReadoutStyle.fontSize = UiFonts.FitSize(Mathf.RoundToInt(24f * scale));
+            string text = label + " " + meters.ToString("F2") + " м";
+
+            var rect = new Rect(center.x - (300f * scale), center.y - (18f * scale),
+                600f * scale, 36f * scale);
+
+            // Eight-way outline: the only backing the text gets over the ground
+            // and the sky (same recipe as BuilderUI.DrawHotbarText).
             Color previous = GUI.color;
-            GUI.color = new Color(0f, 0f, 0f, 0.55f);
-            GUI.DrawTexture(box, Texture2D.whiteTexture);
-            GUI.color = hullRingHudValid
-                ? new Color(0.55f, 1f, 0.65f, 1f)
-                : new Color(1f, 0.55f, 0.5f, 1f);
-            GUI.Label(new Rect(box.x + (12f * scale), box.y + (8f * scale),
-                w - (24f * scale), 26f * scale), "<b>" + hullRingHudTitle + "</b>", hullRingHudStyle);
-            GUI.color = Color.white;
-            GUI.Label(new Rect(box.x + (12f * scale), box.y + (34f * scale),
-                w - (24f * scale), 74f * scale), hullRingHudValues, hullRingHudStyle);
+            float stroke = Mathf.Max(0.8f, scale);
+            GUI.color = new Color(0f, 0f, 0f, 0.85f);
+            for (int i = 0; i < 8; i++)
+            {
+                float angle = i * (Mathf.PI * 2f / 8f);
+                GUI.Label(new Rect(rect.x + (Mathf.Cos(angle) * stroke),
+                    rect.y + (Mathf.Sin(angle) * stroke), rect.width, rect.height), text, hullRingReadoutStyle);
+            }
+
+            GUI.color = hullRingHudValid ? Color.white : new Color(1f, 0.62f, 0.58f, 1f);
+            GUI.Label(rect, text, hullRingReadoutStyle);
             GUI.color = previous;
         }
 
@@ -738,16 +754,22 @@ namespace Galilego.Building
 
         private void EnsureHullRingHudStyle()
         {
-            if (hullRingHudStyle == null)
+            if (hullRingReadoutStyle == null)
             {
-                hullRingHudStyle = new GUIStyle(GUI.skin.label)
+                hullRingReadoutStyle = new GUIStyle(GUI.skin.label)
                 {
-                    font = UiFonts.Regular,
+                    // The inventory's typeface, one weight up from its body text.
+                    font = UiFonts.Bold,
                     fontStyle = FontStyle.Normal,
-                    richText = true,
-                    alignment = TextAnchor.UpperLeft,
-                    wordWrap = false
+                    fontSize = UiFonts.FitSize(24),
+                    richText = false,
+                    alignment = TextAnchor.MiddleCenter,
+                    wordWrap = false,
+                    clipping = TextClipping.Overflow
                 };
+                hullRingReadoutStyle.normal.textColor = Color.white;
+                hullRingReadoutStyle.hover.textColor = Color.white;
+                hullRingReadoutStyle.active.textColor = Color.white;
             }
         }
     }

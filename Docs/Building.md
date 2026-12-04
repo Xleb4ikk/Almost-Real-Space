@@ -63,7 +63,12 @@ The M-05 / M-05W segment used to take its diameter from the host node and the
 slot menu only offered the height. The diameter is now a preset value like the
 tank's (slot RMB menu and the stats column: `Диаметр кольца`, 0.6–10 m; the
 host is chosen on a 0.1 m grid, `HullRingMinRadius…MaxRadius`). The aim matches
-the ring's **axis and position** to the node; the diameter stays the player's.
+the ring's **axis and position** to the node.
+
+A ring stacked on another ring **inherits its diameter** (`HullRingMetricsOn`):
+a hull stack must stay one tube, and a mismatched segment would drop every seam.
+On the pad and on a non-ring host the preset's diameter is used, so the field is
+still the way to size the first ring of a new hull.
 
 * Equal to the host's (`±3 mm`) — `RefreshHullRingJoins` drops both flanges and
   the pair reads as one tube.
@@ -71,8 +76,15 @@ the ring's **axis and position** to the node; the diameter stays the player's.
   `CylindersOverlap` treats the shared node plane as contact, not intersection,
   so the mismatch never blocks placement.
 
-Do not reintroduce the host-radius override "for convenience": it silently
-discards the number the player just set in the menu.
+While the aim is dragged (RMB held) the height is set in whole 0.25 m steps:
+↑/↓ (`HullRingStepMeters`). The drag accumulates `PlayerInput.MouseDelta()` —
+the cursor is **locked** in build mode, so a cursor position would never move —
+and shows `H 1,00 м` above the reticle and `Ø 3,00 м` below it (the diameter is
+the inherited one and does not change during the drag).
+
+Do not extend the inheritance past rings: on a tank, a separator or the pad the
+menu's number is the only way to size the first ring of a hull, and a silent
+override would discard what the player just set.
 
 ### Eyedropper (middle mouse)
 
@@ -128,6 +140,12 @@ the order the parts were placed.
 7. RMB a hull-ring slot: `Диаметр кольца` (0.6–10 m) and `Высота кольца`. Set
    Ø5 m and aim at a Ø3 m tank top — the ghost is a collar; set Ø3 m — the ghost
    is flush and the placed pair loses its flanges.
+8. Hold RMB on a valid ring ghost and drag: ↑/↓ changes the height by 0.25 m;
+   `H` above the reticle and `Ø` below must tick with the ghost. Release — the
+   ring is placed with exactly those numbers.
+9. Set the slot to Ø5 m, place a ring on the pad, set the slot to Ø2 m and aim
+   at the top of the placed ring: the ghost must be Ø5 m (inherited), while a
+   ring placed on the pad still comes out Ø2 m.
 
 The feedback state is readable from code as `SpacecraftBuilder.Aim`
 (`Visible/Connected/Valid/Fitted/CanFit/Name/TargetName/Diameter/NodeDiameter/
