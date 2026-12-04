@@ -42,11 +42,11 @@ The planner closes only when its own window is closed (or the rail key is presse
 opening the plan window next to it no longer hides it, and `PlannerView.Committed` simply
 brings the plan window forward.
 
-The default plates are compact except the planner: bodies 350×330, plan 390×380 UI, with
-a 280×280 UI minimum (each window may declare a larger one: the planner's is 560×360).
-The planner is the one window the player works in, so it opens big — 940×500 UI, clamped to
-the map well on a short screen (437 tall at 16:9) — and is meant to be maximized for a long
-session.
+The default plates are compact except the planner: bodies 350×330, plan 390×380,
+route 700×540 UI, with a 280×280 UI minimum (each window may declare a larger one:
+the planner's is 560×360 and the route's is 430×400). The planner is the one window
+the player works in, so it opens big — 940×500 UI, clamped to the map well on a short
+screen (437 tall at 16:9) — and is meant to be maximized for a long session.
 
 ### The planner window
 
@@ -82,6 +82,23 @@ community's porkchop-plot tools):
 * Text is 12–13 px (UI units) for data and 11 px for captions; rows are 26 px; every
   control has a text label — no icon-only buttons.
 
+### The route window
+
+The route window is the mission diagram, not another table: a top-down system sheet, the
+flight path split into flown and ahead, numbered burn points and a whole-flight time
+scrubber. Click a burn point (or a scrubber tick) to see its date, ΔV, frame, burn
+duration and the speed before/after the impulse; the scrubber moves the craft and every
+body to the selected day. It works for a direct transfer and for a gravity assist (the
+flyby point is one of the numbered nodes). The plot zooms with the wheel, pans with a
+drag and resets on a double click, like the live map.
+
+The path is sampled from the planner's draft with the planner's own n-body propagator, so a
+gravity assist is the actual curved departure from the flyby body; a two-body arc around the
+common parent is only the fallback when no propagator is supplied. The model is rebuilt only
+while the window is visible and only when the planner's solution changes (about 250 ms for a
+900-day route, once), never per frame. The full data flow, the slider semantics and the
+preview recipe are in **[`Docs/NavRoute.md`](NavRoute.md)**.
+
 ### The tab rail
 
 The tabs are a **vertical rail on the map's right edge**, floating over the map where the
@@ -91,12 +108,13 @@ is a 20 px line icon drawn in a 24-unit box with a 1.5-unit stroke. Solid ink is
 for the one element that carries the meaning: the burn node on the route, the best window
 in the plot.
 
-The three glyphs say what the window is, not what the widget is:
+The four glyphs say what the window is, not what the widget is:
 
 | tab | glyph | why |
 | --- | --- | --- |
 | Тела | globe | the window is a list of bodies; the centre/frame buttons sit beside each body |
 | План полёта | route with a filled node | a path and one burn node; the plan is a sequence of burns |
+| Маршрут | orbit ring with a body and a transfer node | a path through the system, not a list of burns |
 | Планировщик | 3×3 window field with the best cell lit | the window's own porkchop plot, not a calendar or a magnifier |
 
 **Every open window's key takes the ice glyph**, so the rail reads as a list of open
@@ -357,6 +375,10 @@ $u = "C:\Users\xleb4ikk\AppData\Local\Unity\bin\unity.exe"
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlannerMax
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlannerPlan
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlannerBottom
+& $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.PrepareOrbit
+& $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootRouteEmpty
+& $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootRoute
+& $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootRouteFlyby
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootWindows
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootSideHidden
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootDropdown

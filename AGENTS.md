@@ -139,6 +139,14 @@ the craft's coast forecast ice cyan, the post-maneuver path pink dashed, and eve
 body's forecast a dimmer dashed steel blue. Full write-up and the headless render
 recipe: **[`Docs/NavOrbits.md`](Docs/NavOrbits.md)**.
 
+The **Маршрут** window is the mission diagram, not the live map: a top-down system sheet
+with the bodies at the scrub day, the flown path (ice) and the path ahead (pink dashed),
+numbered burn points and a 1 min → arrival scrubber. It is built from the **planner's
+draft**, not from the live `ManeuverPlan` (the plan loses executed maneuvers and would
+shrink mid-flight), and its legs are sampled with the planner's n-body propagator, so a
+gravity assist is a real swing, not a drawn bend. It warns when the draft is preliminary
+or patch-conic. Full write-up: **[`Docs/NavRoute.md`](Docs/NavRoute.md)**.
+
 ## Tablet face — Noto Sans on a graphite instrument
 
 The full-screen navigation tablet is UI Toolkit and uses **Noto Sans** (the game face)
