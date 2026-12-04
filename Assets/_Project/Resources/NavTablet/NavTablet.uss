@@ -1368,3 +1368,326 @@
 .mc--bad .mc-title {
     color: rgb(238, 150, 140);
 }
+
+/* ==========================================================================================
+   Route window: a top-down plotting sheet, a time scrubber and the selected burn card.
+   The sheet is a recessed well like the map; the controls keep the tablet's shape scale.
+   ========================================================================================== */
+
+.page--route {
+    padding: 10px 12px 10px 12px;
+}
+
+.route-main {
+    flex-direction: row;
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    min-height: 0;
+}
+
+.route-plot-host {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    min-width: 0;
+    min-height: 140px;
+    background-color: rgb(5, 7, 10);
+    border-width: 1px;
+    border-top-color: rgb(5, 7, 10);
+    border-left-color: rgb(16, 22, 29);
+    border-right-color: rgb(40, 48, 60);
+    border-bottom-color: rgb(50, 60, 73);
+    border-radius: 1px;
+}
+
+.route-side {
+    width: 38%;
+    min-width: 196px;
+    max-width: 268px;
+    flex-shrink: 0;
+    margin-left: 12px;
+}
+
+.route-plot {
+    position: absolute;
+    left: 4px;
+    top: 4px;
+    right: 4px;
+    bottom: 4px;
+}
+
+.route-label {
+    position: absolute;
+    margin: 0;
+    padding: 0;
+    font-size: 10px;
+    color: rgb(134, 146, 160);
+    white-space: nowrap;
+}
+
+.route-label--body {
+    color: rgb(165, 174, 185);
+}
+
+.route-label--node {
+    color: rgb(103, 199, 220);
+    font-size: 9px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+}
+
+.route-label--node.route-label--on {
+    color: rgb(236, 239, 243);
+}
+
+.route-label--ring {
+    color: rgb(76, 89, 105);
+    font-size: 9px;
+}
+
+.route-legend {
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    bottom: 28px;
+    color: rgb(227, 180, 94);
+    font-size: 10px;
+    padding: 3px 6px;
+    background-color: rgba(5, 7, 10, 0.9);
+    border-left-width: 2px;
+    border-color: rgb(227, 180, 94);
+    white-space: normal;
+}
+
+.route-path-legend {
+    position: absolute;
+    left: 8px;
+    bottom: 6px;
+    color: rgb(134, 146, 160);
+    font-size: 10px;
+    padding: 2px 6px;
+    background-color: rgba(5, 7, 10, 0.78);
+    border-left-width: 1px;
+    border-color: rgb(30, 37, 47);
+}
+
+.route-hint {
+    position: absolute;
+    left: 8px;
+    top: 6px;
+    color: rgb(76, 89, 105);
+    font-size: 9.5px;
+    padding: 1px 4px;
+    background-color: rgba(5, 7, 10, 0.6);
+}
+
+.route-empty {
+    position: absolute;
+    left: 8%;
+    right: 8%;
+    top: 40%;
+    padding: 12px 14px;
+    background-color: rgba(12, 16, 22, 0.92);
+    border-width: 1px;
+    border-color: rgb(50, 60, 73);
+    border-left-width: 2px;
+    border-left-color: rgb(103, 199, 220);
+    white-space: normal;
+}
+
+.route-clock {
+    flex-direction: column;
+    flex-shrink: 0;
+    align-items: stretch;
+    margin: 0;
+    padding: 0 2px;
+}
+
+.route-clock-l {
+    flex-shrink: 0;
+    min-width: 0;
+}
+
+.route-clock-r {
+    flex-shrink: 0;
+    align-items: flex-start;
+    margin-left: 0;
+    margin-top: 10px;
+}
+
+.route-day-row {
+    flex-direction: row;
+    align-items: baseline;
+    min-height: 24px;
+}
+
+.route-day {
+    color: rgb(236, 239, 243);
+    font-size: 23px;
+    margin-top: 1px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+}
+
+.route-day--empty {
+    color: rgb(76, 89, 105);
+    font-size: 17px;
+}
+
+.route-day-total {
+    color: rgb(134, 146, 160);
+    font-size: 10.5px;
+    margin-left: 5px;
+}
+
+.route-day-sub {
+    color: rgb(134, 146, 160);
+    font-size: 10px;
+    margin-top: 1px;
+}
+
+.route-date {
+    color: rgb(236, 239, 243);
+    font-size: 12.5px;
+    margin-top: 1px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+    white-space: nowrap;
+}
+
+.route-date-sub {
+    color: rgb(134, 146, 160);
+    font-size: 10px;
+    margin-top: 1px;
+}
+
+.route-scrub-row {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+    margin-top: 6px;
+}
+
+.route-scrub {
+    flex-grow: 1;
+    height: 36px;
+    margin: 0 4px;
+}
+
+.route-end {
+    color: rgb(134, 146, 160);
+    font-size: 10px;
+    width: 30px;
+    flex-shrink: 0;
+}
+
+.route-end--r {
+    width: auto;
+    min-width: 54px;
+    -unity-text-align: middle-right;
+}
+
+.route-card {
+    flex-shrink: 0;
+    min-height: 70px;
+    margin-top: 12px;
+    padding: 8px 0 7px 10px;
+    border-left-width: 2px;
+    border-color: rgb(30, 37, 47);
+    background-color: rgba(255, 255, 255, 0.012);
+}
+
+.route-card--on {
+    border-color: rgb(103, 199, 220);
+    background-color: rgba(103, 199, 220, 0.045);
+}
+
+.route-card-h {
+    flex-direction: row;
+    align-items: center;
+}
+
+.route-card-title {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    color: rgb(236, 239, 243);
+    font-size: 13px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.route-card-num {
+    width: 22px;
+    height: 22px;
+    margin-right: 8px;
+    flex-shrink: 0;
+    color: rgb(236, 239, 243);
+    background-color: rgb(20, 26, 34);
+    border-width: 1px;
+    border-color: rgb(50, 60, 73);
+    border-radius: 5px;
+    font-size: 12px;
+    -unity-text-align: middle-center;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+}
+
+.route-card--on .route-card-num {
+    color: rgb(155, 224, 238);
+    border-color: rgb(79, 159, 178);
+}
+
+.route-card-when {
+    color: rgb(165, 174, 185);
+    font-size: 10.5px;
+    margin-top: 3px;
+    white-space: normal;
+}
+
+.route-card-sub {
+    color: rgb(134, 146, 160);
+    font-size: 10.5px;
+    margin-top: 3px;
+    white-space: normal;
+}
+
+.route-card-empty {
+    color: rgb(134, 146, 160);
+    white-space: normal;
+    font-size: 11px;
+    margin-top: 3px;
+}
+
+.route-card-empty-k {
+    color: rgb(165, 174, 185);
+    font-size: 12px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+}
+
+.route-facts {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-top: 5px;
+}
+
+.route-fact {
+    flex-direction: row;
+    align-items: baseline;
+    margin-right: 14px;
+}
+
+.route-fact-l {
+    color: rgb(134, 146, 160);
+    font-size: 10.5px;
+    margin-right: 4px;
+}
+
+.route-fact-v {
+    color: rgb(236, 239, 243);
+    font-size: 10.5px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+}
+
+.route-fact-v--warn {
+    color: rgb(227, 180, 94);
+}

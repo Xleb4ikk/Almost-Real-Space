@@ -14,6 +14,9 @@ namespace Galilego.Tablet
 
         /// <summary>A dashed transfer between two bodies: the window planner.</summary>
         Planner = 2,
+
+        /// <summary>A system ring with a path and one node: the route / flight profile window.</summary>
+        Route = 3,
     }
 
     /// <summary>
@@ -74,6 +77,9 @@ namespace Galilego.Tablet
                     break;
                 case NavTabGlyph.Planner:
                     DrawPlanner(p, s, ox, oy);
+                    break;
+                case NavTabGlyph.Route:
+                    DrawRoute(p, s, ox, oy);
                     break;
                 default:
                     DrawBodies(p, s, ox, oy);
@@ -169,6 +175,41 @@ namespace Galilego.Tablet
             p.LineTo(At(ox, oy, s, x + size, y));
             p.LineTo(At(ox, oy, s, x + size, y + size));
             p.LineTo(At(ox, oy, s, x, y + size));
+            p.ClosePath();
+            p.Fill();
+        }
+
+        /// <summary>
+        /// The system diagram: one orbit ring, a body on it and a transfer path leaving it, with the
+        /// burn node on the path. It says "route through the system", not "a list of burns".
+        /// </summary>
+        private static void DrawRoute(Painter2D p, float s, float ox, float oy)
+        {
+            Vector2 center = At(ox, oy, s, 12.4f, 13.2f);
+
+            p.BeginPath();
+            p.Arc(center, 8.2f * s, Angle.Degrees(0f), Angle.Degrees(360f));
+            p.Stroke();
+
+            // Start body on the ring.
+            p.BeginPath();
+            p.Arc(At(ox, oy, s, 5.6f, 6.6f), 1.7f * s, Angle.Degrees(0f), Angle.Degrees(360f));
+            p.Fill();
+
+            // Transfer arc: a polyline curve, so it stays a route rather than a chord.
+            p.BeginPath();
+            p.MoveTo(At(ox, oy, s, 4.2f, 19.8f));
+            p.LineTo(At(ox, oy, s, 8.6f, 16.4f));
+            p.LineTo(At(ox, oy, s, 14.0f, 11.2f));
+            p.LineTo(At(ox, oy, s, 20.2f, 5.2f));
+            p.Stroke();
+
+            // Burn node: the only solid shape, as on the plan key.
+            p.BeginPath();
+            p.MoveTo(At(ox, oy, s, 14.0f, 8.9f));
+            p.LineTo(At(ox, oy, s, 16.2f, 11.2f));
+            p.LineTo(At(ox, oy, s, 14.0f, 13.5f));
+            p.LineTo(At(ox, oy, s, 11.8f, 11.2f));
             p.ClosePath();
             p.Fill();
         }

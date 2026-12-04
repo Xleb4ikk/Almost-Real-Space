@@ -8,7 +8,7 @@ using UnityEngine.UIElements;
 namespace Galilego.Tablet
 {
     /// <summary>Floating windows of the navigation tablet.</summary>
-    public enum NavTab { Frames = 0, Plan = 1, Planner = 2 }
+    public enum NavTab { Frames = 0, Plan = 1, Planner = 2, Route = 3 }
 
     /// <summary>
     /// UI Toolkit view of the navigation tablet. Binds <see cref="NavState"/> to NavTablet.uxml / NavTablet.uss.
@@ -101,6 +101,9 @@ namespace Galilego.Tablet
         {
             new TabDef { Id = NavTab.Frames, Slug = "frames", Title = "Тела", Subtitle = "Центр и системы координат", Width = 350f, Height = 330f, MinWidth = 300f, MinHeight = 280f, Cascade = 0 },
             new TabDef { Id = NavTab.Plan, Slug = "plan", Title = "План полёта", Subtitle = "Манёвры и отжиги", Width = 390f, Height = 380f, MinWidth = 320f, MinHeight = 300f, Cascade = 1 },
+            // The route is the mission diagram: a 2D sheet, a scrubber and the selected burn. It is wider than
+            // the plan list because the path needs room to read, but never as large as the planner workspace.
+            new TabDef { Id = NavTab.Route, Slug = "route", Title = "Маршрут", Subtitle = "Схема системы и траектория полёта", Width = 700f, Height = 540f, MinWidth = 430f, MinHeight = 400f, Cascade = 2 },
             // The planner is a workspace, not a side panel: it opens large (plot + parameters + result side by side)
             // and starts at the top left of the free area so it does not hide the rail or the other windows' bars.
             new TabDef { Id = NavTab.Planner, Slug = "planner", Title = "Планировщик", Subtitle = "Поиск окон перелёта", Width = 940f, Height = 500f, MinWidth = 560f, MinHeight = 360f, Cascade = 0 },
@@ -147,6 +150,7 @@ namespace Galilego.Tablet
             public Vector2 RestorePos;
             public Button MaxButton;
             public NavWinGlyph MaxGlyph;
+            public Label Sub;
         }
 
         private readonly List<Card> cards = new List<Card>();
@@ -168,6 +172,16 @@ namespace Galilego.Tablet
         private PlannerController plannerController;
         private PlannerView planner;
         private Func<double> plannerShipDv;
+
+        // Route window (mission diagram). It reads NavRouteModel; it never builds physics itself.
+        private NavRoutePlot routePlot;
+        private NavScrub routeScrub;
+        private Label routeDay, routeDayTotal, routeDaySub, routeDate, routeDateSub, routeEndDay, routeLegend, routePathLegend, routeHint, routeEmptyT;
+        private VisualElement routeEmpty, routeCard, routeCardEmpty, routeCardBody;
+        private Label routeCardNum, routeCardTitle, routeCardWhen, routeCardDv, routeCardFrame, routeCardBurn, routeCardSpeed, routeCardSub;
+        private NavRouteModel routeModel;
+        private double routeScrubSeconds;
+        private int routeSelected = -1;
         private bool bound;
         private float refreshTimer;
         private Texture lastMapTexture;
@@ -737,11 +751,13 @@ namespace Galilego.Tablet
                 if (element is TextField) { return NavCursorKind.Text; }
                 if (element is DropdownField) { return NavCursorKind.Hand; }
                 if (element is RateSliderElement) { return NavCursorKind.ResizeHorizontal; }
+                if (element is NavScrub) { return NavCursorKind.ResizeHorizontal; }
                 if (element is Scroller || element is Slider) { return NavCursorKind.ResizeVertical; }
 
                 if (element.ClassListContains("sw")
                     || element.ClassListContains("chip")
                     || element.ClassListContains("side-toggle")
+                    || element.ClassListContains("is-node-hot")
                     || element.ClassListContains("planner-heat")
                     || element.ClassListContains("planner-mk")
                     || element.ClassListContains("unity-base-dropdown__item"))
@@ -902,6 +918,19 @@ namespace Galilego.Tablet
         /// </summary>
         public bool PlannerOpen { get { return planner != null && planner.IsOpen && sideVisible; } }
 
+        /// <summary>The route window is visible: the station may spend time building its n-body path.</summary>
+        public bool RouteOpen
+        {
+            get
+            {
+                NavWindow window;
+                return windows.TryGetValue(NavTab.Route, out window) && window.Open && sideVisible;
+            }
+        }
+
+        /// <summary>The attached planner controller (null before the station attaches it).</summary>
+        public PlannerController PlannerController { get { return plannerController; } }
+
         // ------------------------------------------------------------------ binding
 
         private void TryBind()
@@ -1022,6 +1051,8 @@ namespace Galilego.Tablet
                 RebuildCards();
             };
 
+            BindRoute();
+
             mapView.RegisterCallback<PointerDownEvent>(e =>
             {
                 if (e.clickCount >= 2)
@@ -1128,6 +1159,7 @@ namespace Galilego.Tablet
                 Tab = def.Id,
                 Element = element,
                 Bar = element.Q(className: "win-bar"),
+                Sub = sub,
                 Width = def.Width,
                 Height = def.Height,
                 FittedWidth = def.Width,
@@ -1178,6 +1210,285 @@ namespace Galilego.Tablet
 
             element.EnableInClassList("win--focus", false);
             windows[def.Id] = window;
+        }
+
+        // ------------------------------------------------------------------ route window
+
+        private void BindRoute()
+        {
+            routePlot = root.Q<NavRoutePlot>("route-plot");
+            routeScrub = root.Q<NavScrub>("route-scrub");
+            routeDay = root.Q<Label>("route-day");
+            routeDayTotal = root.Q<Label>("route-day-total");
+            routeDaySub = root.Q<Label>("route-day-sub");
+            routeDate = root.Q<Label>("route-date");
+            routeDateSub = root.Q<Label>("route-date-sub");
+            routeEndDay = root.Q<Label>("route-end-day");
+            routeLegend = root.Q<Label>("route-legend");
+            routePathLegend = root.Q<Label>("route-path-legend");
+            routeHint = root.Q<Label>("route-hint");
+            routeEmpty = root.Q("route-empty");
+            routeEmptyT = root.Q<Label>("route-empty-t");
+            routeCard = root.Q("route-card");
+            routeCardEmpty = root.Q("route-card-empty");
+            routeCardBody = root.Q("route-card-body");
+            routeCardNum = root.Q<Label>("route-card-num");
+            routeCardTitle = root.Q<Label>("route-card-title");
+            routeCardWhen = root.Q<Label>("route-card-when");
+            routeCardDv = root.Q<Label>("route-card-dv");
+            routeCardFrame = root.Q<Label>("route-card-frame");
+            routeCardBurn = root.Q<Label>("route-card-burn");
+            routeCardSpeed = root.Q<Label>("route-card-speed");
+            routeCardSub = root.Q<Label>("route-card-sub");
+
+            if (routePlot != null) { routePlot.NodeClicked += SelectRouteNode; }
+            if (routeScrub != null)
+            {
+                routeScrub.ValueChanged += seconds =>
+                {
+                    routeScrubSeconds = seconds;
+                    ApplyRouteScrub();
+                };
+            }
+
+            SetRoute(null);
+        }
+
+        /// <summary>
+        /// Hands the window the current route (or an empty model with a reason). The model is rebuilt by the
+        /// station when the planner's solution changes; the view only scrubs and selects.
+        /// </summary>
+        public void SetRoute(NavRouteModel model)
+        {
+            routeModel = model;
+            routeSelected = -1;
+            routeScrubSeconds = 0d;
+            if (routePlot != null) { routePlot.Model = model; }
+
+            bool valid = model != null && model.Valid && model.Path.Count > 1;
+            routeScrubSeconds = valid ? model.ScrubMin : 0d;
+            if (routeScrub != null)
+            {
+                routeScrub.Enabled = valid;
+                routeScrub.SetRange(valid ? model.ScrubMin : 0d, valid ? Math.Max(model.ScrubMax, model.ScrubMin + 1d) : 1d);
+                if (valid)
+                {
+                    var nodeTimes = new List<double>(model.Nodes.Count);
+                    for (int i = 0; i < model.Nodes.Count; i++) { nodeTimes.Add(model.Nodes[i].SinceDepartS); }
+                    routeScrub.SetTicks(nodeTimes, -1);
+                    routeScrub.Value = routeScrubSeconds;
+                }
+                else
+                {
+                    routeScrub.SetTicks(null, -1);
+                    routeScrub.Value = 0d;
+                }
+            }
+
+            if (routeEmpty != null) { routeEmpty.style.display = valid ? DisplayStyle.None : DisplayStyle.Flex; }
+            if (routeEmptyT != null)
+            {
+                routeEmptyT.text = model != null && !string.IsNullOrEmpty(model.Note)
+                    ? model.Note
+                    : "Откройте «Планировщик», найдите окно перелёта и постройте план — здесь появится схема полёта.";
+            }
+
+            if (routeLegend != null)
+            {
+                bool warn = valid && !string.IsNullOrEmpty(model.Warning);
+                routeLegend.text = warn ? model.Warning : string.Empty;
+                routeLegend.style.display = warn ? DisplayStyle.Flex : DisplayStyle.None;
+            }
+
+            if (routePathLegend != null)
+            {
+                routePathLegend.style.display = valid ? DisplayStyle.Flex : DisplayStyle.None;
+            }
+
+            if (routeHint != null)
+            {
+                routeHint.style.display = valid ? DisplayStyle.Flex : DisplayStyle.None;
+            }
+
+            if (routeCard != null)
+            {
+                routeCard.style.display = valid ? DisplayStyle.Flex : DisplayStyle.None;
+            }
+
+            if (routeDay != null)
+            {
+                routeDay.EnableInClassList("route-day--empty", !valid);
+            }
+
+            UpdateRouteSubtitle();
+            UpdateRouteCard();
+            ApplyRouteScrub();
+        }
+
+        /// <summary>Selects a burn point and moves the scrubber to it. -1 clears. Also used by the preview rig.</summary>
+        public void SelectRouteNode(int index)
+        {
+            if (routeModel == null || !routeModel.Valid || index < 0 || index >= routeModel.Nodes.Count)
+            {
+                routeSelected = -1;
+                if (routePlot != null) { routePlot.SelectedIndex = -1; }
+                if (routeScrub != null) { routeScrub.SetTicks(RouteNodeTimes(), -1); }
+                UpdateRouteCard();
+                return;
+            }
+
+            routeSelected = index;
+            if (routePlot != null) { routePlot.SelectedIndex = index; }
+            NavRouteNode node = routeModel.Nodes[index];
+            double seconds = Math.Max(routeModel.ScrubMin, Math.Min(routeModel.ScrubMax, node.SinceDepartS));
+            routeScrubSeconds = seconds;
+            if (routeScrub != null)
+            {
+                routeScrub.SetTicks(RouteNodeTimes(), index);
+                routeScrub.Value = seconds;
+            }
+
+            ApplyRouteScrub();
+            UpdateRouteCard();
+        }
+
+        private List<double> RouteNodeTimes()
+        {
+            var times = new List<double>();
+            if (routeModel == null || !routeModel.Valid) { return times; }
+            for (int i = 0; i < routeModel.Nodes.Count; i++) { times.Add(routeModel.Nodes[i].SinceDepartS); }
+            return times;
+        }
+
+        private void ApplyRouteScrub()
+        {
+            if (routeModel == null || !routeModel.Valid) { return; }
+            double seconds = Math.Max(routeModel.ScrubMin, Math.Min(routeModel.ScrubMax, routeScrubSeconds));
+            routeScrubSeconds = seconds;
+            if (routePlot != null) { routePlot.ScrubSeconds = seconds; }
+            UpdateRouteReadouts();
+        }
+
+        private void UpdateRouteSubtitle()
+        {
+            NavWindow window;
+            if (!windows.TryGetValue(NavTab.Route, out window) || window.Sub == null) { return; }
+            if (routeModel == null || !routeModel.Valid)
+            {
+                window.Sub.text = "Схема системы и траектория полёта";
+                return;
+            }
+
+            string text = BodyName(routeModel.FromBody);
+            if (routeModel.ViaBody >= 0) { text += " → " + BodyName(routeModel.ViaBody); }
+            text += " → " + BodyName(routeModel.ToBody);
+            text += " · " + (routeModel.FlightSeconds / TabletTime.Day).ToString("0.#", CultureInfo.InvariantCulture) + " сут";
+            if (routeModel.ViaBody >= 0) { text += " · гравитационный манёвр"; }
+            window.Sub.text = text;
+        }
+
+        private string BodyName(int index)
+        {
+            if (index == State.ShipId) { return "Аппарат"; }
+            if (index >= 0 && index < State.BodyNames.Length) { return NavUi.BodyName(State.BodyNames[index]); }
+            return "—";
+        }
+
+        private void UpdateRouteReadouts()
+        {
+            if (routeModel == null || !routeModel.Valid)
+            {
+                if (routeDay != null) { routeDay.text = "—"; }
+                if (routeDayTotal != null) { routeDayTotal.text = ""; }
+                if (routeDaySub != null) { routeDaySub.text = "—"; }
+                if (routeDate != null) { routeDate.text = "—"; }
+                if (routeDateSub != null) { routeDateSub.text = "—"; }
+                if (routeEndDay != null) { routeEndDay.text = "—"; }
+                return;
+            }
+
+            double days = routeScrubSeconds / TabletTime.Day;
+            double total = routeModel.FlightSeconds / TabletTime.Day;
+            if (routeDay != null) { routeDay.text = days.ToString("0.0", CultureInfo.InvariantCulture); }
+            if (routeDayTotal != null) { routeDayTotal.text = "из " + total.ToString("0.0", CultureInfo.InvariantCulture) + " сут"; }
+            if (routeDaySub != null) { routeDaySub.text = "T+ " + TabletTime.Countdown(routeScrubSeconds); }
+            if (routeEndDay != null) { routeEndDay.text = total.ToString("0.0", CultureInfo.InvariantCulture) + " сут"; }
+            if (routeDate != null)
+            {
+                double universe = routeModel.DepartTime + routeScrubSeconds;
+                routeDate.text = RouteDateText(universe, "dd.MM.yyyy HH:mm");
+            }
+
+            if (routeDateSub != null)
+            {
+                routeDateSub.text = "прилёт " + RouteDateText(routeModel.ArriveTime, "dd.MM.yyyy");
+            }
+        }
+
+        private string RouteDateText(double universeSeconds, string format)
+        {
+            try
+            {
+                return State.WorldEpochUtc.AddSeconds(universeSeconds).ToString(format, CultureInfo.InvariantCulture);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                return "—";
+            }
+        }
+
+        private void UpdateRouteCard()
+        {
+            if (routeCard == null || routeCardBody == null || routeCardEmpty == null) { return; }
+            bool has = routeModel != null && routeModel.Valid && routeSelected >= 0 && routeSelected < routeModel.Nodes.Count;
+            routeCard.EnableInClassList("route-card--on", has);
+            routeCardEmpty.style.display = has ? DisplayStyle.None : DisplayStyle.Flex;
+            routeCardBody.style.display = has ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!has) { return; }
+
+            NavRouteNode node = routeModel.Nodes[routeSelected];
+            routeCardNum.text = node.Number.ToString("D2", CultureInfo.InvariantCulture);
+            routeCardTitle.text = RouteRoleTitle(node.Role);
+            routeCardWhen.text = RouteDateText(node.Time, "dd.MM.yyyy HH:mm") + " · T+ " + TabletTime.Countdown(node.SinceDepartS);
+            routeCardDv.text = NavRouteFormat.Dv(node.DvMps);
+            routeCardFrame.text = NavUi.BodyName(node.FrameName);
+            routeCardBurn.text = node.BurnS > 0.5d ? TabletTime.Countdown(node.BurnS) : "—";
+            routeCardSpeed.text = NavRouteFormat.Speed(node.SpeedBeforeMps) + " → " + NavRouteFormat.Speed(node.SpeedAfterMps);
+
+            switch (node.Role)
+            {
+                case NavRouteNodeRole.Departure:
+                    routeCardSub.text = "Импульс отлёта с орбиты " + NavUi.BodyName(node.FrameName) + " · "
+                        + NavRouteFormat.Distance(node.DistanceM) + " от центра системы";
+                    break;
+                case NavRouteNodeRole.Flyby:
+                    routeCardSub.text = (double.IsFinite(node.FlybyPeriapsisM)
+                            ? "Периапсис " + NavRouteFormat.Distance(node.FlybyPeriapsisM) + " над поверхностью · "
+                            : "")
+                        + "бесплатный поворот вектора скорости в поле тела";
+                    break;
+                case NavRouteNodeRole.Capture:
+                    routeCardSub.text = "Торможение у " + NavUi.BodyName(node.FrameName) + " до орбиты захвата";
+                    break;
+                case NavRouteNodeRole.Arrival:
+                    routeCardSub.text = "Пролёт цели без захвата: аппарат уходит дальше по своей траектории.";
+                    break;
+                default:
+                    routeCardSub.text = "Коррекция траектории · " + NavRouteFormat.Distance(node.DistanceM) + " от центра системы";
+                    break;
+            }
+        }
+
+        private static string RouteRoleTitle(NavRouteNodeRole role)
+        {
+            switch (role)
+            {
+                case NavRouteNodeRole.Departure: return "Отлёт";
+                case NavRouteNodeRole.Flyby: return "Пролёт у тела";
+                case NavRouteNodeRole.Capture: return "Захват";
+                case NavRouteNodeRole.Arrival: return "Прибытие";
+                default: return "Коррекция";
+            }
         }
 
         /// <summary>Names the key next to the rail; the runtime tooltip cannot be styled from the tablet sheet.</summary>

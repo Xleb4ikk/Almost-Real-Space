@@ -78,6 +78,11 @@ namespace Galilego.Tablet
         private float interactiveUntil;
         private bool mapDirty;
 
+        // Route window: the mission diagram is rebuilt only when the planner's solution changes.
+        private NavRouteModel routeModel;
+        private int routePlannerVersion = int.MinValue;
+        private float nextRouteTry;
+
         private const int OverlayMapMinHeight = 420;
         private const int OverlayMapMaxHeight = 1080;
         private const int OverlayMapMinWidth = 320;
@@ -292,6 +297,8 @@ namespace Galilego.Tablet
             view.ShipMassKg = mass;
             view.ThrustN = thrust;
             view.IspS = thrust > 0d && flow > 1e-9d ? thrust / (flow * 9.80665d) : 0d;
+
+            TickRoute();
 
             double now = runner.TimeSeconds;
             double simDt = double.IsNaN(lastTime) ? 0d : Math.Max(0d, now - lastTime);
@@ -1097,6 +1104,59 @@ namespace Galilego.Tablet
             var physics = new GamePlannerPropagator(runner.SystemState, () => world.ShipMass);
             planner = new PlannerController { World = world, Propagator = physics };
             view.AttachPlanner(planner, () => double.NaN);
+        }
+
+        /// <summary>
+        /// Builds/refreshes the route window's mission diagram. The n-body path is expensive, so it is
+        /// rebuilt only when the planner's solution changes and only while the route window is visible;
+        /// there is a small retry interval so an unfinished search cannot start a rebuild every frame.
+        /// </summary>
+        private void TickRoute()
+        {
+            if (view == null || !view.Bound || !view.RouteOpen) { return; }
+            if (Time.unscaledTime < nextRouteTry) { return; }
+            nextRouteTry = Time.unscaledTime + 0.4f;
+
+            if (planner == null)
+            {
+                if (routeModel == null)
+                {
+                    routeModel = NavRouteModel.Empty("Планировщик ещё не подключён: нужен аппарат и система.");
+                    view.SetRoute(routeModel);
+                }
+
+                return;
+            }
+
+            int version = planner.Version;
+            if (routeModel != null && routePlannerVersion == version) { return; }
+
+            if (planner.Busy)
+            {
+                // The draft is being rebuilt; do not sample a half-written plan.
+                if (routeModel == null || routeModel.Valid)
+                {
+                    routeModel = NavRouteModel.Empty("Планировщик уточняет план: маршрут появится, когда расчёт закончится.");
+                    view.SetRoute(routeModel);
+                }
+
+                return;
+            }
+
+            routePlannerVersion = version;
+            try
+            {
+                routeModel = NavRouteBuilder.Build(planner.World, planner.Propagator, planner.Draft, planner.Settings,
+                    planner.FromBody, view.ShipMassKg, view.ThrustN, view.IspS);
+            }
+            catch (Exception e)
+            {
+                // The tablet is a display: a bad ephemeris or a degenerate plan must not take the sim down.
+                routeModel = NavRouteModel.Empty("Маршрут не построен: " + e.GetType().Name + ".");
+                Debug.LogWarning("[NavTablet] маршрут не построен: " + e);
+            }
+
+            view.SetRoute(routeModel);
         }
 
         /// <summary>

@@ -183,6 +183,90 @@
                     <nav:NavResizeGrip class="win-resize" />
                 </ui:VisualElement>
 
+                <!-- window: route (2D system diagram, flight path and time scrubber) -->
+                <ui:VisualElement name="win-route" class="win is-hidden">
+                    <ui:VisualElement class="win-bar">
+                        <nav:NavWindowGrip class="win-grip" />
+                        <ui:VisualElement class="win-mark" picking-mode="Ignore" />
+                        <ui:VisualElement class="win-head" picking-mode="Ignore">
+                            <ui:Label text="Маршрут" class="win-title" picking-mode="Ignore" />
+                            <ui:Label text="Схема системы и траектория полёта" class="win-sub" picking-mode="Ignore" />
+                        </ui:VisualElement>
+                        <ui:Button name="max-route" class="win-btn">
+                            <nav:NavWinGlyph class="win-glyph" />
+                        </ui:Button>
+                    </ui:VisualElement>
+                    <ui:VisualElement name="page-route" class="page page--route">
+                        <ui:VisualElement class="route-main">
+                            <ui:VisualElement name="route-plot-host" class="route-plot-host">
+                                <nav:NavRoutePlot name="route-plot" class="route-plot" />
+                                <ui:Label name="route-hint" class="route-hint" text="Колесо — масштаб · тяните — сдвиг" picking-mode="Ignore" />
+                                <ui:Label name="route-path-legend" class="route-path-legend" text="Сплошная — пройдено, пунктир — впереди." picking-mode="Ignore" />
+                                <ui:Label name="route-legend" class="route-legend" picking-mode="Ignore" />
+                                <ui:VisualElement name="route-empty" class="route-empty">
+                                    <ui:Label text="Маршрут не построен" class="empty-k" />
+                                    <ui:Label name="route-empty-t" class="empty-t" />
+                                </ui:VisualElement>
+                            </ui:VisualElement>
+                            <ui:VisualElement name="route-side" class="route-side">
+                                <ui:VisualElement class="route-clock">
+                                    <ui:VisualElement class="route-clock-l">
+                                        <ui:Label text="Сутки полёта" class="cap" />
+                                        <ui:VisualElement class="route-day-row">
+                                            <ui:Label name="route-day" class="route-day" text="—" />
+                                            <ui:Label name="route-day-total" class="route-day-total" text="" />
+                                        </ui:VisualElement>
+                                        <ui:Label name="route-day-sub" class="route-day-sub" text="—" />
+                                    </ui:VisualElement>
+                                    <ui:VisualElement class="route-clock-r">
+                                        <ui:Label text="Дата на маршруте" class="cap" />
+                                        <ui:Label name="route-date" class="route-date" text="—" />
+                                        <ui:Label name="route-date-sub" class="route-date-sub" text="—" />
+                                    </ui:VisualElement>
+                                </ui:VisualElement>
+                                <ui:VisualElement name="route-card" class="route-card">
+                                    <ui:VisualElement name="route-card-empty">
+                                        <ui:Label text="Манёвр не выбран" class="route-card-empty-k" />
+                                        <ui:Label text="Нажмите точку на маршруте: время, ΔV и длительность отжига." class="route-card-empty" />
+                                    </ui:VisualElement>
+                                    <ui:VisualElement name="route-card-body" class="is-hidden">
+                                        <ui:VisualElement class="route-card-h">
+                                            <ui:Label name="route-card-num" class="route-card-num" text="01" />
+                                            <ui:Label name="route-card-title" class="route-card-title" />
+                                        </ui:VisualElement>
+                                        <ui:Label name="route-card-when" class="route-card-when" />
+                                        <ui:VisualElement class="route-facts">
+                                            <ui:VisualElement class="route-fact">
+                                                <ui:Label text="ΔV" class="route-fact-l" />
+                                                <ui:Label name="route-card-dv" class="route-fact-v" />
+                                            </ui:VisualElement>
+                                            <ui:VisualElement class="route-fact">
+                                                <ui:Label text="СК" class="route-fact-l" />
+                                                <ui:Label name="route-card-frame" class="route-fact-v" />
+                                            </ui:VisualElement>
+                                            <ui:VisualElement class="route-fact">
+                                                <ui:Label text="Отжиг" class="route-fact-l" />
+                                                <ui:Label name="route-card-burn" class="route-fact-v" />
+                                            </ui:VisualElement>
+                                            <ui:VisualElement class="route-fact">
+                                                <ui:Label text="Скорость" class="route-fact-l" />
+                                                <ui:Label name="route-card-speed" class="route-fact-v" />
+                                            </ui:VisualElement>
+                                        </ui:VisualElement>
+                                        <ui:Label name="route-card-sub" class="route-card-sub" />
+                                    </ui:VisualElement>
+                                </ui:VisualElement>
+                            </ui:VisualElement>
+                        </ui:VisualElement>
+                        <ui:VisualElement class="route-scrub-row">
+                            <ui:Label text="1 мин" class="route-end" />
+                            <nav:NavScrub name="route-scrub" class="route-scrub" />
+                            <ui:Label name="route-end-day" class="route-end route-end--r" text="—" />
+                        </ui:VisualElement>
+                    </ui:VisualElement>
+                    <nav:NavResizeGrip class="win-resize" />
+                </ui:VisualElement>
+
                 <!-- window: planner (PlannerView is added here by code) -->
                 <ui:VisualElement name="win-planner" class="win is-hidden">
                     <ui:VisualElement class="win-bar">
@@ -210,6 +294,9 @@
                 <ui:Button name="tab-plan" class="tab">
                     <nav:NavTabIcon name="tab-plan-icon" class="tab-icon" glyph="Plan" />
                     <ui:Label name="tab-plan-badge" text="0" class="tab-badge is-hidden" picking-mode="Ignore" />
+                </ui:Button>
+                <ui:Button name="tab-route" class="tab">
+                    <nav:NavTabIcon name="tab-route-icon" class="tab-icon" glyph="Route" />
                 </ui:Button>
                 <ui:Button name="tab-planner" class="tab">
                     <nav:NavTabIcon name="tab-planner-icon" class="tab-icon" glyph="Planner" />
