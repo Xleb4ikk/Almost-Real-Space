@@ -70,17 +70,29 @@ a hull stack must stay one tube, and a mismatched segment would drop every seam.
 On the pad and on a non-ring host the preset's diameter is used, so the field is
 still the way to size the first ring of a new hull.
 
+**Manual wins.** Any arrow press on `Диаметр кольца` sets
+`PartPreset.DiameterSet`, and from then on that slot uses the typed diameter even
+on a ring — otherwise the field would look dead exactly when the player needs a
+step or a collar. The editor row and the stats pill show the **live** diameter
+(`SpacecraftBuilder.HullRingPlacementDiameter`), so the first press continues
+from the inherited number instead of jumping back to a stale preset. The pill
+marks the mode `авто` / `вручную`; re-picking the part from the catalog gives a
+fresh default preset and automatic mode again.
+
+A ring takes any free node under the reticle, top **or bottom**, so a stack can
+also grow downwards; the curved seam logic is unchanged.
+
 * Equal to the host's (`±3 mm`) — `RefreshHullRingJoins` drops both flanges and
   the pair reads as one tube.
 * Different — the ring stands as a step: a wider collar or a narrower neck.
   `CylindersOverlap` treats the shared node plane as contact, not intersection,
   so the mismatch never blocks placement.
 
-While the aim is dragged (RMB held) the height is set in whole 0.25 m steps:
-↑/↓ (`HullRingStepMeters`). The drag accumulates `PlayerInput.MouseDelta()` —
-the cursor is **locked** in build mode, so a cursor position would never move —
-and shows `H 1,00 м` above the reticle and `Ø 3,00 м` below it (the diameter is
-the inherited one and does not change during the drag).
+While the aim is dragged (RMB held) both sizes are set in whole 0.25 m steps:
+←/→ the diameter, ↑/↓ the height (`HullRingStepMeters`), starting from what the
+ghost shows. The drag accumulates `PlayerInput.MouseDelta()` — the cursor is
+**locked** in build mode, so a cursor position would never move — and shows
+`H 1,00 м` above the reticle and `Ø 3,00 м` below it.
 
 Do not extend the inheritance past rings: on a tank, a separator or the pad the
 menu's number is the only way to size the first ring of a hull, and a silent
@@ -140,12 +152,18 @@ the order the parts were placed.
 7. RMB a hull-ring slot: `Диаметр кольца` (0.6–10 m) and `Высота кольца`. Set
    Ø5 m and aim at a Ø3 m tank top — the ghost is a collar; set Ø3 m — the ghost
    is flush and the placed pair loses its flanges.
-8. Hold RMB on a valid ring ghost and drag: ↑/↓ changes the height by 0.25 m;
-   `H` above the reticle and `Ø` below must tick with the ghost. Release — the
-   ring is placed with exactly those numbers.
+8. Hold RMB on a valid ring ghost and drag: ←/→ changes the diameter, ↑/↓ the
+   height, each by 0.25 m from the number the ghost shows; `H` above the reticle
+   and `Ø` below must tick with it. Release — the ring is placed with exactly
+   those numbers.
 9. Set the slot to Ø5 m, place a ring on the pad, set the slot to Ø2 m and aim
    at the top of the placed ring: the ghost must be Ø5 m (inherited), while a
    ring placed on the pad still comes out Ø2 m.
+10. With that ghost still on the ring, press «/» once: the row must read the
+    inherited Ø5.0 m *before* the press, become Ø4.9 m, and the ghost must follow
+    (`авто` → `вручную`). Aim at the pad — the same Ø4.9 m.
+11. Aim at the *bottom* edge of the stack: the ghost hangs under it and the
+    placement is valid, so a hull can grow downwards.
 
 The feedback state is readable from code as `SpacecraftBuilder.Aim`
 (`Visible/Connected/Valid/Fitted/CanFit/Name/TargetName/Diameter/NodeDiameter/
