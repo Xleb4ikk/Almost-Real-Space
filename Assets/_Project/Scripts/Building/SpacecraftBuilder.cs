@@ -492,11 +492,12 @@ namespace Galilego.Building
                 ClearDeleteHighlight();
 
                 // Empty hand + RMB on an installed ring: seal it (or unseal it
-                // again on the next click). The target also drives the prompt.
+                // again on the next click). The target also drives the prompt;
+                // aiming straight into the glazing turns the pane into a slider.
                 if (!UiOpen && !HasSelection
-                    && fairingBuild == null && hullRingAim == null)
+                    && fairingBuild == null && hullRingAim == null && hullRingGlassAim == null)
                 {
-                    hullRingSealTarget = FindAimedHullRingIndex();
+                    hullRingSealTarget = FindAimedHullRingIndex(out hullRingAimOnGlass);
                 }
 
                 // The ghost only makes sense near the build site: snapping and
@@ -506,18 +507,27 @@ namespace Galilego.Building
                 // the stars and the atmosphere behind it. The ring height aim is a
                 // drag in progress: it keeps following the aim even if the player
                 // drifts away from the pad.
-                if (hullRingSealTarget >= 0)
+                if (hullRingGlassAim != null)
+                {
+                    SetHullRingGlassHighlight(hullRingGlassAim.Index);
+                    UpdateHullRingGlassAim();
+                }
+                else if (hullRingSealTarget >= 0)
                 {
                     // Empty hand and a ring under the aim: the same RMB handler
-                    // that continues fairings toggles the liner (seal/unseal).
+                    // that continues fairings toggles the liner (seal/unseal) or
+                    // starts the glazing width drag.
+                    SetHullRingGlassHighlight(hullRingAimOnGlass ? hullRingSealTarget : -1);
                     UpdateEmptyHand();
                 }
                 else if (hullRingAim != null)
                 {
+                    SetHullRingGlassHighlight(-1);
                     UpdateHullRingAim();
                 }
                 else if (IsNearBuildSite(MaxGhostPadDistanceMeters))
                 {
+                    SetHullRingGlassHighlight(-1);
                     if (fairingBuild != null)
                     {
                         UpdateFairingSection();
@@ -529,6 +539,7 @@ namespace Galilego.Building
                 }
                 else
                 {
+                    SetHullRingGlassHighlight(-1);
                     HideGhost();
                 }
             }
@@ -1659,7 +1670,8 @@ namespace Galilego.Building
             PartKind kind, PartMetrics metrics, Vector3 pivot, int parentIndex, bool parentOnTop,
             PartCatalog.EngineTemplate engineTemplate = null,
             Quaternion rotation = default, bool radial = false, int group = 0,
-            bool hullRingSealed = false)
+            bool hullRingSealed = false,
+            float hullRingWindowShare = PartCatalog.HullRingWindowShareDefault)
         {
             PartCatalog.EngineTemplate visualEngine = kind == PartKind.Engine
                 ? (engineTemplate != null ? engineTemplate : DefaultEngine)
@@ -1689,11 +1701,12 @@ namespace Galilego.Building
                     : Vector3.zero,
                 EngineSpec = visualEngine != null ? visualEngine.Spec : null,
                 Sealed = PartCatalog.IsHullRing(kind) && hullRingSealed,
+                WindowShare = kind == PartKind.HullRingWindow ? hullRingWindowShare : 0f,
             };
 
             part.Visual = PartCatalog.CreateVisual(
                 kind, metrics, visualEngine, TankSideMaterial, TankCapMaterial, SeparatorMaterial,
-                ShipTransform, hullRingSealed: part.Sealed);
+                ShipTransform, hullRingSealed: part.Sealed, hullRingWindowShare: part.WindowShare);
 
             parts.Add(part);
 

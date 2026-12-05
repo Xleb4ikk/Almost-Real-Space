@@ -77,6 +77,20 @@ namespace Galilego.Building
         // toggles its state (seal / unseal, blank / unblank) instead of placing.
         private int hullRingSealTarget = -1;
 
+        // Aim landed on the glazing of that ring (glazed ring only): RMB starts
+        // the glass-width drag instead of the seal toggle, and the pane lights up.
+        private bool hullRingAimOnGlass;
+        private int hullRingGlassHighlightIndex = -1;
+        private HullRingGlassAimState hullRingGlassAim;
+
+        private sealed class HullRingGlassAimState
+        {
+            public int Index;
+            public float StartShare;
+            public float Share;
+            public float Drag;
+        }
+
         // Readout on the reticle while the size drag runs.
         private bool hullRingHudValid = true;
         private GUIStyle hullRingReadoutStyle;
@@ -104,6 +118,19 @@ namespace Galilego.Building
         /// </summary>
         private int FindAimedHullRingIndex()
         {
+            return FindAimedHullRingIndex(out _);
+        }
+
+        /// <summary>
+        /// The ring under the aim, and whether the ray landed on its GLAZING (the
+        /// window outline: pane or frame). The glass point is the analytic hit
+        /// itself — angle around the axis and height above the ring bottom — tested
+        /// against the same window layout the mesh was built from, so the aim and
+        /// the visual can never disagree.
+        /// </summary>
+        private int FindAimedHullRingIndex(out bool onGlass)
+        {
+            onGlass = false;
             Camera camera = Camera.main;
             if (camera == null)
             {
@@ -159,6 +186,16 @@ namespace Galilego.Building
                 }
             }
 
+            PlacedPart ring = parts[best];
+            if (ring.Kind == PartKind.HullRingWindow)
+            {
+                Vector3 baseCenter = ring.Pivot + new Vector3(0f, ring.Metrics.Bottom, 0f);
+                Vector3 hit = rayOrigin + (rayDirection * bestT);
+                float angle = Mathf.Atan2(hit.z - baseCenter.z, hit.x - baseCenter.x);
+                onGlass = HullRingMesh.IsGlassAt(ring.Metrics.Radius, ring.Metrics.Height,
+                    ring.WindowShare, angle, hit.y - baseCenter.y);
+            }
+
             return best;
         }
 
@@ -179,7 +216,7 @@ namespace Galilego.Building
             bool sealedNow = !part.Sealed;
             part.Sealed = sealedNow;
             part.Metrics = PartCatalog.MeasureHullRingKind(
-                part.Kind, part.Metrics.Radius, part.Metrics.Height, sealedNow);
+                part.Kind, part.Metrics.Radius, part.Metrics.Height, sealedNow, part.WindowShare);
             RefreshHullRingPart(part, true);
             bool glazed = part.Kind == PartKind.HullRingWindow;
             Debug.Log(string.Format(
@@ -188,6 +225,152 @@ namespace Galilego.Building
                 sealedNow ? "запаяно" : "распаяно",
                 part.Metrics.Radius * 2f, part.Metrics.Height, part.Metrics.MassKg));
             return true;
+        }
+
+        // ─── Glazing width (glazed ring, empty-hand RMB drag) ────────────────
+
+        /// <summary>The placed ring's procedural component, or null.</summary>
+        private ProceduralHullRing RingVisual(int index)
+        {
+            if (index < 0 || index >= parts.Count)
+            {
+                return null;
+            }
+
+            PartCatalog.PartVisual visual = parts[index].Visual;
+            return visual != null && visual.Root != null
+                ? visual.Root.GetComponent<ProceduralHullRing>()
+                : null;
+        }
+
+        /// <summary>
+        /// Light up the glass of the aimed ring (glazed rings only), clear the
+        /// previous one. Called every frame with the current target; the swap is
+        /// skipped when the target has not changed.
+        /// </summary>
+        private void SetHullRingGlassHighlight(int index)
+        {
+            if (hullRingGlassHighlightIndex == index)
+            {
+                return;
+            }
+
+            ProceduralHullRing previous = RingVisual(hullRingGlassHighlightIndex);
+            if (previous != null)
+            {
+                previous.SetGlassHighlight(false);
+            }
+
+            hullRingGlassHighlightIndex = index;
+            ProceduralHullRing next = RingVisual(index);
+            if (next != null)
+            {
+                next.SetGlassHighlight(true);
+            }
+        }
+
+        /// <summary>RMB straight into the glazing: drag left/right to widen or narrow it.</summary>
+        private void BeginHullRingGlassAim(int index)
+        {
+            if (index < 0 || index >= parts.Count || parts[index].Kind != PartKind.HullRingWindow)
+            {
+                return;
+            }
+
+            PlacedPart part = parts[index];
+            float share = Mathf.Clamp(part.WindowShare,
+                PartCatalog.HullRingWindowShareMin, PartCatalog.HullRingWindowShareMax);
+            hullRingGlassAim = new HullRingGlassAimState
+            {
+                Index = index,
+                StartShare = share,
+                Share = share,
+            };
+            SetHullRingGlassHighlight(index);
+        }
+
+        private void UpdateHullRingGlassAim()
+        {
+            HullRingGlassAimState st = hullRingGlassAim;
+            if (st == null)
+            {
+                return;
+            }
+
+            if (PlayerInput.Up(GameAction.BuildPlace) || !PlayerInput.Held(GameAction.BuildPlace))
+            {
+                CommitHullRingGlassAim();
+                return;
+            }
+
+            // Left/right in whole 10 % steps — the pane itself is the slider
+            // handle, no menu. Same mouse accumulation as the ring size drag.
+            st.Drag += PlayerInput.MouseDelta().x;
+            float step = HullRingStepAxisNow();
+            float steps = Mathf.Round(st.Drag / step);
+            float share = Mathf.Clamp(
+                st.StartShare + (steps * PartCatalog.HullRingWindowShareStep),
+                PartCatalog.HullRingWindowShareMin,
+                PartCatalog.HullRingWindowShareMax);
+            if (Mathf.Abs(share - st.Share) > 1e-4f)
+            {
+                st.Share = share;
+                ApplyHullRingWindowShare(st.Index, share);
+            }
+        }
+
+        private void CommitHullRingGlassAim()
+        {
+            HullRingGlassAimState st = hullRingGlassAim;
+            if (st == null)
+            {
+                return;
+            }
+
+            ApplyHullRingWindowShare(st.Index, st.Share);
+            if (st.Index >= 0 && st.Index < parts.Count)
+            {
+                PlacedPart part = parts[st.Index];
+                Debug.Log(string.Format(
+                    "[Build] остекление кольца: {0:F0} % окружности, {1:F0} кг",
+                    part.WindowShare * 100f, part.Metrics.MassKg));
+            }
+
+            hullRingGlassAim = null;
+            SetHullRingGlassHighlight(-1);
+        }
+
+        private void CancelHullRingGlassAim()
+        {
+            hullRingGlassAim = null;
+            SetHullRingGlassHighlight(-1);
+        }
+
+        /// <summary>Rebuild the pane and the metrics of an installed glazed ring.</summary>
+        private void ApplyHullRingWindowShare(int index, float share)
+        {
+            if (index < 0 || index >= parts.Count)
+            {
+                return;
+            }
+
+            PlacedPart part = parts[index];
+            if (part.Kind != PartKind.HullRingWindow)
+            {
+                return;
+            }
+
+            share = Mathf.Clamp(share,
+                PartCatalog.HullRingWindowShareMin, PartCatalog.HullRingWindowShareMax);
+            if (Mathf.Abs(part.WindowShare - share) < 1e-4f)
+            {
+                return;
+            }
+
+            part.WindowShare = share;
+            part.Metrics = PartCatalog.MeasureHullRingKind(
+                part.Kind, part.Metrics.Radius, part.Metrics.Height, part.Sealed, share);
+            RefreshHullRingPart(part);
         }
 
         /// <summary>
@@ -202,13 +385,23 @@ namespace Galilego.Building
             }
 
             ProceduralHullRing ring = part.Visual.Root.GetComponent<ProceduralHullRing>();
+            bool highlighted = false;
             if (ring != null)
             {
+                // Capture the natural set with the plain pane: the aim highlight is
+                // a transient overlay and must not become the "natural" material.
+                highlighted = ring.GlassHighlightActive;
+                ring.SetGlassHighlight(false);
+                ring.WindowShare = part.WindowShare;
                 ring.SetSealed(part.Sealed, animate);
             }
 
             part.Visual.Renderers = part.Visual.Root.GetComponentsInChildren<Renderer>(true);
             part.Visual.CaptureNatural();
+            if (ring != null)
+            {
+                ring.SetGlassHighlight(highlighted);
+            }
         }
 
         // ─── Seamless stack ──────────────────────────────────────────────────
@@ -595,6 +788,7 @@ namespace Galilego.Building
 
         private void CancelHullRingAim()
         {
+            CancelHullRingGlassAim();
             if (hullRingAim == null && hullRingAimGhost == null)
             {
                 return;
@@ -697,13 +891,13 @@ namespace Galilego.Building
         }
 
         /// <summary>
-        /// Two numbers on the reticle while the size drag runs: height above it,
-        /// diameter below. No plate — the game's other world labels (hotbar toast,
-        /// aim HUD) are stroked text, so this one is too.
+        /// Two numbers on the reticle while a drag runs: height above it, diameter
+        /// below (or the glazing width while the pane is being stretched). No
+        /// plate — the game's other world labels are stroked text, so this one is too.
         /// </summary>
         private void DrawHullRingHud()
         {
-            if (hullRingAim == null)
+            if (hullRingAim == null && hullRingGlassAim == null)
             {
                 return;
             }
@@ -713,17 +907,30 @@ namespace Galilego.Building
             float centerX = Screen.width * 0.5f;
             float centerY = Screen.height * 0.5f;
 
+            if (hullRingGlassAim != null)
+            {
+                PlacedPart target = hullRingGlassAim.Index >= 0 && hullRingGlassAim.Index < parts.Count
+                    ? parts[hullRingGlassAim.Index]
+                    : null;
+                float share = target != null ? target.WindowShare : hullRingGlassAim.Share;
+                DrawHullRingReadout(new Vector2(centerX, centerY - (76f * scale)),
+                    "СТЕКЛО", Mathf.RoundToInt(share * 100f) + " %", scale);
+                DrawHullRingReadout(new Vector2(centerX, centerY + (76f * scale)),
+                    "ДУГА", Mathf.RoundToInt(share * 360f) + "°", scale);
+                return;
+            }
+
             DrawHullRingReadout(new Vector2(centerX, centerY - (76f * scale)),
-                "H", hullRingAim.Height, scale);
+                "H", hullRingAim.Height.ToString("F2") + " м", scale);
             DrawHullRingReadout(new Vector2(centerX, centerY + (76f * scale)),
-                "Ø", hullRingAim.Radius * 2f, scale);
+                "Ø", (hullRingAim.Radius * 2f).ToString("F2") + " м", scale);
         }
 
-        /// <summary>One big stroked number centred on the reticle: "H 1,00 м".</summary>
-        private void DrawHullRingReadout(Vector2 center, string label, float meters, float scale)
+        /// <summary>One big stroked label centred on the reticle: "H 1,00 м".</summary>
+        private void DrawHullRingReadout(Vector2 center, string label, string value, float scale)
         {
             hullRingReadoutStyle.fontSize = UiFonts.FitSize(Mathf.RoundToInt(24f * scale));
-            string text = label + " " + meters.ToString("F2") + " м";
+            string text = label + " " + value;
 
             var rect = new Rect(center.x - (300f * scale), center.y - (18f * scale),
                 600f * scale, 36f * scale);
@@ -771,23 +978,28 @@ namespace Galilego.Building
             PlacedPart target = parts[hullRingSealTarget];
             bool sealedRing = target.Sealed;
             bool glazed = target.Kind == PartKind.HullRingWindow;
-            string text = glazed
-                ? (sealedRing
-                    ? "<b>ЛАЙНЕР ЗАПАЯН</b> · стена гладкая · стекло на месте\n<b>ПКМ</b> — распаять"
-                    : "<b>ПОЛОСТЬ ОТКРЫТА</b> · 106 мм · под провода · стекло на месте\n<b>ПКМ</b> — запаять лайнером")
-                : (sealedRing
-                    ? "<b>ЛАЙНЕР ЗАПАЯН</b> · стена гладкая\n<b>ПКМ</b> — распаять"
-                    : "<b>ПОЛОСТЬ ОТКРЫТА</b> · 96 мм · под провода\n<b>ПКМ</b> — запаять лайнером");
-            float w = 440f * scale;
+            bool onGlass = glazed && hullRingAimOnGlass;
+            string text = onGlass
+                ? "<b>СТЕКЛО</b> · " + Mathf.RoundToInt(target.WindowShare * 100f)
+                    + " % окружности · дуга " + Mathf.RoundToInt(target.WindowShare * 360f) + "°\n"
+                    + "<b>ПКМ + ←/→</b> — ширина остекления, шаг 10 % · по стене — запаять"
+                : glazed
+                    ? (sealedRing
+                        ? "<b>ЛАЙНЕР ЗАПАЯН</b> · стена гладкая · стекло на месте\n<b>ПКМ</b> — распаять"
+                        : "<b>ПОЛОСТЬ ОТКРЫТА</b> · 106 мм · под провода · стекло на месте\n<b>ПКМ</b> — запаять лайнером")
+                    : (sealedRing
+                        ? "<b>ЛАЙНЕР ЗАПАЯН</b> · стена гладкая\n<b>ПКМ</b> — распаять"
+                        : "<b>ПОЛОСТЬ ОТКРЫТА</b> · 96 мм · под провода\n<b>ПКМ</b> — запаять лайнером");
+            float w = 520f * scale;
             float h = 56f * scale;
             var box = new Rect((Screen.width * 0.5f) + (70f * scale),
                 (Screen.height * 0.5f) + (30f * scale), w, h);
             Color previous = GUI.color;
             GUI.color = new Color(0f, 0f, 0f, 0.55f);
             GUI.DrawTexture(box, Texture2D.whiteTexture);
-            GUI.color = sealedRing
-                ? new Color(1f, 0.80f, 0.50f, 1f)
-                : new Color(0.55f, 1f, 0.65f, 1f);
+            GUI.color = onGlass
+                ? new Color(0.55f, 0.86f, 1f, 1f)
+                : sealedRing ? new Color(1f, 0.80f, 0.50f, 1f) : new Color(0.55f, 1f, 0.65f, 1f);
             GUI.Label(new Rect(box.x + (12f * scale), box.y + (2f * scale),
                 w - (24f * scale), h - (4f * scale)), text, hullRingSealStyle);
             GUI.color = previous;

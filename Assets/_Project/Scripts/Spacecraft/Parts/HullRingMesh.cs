@@ -23,6 +23,12 @@ namespace Galilego.Spacecraft
         /// <summary>0 — plain ring (M-05); 2 — glazed ring (M-05W).</summary>
         public int Windows;
 
+        /// <summary>
+        /// Share of the circumference the window OUTLINES take together (frames
+        /// included), 0.1–0.9. Two windows, so each outline is share/2 of the circle.
+        /// </summary>
+        public float WindowsShare;
+
         /// <summary>The inner liner is welded in (cavity closed, wall flush and smooth).</summary>
         public bool Sealed;
 
@@ -73,8 +79,11 @@ namespace Galilego.Spacecraft
         public const int SubRecess = 8;
         public const int SubmeshCount = 9;
 
-        /// <summary>Angular width of one window (outer outline, bezel included).</summary>
+        /// <summary>Angular width of one window at the default share (2 × 54° = 30 %).</summary>
         public const float WindowArcDegrees = 54f;
+
+        /// <summary>Share of the circle two windows take at the default 54° each.</summary>
+        public const float DefaultWindowsShare = WindowArcDegrees / 180f;
 
         /// <summary>Cavity depth of the plain ring (wall 128 mm = 16 + 96 + 16).</summary>
         public const float StandardCavity = 0.096f;
@@ -85,9 +94,36 @@ namespace Galilego.Spacecraft
         private const float Tau = Mathf.PI * 2f;
 
         /// <summary>True when a ring of this size is tall enough to carry its windows.</summary>
-        public static bool WindowsFit(float radius, float height)
+        public static bool WindowsFit(float radius, float height, float share)
         {
-            return WindowLayout.Create(radius, height, 2) != null;
+            return WindowLayout.Create(radius, height, 2, share) != null;
+        }
+
+        /// <summary>
+        /// Is the point (angle around the ring, height above the ring bottom) on a
+        /// window — glass or its frame? The aim pick uses it to tell "aimed at the
+        /// glass" from "aimed at the wall"; the rounded corners are ignored, the
+        /// rectangle of the outline is enough.
+        /// </summary>
+        public static bool IsGlassAt(float radius, float height, float share, float angle, float y)
+        {
+            WindowLayout win = WindowLayout.Create(radius, height, 2, share);
+            if (win == null || Mathf.Abs(y - win.Yc) > win.HoleHalfHeight)
+            {
+                return false;
+            }
+
+            for (int w = 0; w < win.Count; w++)
+            {
+                float delta = Mathf.DeltaAngle(angle * Mathf.Rad2Deg, win.Center[w] * Mathf.Rad2Deg)
+                    * Mathf.Deg2Rad;
+                if (Mathf.Abs(delta) * win.Rref <= win.HoleHalfWidth)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>Fill an existing mesh (reused, never recreated: HDRP batches keep its id).</summary>
@@ -113,7 +149,7 @@ namespace Galilego.Spacecraft
 
             var b = new Builder(tile);
             float[] nodes = Nodes(segments);
-            WindowLayout win = WindowLayout.Create(radius, height, shape.Windows);
+            WindowLayout win = WindowLayout.Create(radius, height, shape.Windows, shape.WindowsShare);
             List<float> line = win != null ? win.BuildLine(nodes) : new List<float>(nodes);
 
             // Every full-circle surface (flanges, end faces, weld strips, walls) uses the
@@ -243,14 +279,21 @@ namespace Galilego.Spacecraft
             public int CornerSteps = 6;
             public int HorizSteps;
 
-            public static WindowLayout Create(float radius, float height, int count)
+            public static WindowLayout Create(float radius, float height, int count, float share)
             {
                 if (count <= 0)
                 {
                     return null;
                 }
 
-                float half = WindowArcDegrees * Mathf.Deg2Rad * 0.5f;
+                // share — the part of the whole circle the window OUTLINES take
+                // together (two 54° windows = 0.30 by default). A metal bridge of
+                // at least 12° stays between neighbours, so 0.1–0.9 is always legal.
+                share = Mathf.Clamp(share, 0.05f, 0.95f);
+                float pitch = Tau / count;
+                float arc = Mathf.Clamp(share * Tau / count, 8f * Mathf.Deg2Rad,
+                    pitch - (12f * Mathf.Deg2Rad));
+                float half = arc * 0.5f;
                 float aOut = radius * half;
                 float margin = Mathf.Clamp(0.14f * height, 0.10f, 0.24f);
                 float bOut = (0.5f * height) - margin;

@@ -44,6 +44,7 @@ namespace Galilego.Building
             public bool Radial;
             public int Group;
             public bool Sealed;
+            public float WindowShare;
             public bool TopOccupied;
             public bool BottomOccupied;
             public string EngineId;
@@ -184,6 +185,7 @@ namespace Galilego.Building
                     Radial = p.Radial,
                     Group = p.Group,
                     Sealed = p.Sealed,
+                    WindowShare = p.WindowShare,
                     TopOccupied = p.TopOccupied,
                     BottomOccupied = p.BottomOccupied,
                     EngineId = p.EngineSpec != null ? p.EngineSpec.Id : null,
@@ -232,7 +234,8 @@ namespace Galilego.Building
                     PartSnapshot s = snapshot.Parts[i];
                     PlacedPart part = AddPart(
                         s.Kind, s.Metrics, s.Pivot, s.ParentIndex, s.ParentOnTop,
-                        EngineFor(s.EngineId), s.Rotation, s.Radial, s.Group, s.Sealed);
+                        EngineFor(s.EngineId), s.Rotation, s.Radial, s.Group, s.Sealed,
+                        s.WindowShare);
                     if (part == null)
                     {
                         continue;
@@ -290,6 +293,7 @@ namespace Galilego.Building
                 hash = (hash * 31) + (p.TopOccupied ? 4 : 0);
                 hash = (hash * 31) + (p.BottomOccupied ? 8 : 0);
                 hash = (hash * 31) + (p.Sealed ? 16 : 0);
+                hash = (hash * 31) + Mathf.RoundToInt(p.WindowShare * 1000f);
                 hash = (hash * 31) + p.Group;
                 hash = (hash * 31) + (p.EngineSpec != null ? p.EngineSpec.Id.GetHashCode() : 0);
                 if (p.Fairing != null)

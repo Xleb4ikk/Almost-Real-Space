@@ -223,6 +223,13 @@ namespace Galilego.Building
         /// </summary>
         public bool Sealed;
 
+        /// <summary>
+        /// Glazed ring only: share of the circumference the two windows take
+        /// (0.1–0.9, frames included; 0.30 = the default 2 × 54°). Set on an
+        /// installed ring with the empty-hand RMB drag. 0 on a plain ring.
+        /// </summary>
+        public float WindowShare;
+
         /// <summary>Something already sits on the top node.</summary>
         public bool TopOccupied;
 

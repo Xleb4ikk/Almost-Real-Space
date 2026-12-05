@@ -41,6 +41,13 @@ namespace Galilego.Building
         public const float HullRingMinHeight = 0.2f;
         public const float HullRingMaxHeight = 6f;
 
+        // Glazing share of the M-05W: how much of the circumference the two
+        // windows take together (frames included), 10–90 % in 10 % steps.
+        public const float HullRingWindowShareMin = 0.10f;
+        public const float HullRingWindowShareMax = 0.90f;
+        public const float HullRingWindowShareStep = 0.10f;
+        public const float HullRingWindowShareDefault = 0.30f;
+
         // Physics placeholders
         private const double SeparatorSteelDensity = 7850d;
 
@@ -250,14 +257,18 @@ namespace Galilego.Building
 
         /// <summary>
         /// Glazed hull ring (M-05W): same shell and flanges as the M-05, with the
-        /// two 54° window apertures cut out of the outer skin and glazed. Sealing
+        /// two window apertures cut out of the outer skin and glazed. Sealing
         /// welds the liner over the METAL sectors only — the glazing never changes.
+        /// windowShare — share of the circumference the windows take (0.1–0.9).
         /// </summary>
-        public static PartMetrics MeasureHullRingWindow(float radius, float height, bool sealedRing)
+        public static PartMetrics MeasureHullRingWindow(
+            float radius, float height, bool sealedRing,
+            float windowShare = HullRingWindowShareDefault)
         {
             radius = Mathf.Clamp(radius, HullRingMinRadius, HullRingMaxRadius);
             height = Mathf.Clamp(height, HullRingMinHeight, HullRingMaxHeight);
-            double mass = ProceduralHullRing.EstimateWindowMassKg(radius, height, sealedRing);
+            windowShare = Mathf.Clamp(windowShare, HullRingWindowShareMin, HullRingWindowShareMax);
+            double mass = ProceduralHullRing.EstimateWindowMassKg(radius, height, sealedRing, windowShare);
             return new PartMetrics(radius, radius, height, height * 0.5f, 0f, height,
                 mass, TankJointNewtons, 1e12d);
         }
@@ -265,10 +276,12 @@ namespace Galilego.Building
         /// <summary>
         /// Metrics of either hull-ring variant (the builder treats them as one kind).
         /// </summary>
-        public static PartMetrics MeasureHullRingKind(PartKind kind, float radius, float height, bool sealedRing)
+        public static PartMetrics MeasureHullRingKind(
+            PartKind kind, float radius, float height, bool sealedRing,
+            float windowShare = HullRingWindowShareDefault)
         {
             return kind == PartKind.HullRingWindow
-                ? MeasureHullRingWindow(radius, height, sealedRing)
+                ? MeasureHullRingWindow(radius, height, sealedRing, windowShare)
                 : MeasureHullRing(radius, height, sealedRing);
         }
 
@@ -290,6 +303,9 @@ namespace Galilego.Building
 
         // M-05W only: glazing, rubber gasket, bracket steel, recess and stencil.
         public static Material HullRingWindowGlassMaterial { get; private set; }
+
+        /// <summary>Glass under the aim: same pane, tinted and emissive so it reads as "hittable".</summary>
+        public static Material HullRingWindowGlassHighlightMaterial { get; private set; }
 
         public static Material HullRingWindowGasketMaterial { get; private set; }
 
@@ -385,6 +401,32 @@ namespace Galilego.Building
             Material stencil = CreateHullRingMaterial(
                 "HullRingWindowStencil", new Color(0.045f, 0.047f, 0.052f), 0f, 0.45f);
             RegisterHullRingWindowMaterials(glass, gasket, bracket, recess, stencil);
+            HullRingWindowGlassHighlightMaterial = CreateHullRingGlassHighlight(glass);
+        }
+
+        /// <summary>
+        /// The same pane, tinted mint and emissive: shown while the empty hand aims
+        /// straight at the glass, so "this window responds to the mouse" is visible
+        /// before anything is pressed.
+        /// </summary>
+        private static Material CreateHullRingGlassHighlight(Material glass)
+        {
+            if (glass == null)
+            {
+                return null;
+            }
+
+            var material = new Material(glass)
+            {
+                name = "HullRingWindowGlassHighlight",
+                hideFlags = HideFlags.DontSave
+            };
+            material.SetColor("_BaseColor", new Color(0.35f, 1f, 0.70f, 1f));
+            material.SetColor("_EmissiveColor", new Color(0.14f, 0.80f, 0.40f));
+            material.SetColor("_EmissiveColorLDR", new Color(0.14f, 0.80f, 0.40f));
+            material.SetFloat("_EmissiveColorMode", 1f);
+            material.renderQueue = HullRingWindowGlassQueue + 1;
+            return material;
         }
 
         /// <summary>
@@ -710,6 +752,7 @@ namespace Galilego.Building
             ring.SteelMaterial = HullRingSteelMaterial != null ? HullRingSteelMaterial : fallbackSide;
             ring.FrameMaterial = HullRingWindowBracketMaterial;
             ring.GlassMaterial = HullRingWindowGlassMaterial;
+            ring.GlassHighlightMaterial = HullRingWindowGlassHighlightMaterial;
             ring.GasketMaterial = HullRingWindowGasketMaterial;
             ring.RecessMaterial = HullRingWindowRecessMaterial;
         }
@@ -820,7 +863,8 @@ namespace Galilego.Building
         public static PartVisual CreateVisual(
             PartKind kind, PartMetrics metrics, EngineTemplate engine,
             Material tankSide, Material tankCap, Material separatorMaterial, Transform parent,
-            bool withCollider = true, bool hullRingSealed = false)
+            bool withCollider = true, bool hullRingSealed = false,
+            float hullRingWindowShare = HullRingWindowShareDefault)
         {
             var root = new GameObject(DisplayName(kind, engine != null ? engine.Spec : null));
             root.transform.SetParent(parent, false);
@@ -872,6 +916,7 @@ namespace Galilego.Building
                     ring.Radius = metrics.Radius;
                     ring.Height = metrics.Height;
                     ring.Windows = kind == PartKind.HullRingWindow ? 2 : 0;
+                    ring.WindowShare = hullRingWindowShare;
                     ring.Cavity = kind == PartKind.HullRingWindow
                         ? HullRingMesh.WindowCavity : HullRingMesh.StandardCavity;
                     ring.Sealed = hullRingSealed;

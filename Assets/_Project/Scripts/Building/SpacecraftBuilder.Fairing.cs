@@ -626,10 +626,19 @@ namespace Galilego.Building
                 return;
             }
 
-            // Hull ring: empty-hand RMB toggles the liner (seal / unseal).
-            int ring = hullRingSealTarget >= 0 ? hullRingSealTarget : FindAimedHullRingIndex();
+            // Hull ring: empty-hand RMB toggles the liner (seal / unseal);
+            // straight into the glazing it grabs the window width instead.
+            int ring = hullRingSealTarget >= 0
+                ? hullRingSealTarget
+                : FindAimedHullRingIndex(out hullRingAimOnGlass);
             if (ring >= 0)
             {
+                if (hullRingAimOnGlass && parts[ring].Kind == PartKind.HullRingWindow)
+                {
+                    BeginHullRingGlassAim(ring);
+                    return;
+                }
+
                 ToggleHullRingSeal(ring);
                 return;
             }

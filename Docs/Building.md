@@ -82,6 +82,27 @@ fresh default preset and automatic mode again.
 A ring takes any free node under the reticle, top **or bottom**, so a stack can
 also grow downwards; the curved seam logic is unchanged.
 
+### Glazing width (M-05W, an installed ring)
+
+The two windows take a **share of the circumference**:
+`PlacedPart.WindowShare`, 0.10–0.90 in 0.10 steps (`PartCatalog
+.HullRingWindowShare*`); the default 0.30 is the old 2 × 54°. Mass follows it
+(`ProceduralHullRing.EstimateWindowMassKg`).
+
+* **Aim.** Empty hand, crosshair straight into a pane: the glass lights up
+  (mint emissive copy of the glass material, `SetGlassHighlight`). The test is
+  analytic — `FindAimedHullRingIndex(out onGlass)` takes the hollow-cylinder hit
+  and asks `HullRingMesh.IsGlassAt` with the same window layout the mesh was
+  built from, so aim and visual cannot disagree.
+* **Drag.** RMB held + ←/→ stretches or narrows the panes live in 10 % steps
+  (same `MouseDelta` accumulation as the ring size drag); the reticle readout
+  shows `СТЕКЛО 30 %` / `ДУГА 108°`. Release keeps the value.
+* **The wall still seals.** Aiming at the metal and pressing RMB toggles the
+  liner exactly as before — the glass is the only part that became a handle.
+
+The window layout is share-aware: `WindowLayout.Create(radius, height, count,
+share)` keeps a ≥ 12° metal bridge between the panes, so 90 % never merges them.
+
 * Equal to the host's (`±3 mm`) — `RefreshHullRingJoins` drops both flanges and
   the pair reads as one tube.
 * Different — the ring stands as a step: a wider collar or a narrower neck.

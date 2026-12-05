@@ -32,8 +32,11 @@ namespace Galilego.Spacecraft
         [Min(0.10f)] public float Height = 1f;
         [Range(24, 256)] public int Segments = 120;
 
-        [Tooltip("0 — M-05, 2 — M-05W (два окна по 54°).")]
+        [Tooltip("0 — M-05, 2 — M-05W (два окна).")]
         [Range(0, 6)] public int Windows;
+
+        [Tooltip("Доля окружности под окна: 0.1–0.9 (2 × 54° = 0.30).")]
+        [Range(0.1f, 0.9f)] public float WindowShare = HullRingMesh.DefaultWindowsShare;
 
         [Header("Двойная стенка")]
         [Min(0.002f)] public float OuterSkin = 0.016f;
@@ -65,6 +68,8 @@ namespace Galilego.Spacecraft
         [Tooltip("Рама окна (сатинированная сталь).")]
         public Material FrameMaterial;
         public Material GlassMaterial;
+        [Tooltip("Стекло под прицелом: подсветка остекления (миника, эмиссия).")]
+        public Material GlassHighlightMaterial;
         public Material GasketMaterial;
         [Tooltip("Откос окна (тёмный).")]
         public Material RecessMaterial;
@@ -83,6 +88,7 @@ namespace Galilego.Spacecraft
         private Mesh mesh;
         private MeshFilter filter;
         private MeshRenderer meshRenderer;
+        private bool glassHighlight;
 
         /// <summary>Радиус внутренней поверхности лайнера, м.</summary>
         public float InnerRadius
@@ -111,7 +117,7 @@ namespace Galilego.Spacecraft
         /// <summary>Окна реально построены (кольцо достаточно высокое).</summary>
         public bool HasWindows
         {
-            get { return Windows > 0 && HullRingMesh.WindowsFit(Radius, Height); }
+            get { return Windows > 0 && HullRingMesh.WindowsFit(Radius, Height, WindowShare); }
         }
 
         private void OnEnable()
@@ -175,6 +181,7 @@ namespace Galilego.Spacecraft
                     Segments = Segments,
                     BoltCount = BoltCount,
                     Windows = Windows,
+                    WindowsShare = WindowShare,
                     Sealed = Sealed,
                     JoinBottom = JoinBottom,
                     JoinTop = JoinTop,
@@ -205,6 +212,12 @@ namespace Galilego.Spacecraft
             Material hull = HullMaterial;
             Material steel = SteelMaterial != null ? SteelMaterial : hull;
             Material liner = LinerMaterial != null ? LinerMaterial : hull;
+            Material glass = GlassMaterial != null ? GlassMaterial : liner;
+            if (glassHighlight && GlassHighlightMaterial != null)
+            {
+                glass = GlassHighlightMaterial;
+            }
+
             return new[]
             {
                 hull,
@@ -213,10 +226,45 @@ namespace Galilego.Spacecraft
                 SolderMaterial != null ? SolderMaterial : liner,
                 steel,
                 FrameMaterial != null ? FrameMaterial : steel,
-                GlassMaterial != null ? GlassMaterial : liner,
+                glass,
                 GasketMaterial != null ? GasketMaterial : steel,
                 RecessMaterial != null ? RecessMaterial : (PrimerMaterial != null ? PrimerMaterial : hull),
             };
+        }
+
+        /// <summary>Стекло сейчас подсвечено (прицел на окне).</summary>
+        public bool GlassHighlightActive { get { return glassHighlight; } }
+
+        /// <summary>
+        /// Подсветить стекло (прицел наведён прямо в окно). Материал меняется
+        /// только у подмеша стекла, меш не перестраивается.
+        /// </summary>
+        public void SetGlassHighlight(bool on)
+        {
+            if (glassHighlight == on)
+            {
+                return;
+            }
+
+            glassHighlight = on;
+            if (meshRenderer != null)
+            {
+                meshRenderer.sharedMaterials = BuildMaterialSlots();
+            }
+        }
+
+        /// <summary>Задать долю окружности под окна и перестроить, если она изменилась.</summary>
+        public bool SetWindowShare(float share)
+        {
+            share = Mathf.Clamp(share, 0.1f, 0.9f);
+            if (Mathf.Abs(WindowShare - share) < 1e-4f)
+            {
+                return false;
+            }
+
+            WindowShare = share;
+            Rebuild();
+            return true;
         }
 
         /// <summary>
@@ -340,12 +388,14 @@ namespace Galilego.Spacecraft
 
         /// <summary>
         /// Оценка массы остеклённого кольца M-05W, кг. Тот же корпус, фланцы и
-        /// болты, что у M-05, но в проёмах двух окон по 54° обшивка вырезана и
-        /// вставлено 10-мм стекло. Запайка (sealedRing) ставит панели лайнера
-        /// только на металлические секторы — как у M-05; стекло остаётся стеклом.
-        /// Плюс резиновый уплотнитель по периметру окон.
+        /// болты, что у M-05, но в проёмах окон (share окружности, по умолчанию
+        /// 2 × 54°) обшивка вырезана и вставлено 10-мм стекло. Запайка
+        /// (sealedRing) ставит панели лайнера только на металлические секторы —
+        /// как у M-05; стекло остаётся стеклом. Плюс резиновый уплотнитель по
+        /// периметру окон.
         /// </summary>
-        public static double EstimateWindowMassKg(float radius, float height, bool sealedRing)
+        public static double EstimateWindowMassKg(
+            float radius, float height, bool sealedRing, float share)
         {
             const double AluminumDensity = 2700d;
             const double GlassDensity = 2500d;
@@ -353,7 +403,7 @@ namespace Galilego.Spacecraft
             const float Outer = 0.016f;
             const float Liner = 0.016f;
             const float GlassThickness = 0.010f;
-            const float WindowArc = 0.30f;                    // 2 × 54° из 360°
+            float WindowArc = Mathf.Clamp(share, 0.05f, 0.95f);   // доля окружности под окна
             const float Flange = 0.075f;
             const float GasketSection = 0.020f;
 
