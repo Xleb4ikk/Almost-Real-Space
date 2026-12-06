@@ -15,8 +15,11 @@ namespace Galilego.Building
         /// <summary>Fairing base plate; the shell (PlacedPart.Fairing) is built on top of it.</summary>
         Fairing = 5,
 
-        /// <summary>M-05 double-wall hull ring: a stack segment; the diameter follows
-        /// a ring below unless the player set it by hand in the size editor.</summary>
+        /// <summary>
+        /// M-05 double-wall hull ring: a stack segment. A ring attached to another
+        /// ring takes that ring's diameter and cannot change it — a hull stack
+        /// stays one tube; anywhere else the slot's manual diameter applies.
+        /// </summary>
         HullRing = 6,
 
         /// <summary>
@@ -66,10 +69,10 @@ namespace Galilego.Building
         public string EngineId;
 
         /// <summary>
-        /// Hull ring: the diameter was set by hand in the size editor. A ring that
-        /// stands on another ring takes that ring's diameter automatically, but
-        /// never over a number the player typed — that is the whole point of the
-        /// field. Re-pick the part from the inventory to go back to automatic.
+        /// Hull ring: the diameter was set by hand in the size editor. It is used
+        /// only when the ring is NOT attached to another hull ring: a ring on a
+        /// ring takes the host's diameter and must not override it (the stack
+        /// stays one tube). Re-pick the part from the inventory for a fresh preset.
         /// </summary>
         public bool DiameterSet;
 

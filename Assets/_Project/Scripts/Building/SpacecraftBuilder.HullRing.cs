@@ -15,11 +15,13 @@ namespace Galilego.Building
     /// Flow in build mode:
     ///   1. The "Кольцо корпуса M-05 / M-05W" hotbar slot shows the ring on a free stack
     ///      node. The node gives the axis and the position. On another ring the
-    ///      diameter follows that ring — a hull stack stays one tube; on anything
-    ///      else the diameter is the slot preset's (RMB menu), the height too.
+    ///      diameter follows that ring and is locked — a hull stack stays one
+    ///      tube; on anything else the diameter is the slot preset's (RMB menu),
+    ///      the height too.
     ///   2. RMB starts the size drag in 0.25 m steps: left/right the diameter,
-    ///      up/down the height (release — place). A plain click keeps the preset
-    ///      sizes; the drag starts from what the ghost shows (inherited included).
+    ///      up/down the height (release — place). On another ring the diameter
+    ///      does not respond — only the height changes; a plain click keeps the
+    ///      preset sizes; the drag starts from what the ghost shows.
     ///   3. A ring that touches another ring of the same radius has no flange on that
     ///      end: the two read as one monolithic tube (RefreshHullRingJoins). They stay
     ///      separate parts: own collider, own Alt highlight, own seal state.
@@ -47,6 +49,7 @@ namespace Galilego.Building
             public float StartHeight;
             public Vector2 Drag;
             public bool OnTop = true;
+            public bool DiameterLocked;
             public bool Valid;
         }
 
@@ -500,15 +503,15 @@ namespace Galilego.Building
 
             // A free node of a stack part under the reticle: the ring sits on it
             // (or hangs under it), concentric with its axis. On another ring the
-            // diameter follows it — a hull stack must stay one tube — unless the
-            // player set the diameter by hand; any other host uses the preset's.
+            // diameter follows it and is locked — a hull stack must stay one
+            // tube; any other host uses the preset's.
             if (BuildMath.TryFindSnap(parts, fallback, rayOrigin, rayDirection, coneTangent,
                     out BuildMath.SnapHit hit)
                 && parts[hit.PartIndex].Kind != PartKind.Capsule)
             {
                 pivot = hit.Pivot;
                 host = hit.PartIndex;
-                metrics = HullRingMetricsOn(kind, host, hit.OnTop, fallback, preset.DiameterSet);
+                metrics = HullRingMetricsOn(kind, host, hit.OnTop, fallback);
                 hasSnap = true;
                 snap = hit;
                 valid = CheckPlacement(pivot, metrics, host, kind);
@@ -523,7 +526,7 @@ namespace Galilego.Building
                 {
                     pivot = near.Pivot;
                     host = near.PartIndex;
-                    metrics = HullRingMetricsOn(kind, host, near.OnTop, fallback, preset.DiameterSet);
+                    metrics = HullRingMetricsOn(kind, host, near.OnTop, fallback);
                     hasSnap = true;
                     snap = near;
                     valid = CheckPlacement(pivot, metrics, host, kind);
@@ -543,7 +546,7 @@ namespace Galilego.Building
                 {
                     pivot = near.Pivot;
                     host = near.PartIndex;
-                    metrics = HullRingMetricsOn(kind, host, near.OnTop, fallback, preset.DiameterSet);
+                    metrics = HullRingMetricsOn(kind, host, near.OnTop, fallback);
                     hasSnap = true;
                     snap = near;
                     valid = CheckPlacement(pivot, metrics, host, kind);
@@ -572,17 +575,16 @@ namespace Galilego.Building
 
         /// <summary>
         /// Sizes of the ring ghost on a node. Standing on another ring it takes
-        /// that ring's diameter — a hull stack must stay one tube and the seams
-        /// drop their flanges (RefreshHullRingJoins needs equal radii) — unless
-        /// the player set the diameter by hand (preset.DiameterSet). Any other
-        /// host (tank, separator) and the pad use the preset's diameter.
+        /// that ring's diameter, and the diameter is locked there: a hull stack
+        /// must stay one tube and the seams drop their flanges
+        /// (RefreshHullRingJoins needs equal radii). The slot's manual preset
+        /// never overrides a ring below. Any other host (tank, separator) and the
+        /// pad use the preset's diameter, which stays editable there.
         /// </summary>
         private PartMetrics HullRingMetricsOn(
-            PartKind kind, int hostIndex, bool onTop, PartMetrics fallback, bool diameterSet)
+            PartKind kind, int hostIndex, bool onTop, PartMetrics fallback)
         {
-            if (diameterSet
-                || hostIndex < 0 || hostIndex >= parts.Count
-                || !PartCatalog.IsHullRing(parts[hostIndex].Kind))
+            if (!IsHullRingHost(hostIndex))
             {
                 return fallback;
             }
@@ -595,10 +597,21 @@ namespace Galilego.Building
         }
 
         /// <summary>
+        /// The host that dictates the diameter: an actual hull ring, not a tank,
+        /// a separator or the pad (the inheritance must not spread past rings).
+        /// </summary>
+        private bool IsHullRingHost(int index)
+        {
+            return index >= 0 && index < parts.Count
+                && PartCatalog.IsHullRing(parts[index].Kind);
+        }
+
+        /// <summary>
         /// Diameter the ring in hand would be placed with right now: the one
-        /// inherited from the ring under the aim, or the slot preset. The size
-        /// editor starts from this number, so the first arrow press continues from
-        /// what the ghost shows instead of jumping back to a stale preset value.
+        /// inherited from the ring under the aim (locked there), or the slot
+        /// preset. The size editor starts from this number, so the first arrow
+        /// press continues from what the ghost shows instead of jumping back to a
+        /// stale preset value.
         /// </summary>
         public float HullRingPlacementDiameter
         {
@@ -612,6 +625,26 @@ namespace Galilego.Building
                 return ghostVisible && PartCatalog.IsHullRing(ghostKind)
                     ? hullRingCandidateRadius * 2f
                     : 0f;
+            }
+        }
+
+        /// <summary>
+        /// True while the ring in hand is attached to another hull ring: the
+        /// diameter is that ring's and the size editors must not change it.
+        /// Only ring-on-ring is locked — on a tank, a separator or the pad the
+        /// diameter stays the player's.
+        /// </summary>
+        public bool HullRingPlacementDiameterLocked
+        {
+            get
+            {
+                if (hullRingAim != null)
+                {
+                    return hullRingAim.DiameterLocked;
+                }
+
+                return ghostVisible && PartCatalog.IsHullRing(ghostKind)
+                    && IsHullRingHost(hullRingCandidateHost);
             }
         }
 
@@ -646,6 +679,7 @@ namespace Galilego.Building
                 // Bottom-node aim: the ring hangs under the host, and the parent
                 // link plus the node occupancy must be recorded that way round.
                 OnTop = !lastSnapFound || lastSnap.OnTop,
+                DiameterLocked = IsHullRingHost(hullRingCandidateHost),
                 Valid = true,
             };
 
@@ -683,13 +717,12 @@ namespace Galilego.Building
             }
 
             // Drag in whole 0.25 m steps: left/right widens or narrows the ring,
-            // up/down makes it taller or shorter. The drag starts from what the
-            // ghost shows (the inherited diameter included), so the first step
-            // never jumps. The mouse is accumulated per frame (the cursor is
+            // up/down makes it taller or shorter. On another ring left/right is
+            // dead: the diameter is the host's and stays the host's, so only the
+            // height responds. The mouse is accumulated per frame (the cursor is
             // locked), not read as a cursor position.
             st.Drag += PlayerInput.MouseDelta();
             float step = HullRingStepAxisNow();
-            float stepsX = Mathf.Round(st.Drag.x / step);
             float stepsY = Mathf.Round(st.Drag.y / step);
 
             st.Height = Mathf.Clamp(
@@ -697,10 +730,16 @@ namespace Galilego.Building
                 PartCatalog.HullRingMinHeight,
                 PartCatalog.HullRingMaxHeight);
 
-            float diameter = Mathf.Clamp(
-                (st.StartRadius * 2f) + (stepsX * HullRingStepMeters),
-                PartCatalog.HullRingMinRadius * 2f,
-                PartCatalog.HullRingMaxRadius * 2f);
+            float diameter = st.StartRadius * 2f;
+            if (!st.DiameterLocked)
+            {
+                float stepsX = Mathf.Round(st.Drag.x / step);
+                diameter = Mathf.Clamp(
+                    (st.StartRadius * 2f) + (stepsX * HullRingStepMeters),
+                    PartCatalog.HullRingMinRadius * 2f,
+                    PartCatalog.HullRingMaxRadius * 2f);
+            }
+
             st.Radius = diameter * 0.5f;
 
             PartMetrics metrics = PartCatalog.MeasureHullRingKind(st.Kind, st.Radius, st.Height, false);
@@ -926,7 +965,8 @@ namespace Galilego.Building
             DrawHullRingReadout(new Vector2(centerX, centerY - (76f * scale)),
                 "H", hullRingAim.Height.ToString("F2") + " м", scale);
             DrawHullRingReadout(new Vector2(centerX, centerY + (76f * scale)),
-                "Ø", (hullRingAim.Radius * 2f).ToString("F2") + " м", scale);
+                "Ø", (hullRingAim.Radius * 2f).ToString("F2") + " м"
+                    + (hullRingAim.DiameterLocked ? " · от кольца" : string.Empty), scale);
         }
 
         /// <summary>One big stroked label centred on the reticle: "H 1,00 м".</summary>

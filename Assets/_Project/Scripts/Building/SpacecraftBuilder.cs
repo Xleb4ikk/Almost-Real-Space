@@ -1595,9 +1595,10 @@ namespace Galilego.Building
                     // Fixed model; the ring size is the only preset choice.
                     return new PartPreset { Kind = kind, Count = RcsBlockPlacement.DefaultCount };
                 case PartKind.HullRing:
-                    // Diameter and height are the slot's own preset; the aim sets
-                    // the position. Always placed open; an empty-hand RMB on the
-                    // installed ring seals it, the next one unseals it again.
+                    // Diameter and height are the slot's own preset; on another
+                    // ring the diameter follows that ring and is locked. The aim
+                    // sets the position. Always placed open; an empty-hand RMB on
+                    // the installed ring seals it, the next one unseals it again.
                     return new PartPreset
                     {
                         Kind = kind,
@@ -1606,9 +1607,10 @@ namespace Galilego.Building
                         Count = 0,
                     };
                 case PartKind.HullRingWindow:
-                    // Same segment as the M-05, glazed: diameter and height are the
-                    // slot's preset, the aim sets the position. Placed glazed; the
-                    // empty-hand RMB blanks/unblanks the two windows.
+                    // Same segment as the M-05, glazed: diameter and height are
+                    // the slot's preset off-ring (on a ring the diameter is the
+                    // host's and locked), the aim sets the position. Placed
+                    // glazed; the empty-hand RMB blanks/unblanks the two windows.
                     return new PartPreset
                     {
                         Kind = kind,

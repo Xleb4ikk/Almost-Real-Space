@@ -57,27 +57,32 @@ The fitted metrics are what the ghost shows, what `CheckPlacement` tests and
 what `AddPart` stores — there is no second "logical" size behind the visual.
 Fairings already fitted their plate to the node and are left alone.
 
-### Hull ring diameter is a part parameter
+### Hull ring diameter: the preset off-ring, the host's on a ring
 
 The M-05 / M-05W segment used to take its diameter from the host node and the
 slot menu only offered the height. The diameter is now a preset value like the
 tank's (slot RMB menu and the stats column: `Диаметр кольца`, 0.6–10 m; the
-host is chosen on a 0.1 m grid, `HullRingMinRadius…MaxRadius`). The aim matches
-the ring's **axis and position** to the node.
+host is chosen on a 0.1 m grid, `HullRingMinRadius…MaxRadius`), **except** when
+the ring is attached to another hull ring. The aim matches the ring's **axis
+and position** to the node.
 
-A ring stacked on another ring **inherits its diameter** (`HullRingMetricsOn`):
-a hull stack must stay one tube, and a mismatched segment would drop every seam.
-On the pad and on a non-ring host the preset's diameter is used, so the field is
-still the way to size the first ring of a new hull.
+A ring stacked on another ring **inherits its diameter and locks it**
+(`HullRingMetricsOn`): a hull stack must stay one tube, and a mismatched segment
+would drop every seam. The lock is ring-on-ring only — on the pad and on a
+non-ring host the preset's diameter is used and stays editable, so the field is
+still the way to size the first ring of a new hull. `preset.DiameterSet` never
+overrides a ring below; it only matters off-ring.
 
-**Manual wins.** Any arrow press on `Диаметр кольца` sets
-`PartPreset.DiameterSet`, and from then on that slot uses the typed diameter even
-on a ring — otherwise the field would look dead exactly when the player needs a
-step or a collar. The editor row and the stats pill show the **live** diameter
-(`SpacecraftBuilder.HullRingPlacementDiameter`), so the first press continues
-from the inherited number instead of jumping back to a stale preset. The pill
-marks the mode `авто` / `вручную`; re-picking the part from the catalog gives a
-fresh default preset and automatic mode again.
+On a ring, the RMB size drag responds only to ↑/↓ (height): ←/→ is dead and the
+reticle readout says `Ø 2,50 м · от кольца`. The size editors (`Диаметр кольца`
+in the slot menu and the stats column) draw the inherited number with every
+arrow disabled and `от кольца` in the range slot; the stats pill says
+`· от кольца` instead of `· авто` / `· вручную`, and the 3D preview and mass
+follow the live diameter (`BuilderUI.StatsMetrics`,
+`SpacecraftBuilder.HullRingPlacementDiameterLocked`). Off-ring the same rows
+behave as before: an arrow press sets `PartPreset.DiameterSet` and the pill
+marks `авто` / `вручную`; re-picking the part from the catalog gives a fresh
+default preset and automatic mode again.
 
 A ring takes any free node under the reticle, top **or bottom**, so a stack can
 also grow downwards; the curved seam logic is unchanged.
@@ -116,9 +121,11 @@ share)` keeps a ≥ 12° metal bridge between the panes, so 90 % never merges th
 
 While the aim is dragged (RMB held) both sizes are set in whole 0.25 m steps:
 ←/→ the diameter, ↑/↓ the height (`HullRingStepMeters`), starting from what the
-ghost shows. The drag accumulates `PlayerInput.MouseDelta()` — the cursor is
-**locked** in build mode, so a cursor position would never move — and shows
-`H 1,00 м` above the reticle and `Ø 3,00 м` below it.
+ghost shows. On a ring ←/→ does nothing: the diameter is the host's and stays
+the host's, so only the height changes. The drag accumulates
+`PlayerInput.MouseDelta()` — the cursor is **locked** in build mode, so a cursor
+position would never move — and shows `H 1,00 м` above the reticle and
+`Ø 3,00 м` below it (`· от кольца` added while the diameter is locked).
 
 Do not extend the inheritance past rings: on a tank, a separator or the pad the
 menu's number is the only way to size the first ring of a hull, and a silent

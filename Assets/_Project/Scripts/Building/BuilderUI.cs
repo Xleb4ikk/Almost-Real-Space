@@ -601,7 +601,8 @@ namespace Galilego.Building
             }
 
             PartPreset preset = StatsPreset();
-            preview.Ensure(preset.Kind, Builder.MetricsFor(preset), Builder.EngineFor(preset),
+            HotSlot owner = EditSlotFor(Catalog[StatsCardIndex()]);
+            preview.Ensure(preset.Kind, StatsMetrics(preset, owner, out _), Builder.EngineFor(preset),
                 Builder.TankSideMaterial, Builder.TankCapMaterial, Builder.SeparatorMaterial,
                 false);
         }
@@ -790,9 +791,9 @@ namespace Galilego.Building
 
         /// <summary>
         /// Diameter the ring size editor starts from: while this slot is the one in
-        /// hand, the ghost's actual diameter (a ring stacked on a ring inherits it),
-        /// so the first arrow press continues from the number on screen; otherwise
-        /// the preset's own value.
+        /// hand, the ghost's actual diameter (a ring stacked on a ring inherits it
+        /// and locks it there), so the first arrow press continues from the number
+        /// on screen; otherwise the preset's own value.
         /// </summary>
         private float RingEditorDiameter(HotSlot owner, PartPreset preset)
         {
@@ -806,6 +807,37 @@ namespace Galilego.Building
             }
 
             return preset.Radius * 2f;
+        }
+
+        /// <summary>
+        /// True when this slot is in hand and the ring ghost is attached to another
+        /// ring: the diameter is the host's and the size editor is read-only.
+        /// </summary>
+        private bool RingDiameterLocked(HotSlot owner)
+        {
+            return owner != null && hotbarIndex >= 0 && hotbar[hotbarIndex] == owner
+                && Builder != null && Builder.HullRingPlacementDiameterLocked;
+        }
+
+        /// <summary>
+        /// Metrics the stats column and the preview show for a preset. A ring on
+        /// a ring takes the host's live diameter and locks it; otherwise the
+        /// preset's own sizes (a manual diameter included) are shown.
+        /// </summary>
+        private PartMetrics StatsMetrics(PartPreset preset, HotSlot owner, out bool diameterLocked)
+        {
+            PartMetrics metrics = Builder.MetricsFor(preset);
+            diameterLocked = PartCatalog.IsHullRing(preset.Kind) && RingDiameterLocked(owner);
+            if (PartCatalog.IsHullRing(preset.Kind)
+                && (diameterLocked || !preset.DiameterSet)
+                && owner != null && hotbarIndex >= 0 && hotbar[hotbarIndex] == owner
+                && Builder.HullRingPlacementDiameter > 0f)
+            {
+                metrics = PartCatalog.MeasureHullRingKind(
+                    preset.Kind, Builder.HullRingPlacementDiameter * 0.5f, preset.Height, false);
+            }
+
+            return metrics;
         }
 
         private static bool SamePreset(PartPreset a, PartPreset b)
@@ -939,23 +971,33 @@ namespace Galilego.Building
             }
             else if (hullRing)
             {
-                // Diameter and height are both part parameters: the host node
-                // only gives the ring its position and axis. Rings of equal
-                // diameter join seamlessly (RefreshHullRingJoins); a different
-                // one stands as a step — a collar or a narrower neck. Height is
-                // the default for a plain click; the aim drag overrides it at
-                // placement. Empty-hand RMB on the placed ring seals/unseals.
-                float diameter = preset.DiameterSet
-                    ? preset.Radius * 2f
-                    : RingEditorDiameter(slot, preset);
-                float diameterBefore = diameter;
-                DrawEditor(px, ref py, pw, "Диаметр кольца", ref diameter,
-                    PartCatalog.HullRingMinRadius * 2f, PartCatalog.HullRingMaxRadius * 2f,
-                    SlotMenuIdBase + 20, "F1");
-                if (Mathf.Abs(diameter - diameterBefore) > 1e-4f)
+                // Diameter and height are part parameters off-ring: the node only
+                // gives the ring its position and axis. On another ring the
+                // diameter is the host's and locked — a hull stack stays one
+                // tube. Height is the default for a plain click; the aim drag
+                // overrides it at placement. Empty-hand RMB on the placed ring
+                // seals/unseals.
+                bool diameterLocked = RingDiameterLocked(slot);
+                float diameter = diameterLocked || !preset.DiameterSet
+                    ? RingEditorDiameter(slot, preset)
+                    : preset.Radius * 2f;
+                if (diameterLocked)
                 {
-                    preset.Radius = diameter * 0.5f;
-                    preset.DiameterSet = true;      // manual size beats the ring below
+                    DrawEditor(px, ref py, pw, "Диаметр кольца", ref diameter,
+                        PartCatalog.HullRingMinRadius * 2f, PartCatalog.HullRingMaxRadius * 2f,
+                        SlotMenuIdBase + 20, "F1", true);
+                }
+                else
+                {
+                    float diameterBefore = diameter;
+                    DrawEditor(px, ref py, pw, "Диаметр кольца", ref diameter,
+                        PartCatalog.HullRingMinRadius * 2f, PartCatalog.HullRingMaxRadius * 2f,
+                        SlotMenuIdBase + 20, "F1");
+                    if (Mathf.Abs(diameter - diameterBefore) > 1e-4f)
+                    {
+                        preset.Radius = diameter * 0.5f;
+                        preset.DiameterSet = true;      // manual size off-ring
+                    }
                 }
 
                 DrawEditor(px, ref py, pw, "Высота кольца", ref preset.Height,
@@ -2351,6 +2393,7 @@ namespace Galilego.Building
             public PartPreset Preset;
             public PartMetrics Metrics;
             public bool Tank;
+            public bool DiameterLocked;
             public int Rows;
             public int Editors;
             public float PreviewH;
@@ -2366,18 +2409,7 @@ namespace Galilego.Building
             PartKind kind = entry.Kind;
             HotSlot owner = EditSlotFor(entry);
             PartPreset preset = owner != null ? owner.Preset : drafts[card];
-            PartMetrics m = Builder.MetricsFor(preset);
-
-            // A ring stacked on a ring inherits its diameter, so the column must
-            // describe the part that will actually be placed — diameter, mass and
-            // joint strength — not a stale slot preset.
-            if (PartCatalog.IsHullRing(kind) && !preset.DiameterSet
-                && owner != null && hotbarIndex >= 0 && hotbar[hotbarIndex] == owner
-                && Builder.HullRingPlacementDiameter > 0f)
-            {
-                m = PartCatalog.MeasureHullRingKind(
-                    kind, Builder.HullRingPlacementDiameter * 0.5f, preset.Height, false);
-            }
+            PartMetrics m = StatsMetrics(preset, owner, out bool diameterLocked);
 
             bool tank = kind == PartKind.FuelTank;
             bool engine = kind == PartKind.Engine;
@@ -2417,6 +2449,7 @@ namespace Galilego.Building
                 Preset = preset,
                 Metrics = m,
                 Tank = tank,
+                DiameterLocked = diameterLocked,
                 Rows = rows,
                 Editors = editors,
                 PreviewH = previewH,
@@ -2498,14 +2531,16 @@ namespace Galilego.Building
                     break;
                 case PartKind.HullRing:
                     AddStat(x, ref y, w, "Диаметр", (m.Radius * 2f).ToString("F1") + " м"
-                        + (layout.Preset.DiameterSet ? " · вручную" : " · авто"));
+                        + (layout.DiameterLocked ? " · от кольца"
+                            : layout.Preset.DiameterSet ? " · вручную" : " · авто"));
                     AddStat(x, ref y, w, "Высота", m.Height.ToString("F2") + " м");
                     AddStat(x, ref y, w, "Стена", "128 мм = 16 / 96 / 16");
                     AddStat(x, ref y, w, "Лайнер", "ПКМ пустой рукой — запаять/распаять");
                     break;
                 case PartKind.HullRingWindow:
                     AddStat(x, ref y, w, "Диаметр", (m.Radius * 2f).ToString("F1") + " м"
-                        + (layout.Preset.DiameterSet ? " · вручную" : " · авто"));
+                        + (layout.DiameterLocked ? " · от кольца"
+                            : layout.Preset.DiameterSet ? " · вручную" : " · авто"));
                     AddStat(x, ref y, w, "Высота", m.Height.ToString("F2") + " м");
                     AddStat(x, ref y, w, "Стена", "138 мм = 16 / 106 / 16");
                     AddStat(x, ref y, w, "Окна", "2 × 54° · стекло 10 мм");
@@ -2583,14 +2618,27 @@ namespace Galilego.Building
             else if (PartCatalog.IsHullRing(kind))
             {
                 PartPreset before = preset;
-                float diameter = preset.DiameterSet ? preset.Radius * 2f : layout.Metrics.Radius * 2f;
-                float diameterBefore = diameter;
-                DrawEditor(x, ref y, w, "Диаметр кольца", ref diameter,
-                    PartCatalog.HullRingMinRadius * 2f, PartCatalog.HullRingMaxRadius * 2f, 40, "F1");
-                if (Mathf.Abs(diameter - diameterBefore) > 1e-4f)
+                bool diameterLocked = layout.DiameterLocked;
+                float diameter = !diameterLocked && preset.DiameterSet
+                    ? preset.Radius * 2f
+                    : layout.Metrics.Radius * 2f;
+                if (diameterLocked)
                 {
-                    preset.Radius = diameter * 0.5f;
-                    preset.DiameterSet = true;      // manual size beats the ring below
+                    // The host ring dictates the diameter: same row, dead arrows.
+                    DrawEditor(x, ref y, w, "Диаметр кольца", ref diameter,
+                        PartCatalog.HullRingMinRadius * 2f, PartCatalog.HullRingMaxRadius * 2f,
+                        40, "F1", true);
+                }
+                else
+                {
+                    float diameterBefore = diameter;
+                    DrawEditor(x, ref y, w, "Диаметр кольца", ref diameter,
+                        PartCatalog.HullRingMinRadius * 2f, PartCatalog.HullRingMaxRadius * 2f, 40, "F1");
+                    if (Mathf.Abs(diameter - diameterBefore) > 1e-4f)
+                    {
+                        preset.Radius = diameter * 0.5f;
+                        preset.DiameterSet = true;      // manual size off-ring
+                    }
                 }
 
                 DrawEditor(x, ref y, w, "Высота кольца", ref preset.Height,
@@ -2899,15 +2947,15 @@ namespace Galilego.Building
                         + "\n<b>Долек: X / Z. Завершить: F. Alt+ПКМ — убрать секцию. Сбросить в полёте: B.</b>"
                         + "\nГотовый обтекатель снова редактируется: прицельтесь в него и нажмите ПКМ (деталь в руке не нужна).";
                 case PartKind.HullRing:
-                    return "Кольцо корпуса M-05: двойная стенка 128 мм — 16 мм обшивка, 96 мм пустая полость под трубы и провода, 16 мм лайнер. На кольце диаметр берётся у кольца ниже, высота — ваша."
-                        + "\n<b>ПКМ с зажатием: ←/→ — диаметр, ↑/↓ — высота, шаг 0,25 м; отпустите — поставить.</b> Кольцо ставится открытым."
-                        + "\n<b>Свой диаметр — стрелками «Диаметр кольца» в размерах слота: вручную сильнее авто.</b>"
+                    return "Кольцо корпуса M-05: двойная стенка 128 мм — 16 мм обшивка, 96 мм пустая полость под трубы и провода, 16 мм лайнер. На кольце диаметр берётся у кольца, к которому крепится, и заблокирован; высота — ваша. Вне кольца диаметр задаёте вы."
+                        + "\n<b>ПКМ с зажатием: ←/→ — диаметр (на кольце заблокирован), ↑/↓ — высота, шаг 0,25 м; отпустите — поставить.</b> Кольцо ставится открытым."
+                        + "\n<b>Свой диаметр — только вне кольца: стрелками «Диаметр кольца» в размерах слота.</b>"
                         + "\n<b>Запаять/распаять: пустая рука (слот 8/9), прицельтесь в кольцо и нажмите ПКМ.</b>"
                         + "\n<b>Снаружи: зелёная полоса — полость открыта, янтарная — запаяно.</b>";
                 case PartKind.HullRingWindow:
-                    return "Остеклённое кольцо корпуса M-05W: тот же сегмент, что и M-05, но в наружной обшивке прорезаны два окна (по умолчанию 2 × 54°), закрытые 10-мм стеклом. На кольце диаметр берётся у кольца ниже, высота — ваша."
-                        + "\n<b>ПКМ с зажатием: ←/→ — диаметр, ↑/↓ — высота, шаг 0,25 м; отпустите — поставить.</b> Кольцо ставится распаянным."
-                        + "\n<b>Свой диаметр — стрелками «Диаметр кольца» в размерах слота: вручную сильнее авто.</b>"
+                    return "Остеклённое кольцо корпуса M-05W: тот же сегмент, что и M-05, но в наружной обшивке прорезаны два окна (по умолчанию 2 × 54°), закрытые 10-мм стеклом. На кольце диаметр берётся у кольца, к которому крепится, и заблокирован; высота — ваша. Вне кольца диаметр задаёте вы."
+                        + "\n<b>ПКМ с зажатием: ←/→ — диаметр (на кольце заблокирован), ↑/↓ — высота, шаг 0,25 м; отпустите — поставить.</b> Кольцо ставится распаянным."
+                        + "\n<b>Свой диаметр — только вне кольца: стрелками «Диаметр кольца» в размерах слота.</b>"
                         + "\n<b>Ширина остекления: пустая рука, прицел в стекло, ПКМ + ←/→ — от 10 до 90 % шагом 10 %.</b>"
                         + "\n<b>Запаять/распаять: пустая рука, прицельтесь в кольцо и нажмите ПКМ — лайнер ставится только на металлические секторы. Остекление при этом остаётся на месте.</b>"
                         + "\n<b>Стекло всегда в окнах: запайка его не закрывает.</b>";
@@ -2928,13 +2976,18 @@ namespace Galilego.Building
         }
 
         // Size editor: [««][‹]  value  [›][»»]. Big arrows — 1 m, small ones —
-        // 0.1 m; holding repeats the step.
+        // 0.1 m; holding repeats the step. readOnly: the value is dictated by the
+        // host (a ring on a ring), so the row still shows the inherited number
+        // but every arrow is dead.
         private void DrawEditor(float x, ref float y, float w, string label, ref float value,
-            float min, float max, int idBase, string format)
+            float min, float max, int idBase, string format, bool readOnly = false)
         {
             GUI.Label(new Rect(x, y, w * 0.6f, 18f), label, BuilderSkin.Body);
             GUI.Label(new Rect(x + (w * 0.4f), y, w * 0.6f, 18f),
-                min.ToString("0.##") + " – " + max.ToString("0.##") + " м", BuilderSkin.TinyRight);
+                readOnly
+                    ? "от кольца"
+                    : min.ToString("0.##") + " – " + max.ToString("0.##") + " м",
+                BuilderSkin.TinyRight);
             y += 22f;
 
             const float btn = 36f;
@@ -2949,8 +3002,8 @@ namespace Galilego.Building
             var bigUp = new Rect(smallUp.xMax + gap, y, btn, 34f);
 
             const float eps = 0.0001f;
-            bool canDown = value > min + eps;
-            bool canUp = value < max - eps;
+            bool canDown = !readOnly && value > min + eps;
+            bool canUp = !readOnly && value < max - eps;
 
             if (StepButton(bigDown, BuilderSkin.DoubleLeft, canDown, idBase, 0.14f))
             {
@@ -2981,11 +3034,14 @@ namespace Galilego.Building
             DrawSolid(track, new Color(1f, 1f, 1f, 0.08f));
             DrawSolid(new Rect(track.x, track.y, Mathf.Max(3f, track.width * t), track.height), BuilderSkin.Accent);
 
-            // Step labels under the buttons.
-            GUI.Label(new Rect(bigDown.x, y + 36f, btn, 14f), "1 м", BuilderSkin.TinyCenter);
-            GUI.Label(new Rect(smallDown.x, y + 36f, btn, 14f), "0.1 м", BuilderSkin.TinyCenter);
-            GUI.Label(new Rect(smallUp.x, y + 36f, btn, 14f), "0.1 м", BuilderSkin.TinyCenter);
-            GUI.Label(new Rect(bigUp.x, y + 36f, btn, 14f), "1 м", BuilderSkin.TinyCenter);
+            if (!readOnly)
+            {
+                // Step labels under the buttons.
+                GUI.Label(new Rect(bigDown.x, y + 36f, btn, 14f), "1 м", BuilderSkin.TinyCenter);
+                GUI.Label(new Rect(smallDown.x, y + 36f, btn, 14f), "0.1 м", BuilderSkin.TinyCenter);
+                GUI.Label(new Rect(smallUp.x, y + 36f, btn, 14f), "0.1 м", BuilderSkin.TinyCenter);
+                GUI.Label(new Rect(bigUp.x, y + 36f, btn, 14f), "1 м", BuilderSkin.TinyCenter);
+            }
 
             y += 62f;
         }
@@ -3418,6 +3474,8 @@ namespace Galilego.Building
                     : part.Kind == PartKind.RcsBlock ? ringSize : 0,
                 // A picked ring keeps the size it was picked with: that is the
                 // part the player pointed at, not a default to be inherited.
+                // (Attached to another ring it still takes that ring's diameter:
+                // the stack is one tube.)
                 DiameterSet = PartCatalog.IsHullRing(part.Kind),
             };
         }
