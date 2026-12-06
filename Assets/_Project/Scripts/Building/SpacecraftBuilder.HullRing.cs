@@ -385,23 +385,26 @@ namespace Galilego.Building
             }
 
             ProceduralHullRing ring = part.Visual.Root.GetComponent<ProceduralHullRing>();
-            bool highlighted = false;
             if (ring != null)
             {
-                // Capture the natural set with the plain pane: the aim highlight is
-                // a transient overlay and must not become the "natural" material.
-                highlighted = ring.GlassHighlightActive;
-                ring.SetGlassHighlight(false);
                 ring.WindowShare = part.WindowShare;
                 ring.SetSealed(part.Sealed, animate);
             }
 
-            part.Visual.Renderers = part.Visual.Root.GetComponentsInChildren<Renderer>(true);
-            part.Visual.CaptureNatural();
-            if (ring != null)
+            // The aim outline's LineRenderers are not part of the paintable set:
+            // selecting or ghosting the ring must not tint them.
+            Renderer[] all = part.Visual.Root.GetComponentsInChildren<Renderer>(true);
+            var paintable = new System.Collections.Generic.List<Renderer>(all.Length);
+            for (int i = 0; i < all.Length; i++)
             {
-                ring.SetGlassHighlight(highlighted);
+                if (!(all[i] is LineRenderer))
+                {
+                    paintable.Add(all[i]);
+                }
             }
+
+            part.Visual.Renderers = paintable.ToArray();
+            part.Visual.CaptureNatural();
         }
 
         // ─── Seamless stack ──────────────────────────────────────────────────

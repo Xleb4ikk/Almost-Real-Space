@@ -90,19 +90,27 @@ public static class PlayHullRingGlassProbe
         failures += Check("share stored on the visual", Mathf.Abs(mesh.WindowShare - 0.9f) < 1e-4f);
         failures += Check("glass triangles grew", glassAfter > glassBefore);
 
-        // Highlight swaps only the glass slot.
+        // The aim outline: two closed lines on the panes, following the share,
+        // gone as soon as the aim leaves. The glass material is NOT touched.
+        Material glassBeforeAim = renderer.sharedMaterials[HullRingMesh.SubGlass];
         mesh.SetGlassHighlight(true);
-        Material highlighted = renderer.sharedMaterials[HullRingMesh.SubGlass];
-        bool highlight = highlighted == PartCatalog.HullRingWindowGlassHighlightMaterial;
+        int outlineAt90 = CountOutlineLines(mesh.gameObject);
+        float wide = OutlineHalfWidth(mesh.gameObject);
+        apply?.Invoke(builder, new object[] { index, 0.3f });
+        float narrow = OutlineHalfWidth(mesh.gameObject);
         mesh.SetGlassHighlight(false);
-        Material plain = renderer.sharedMaterials[HullRingMesh.SubGlass];
+        int outlineAfter = CountOutlineLines(mesh.gameObject);
+        Material glassAfterAim = renderer.sharedMaterials[HullRingMesh.SubGlass];
 
-        failures += Check("glass highlight material applied", highlight);
-        failures += Check("plain glass restored", plain == mesh.GlassMaterial);
+        failures += Check("outline has two panes", outlineAt90 == 2);
+        failures += Check("outline follows the share", wide > narrow + 0.1f);
+        failures += Check("outline hidden after the aim", outlineAfter == 0);
+        failures += Check("glass material untouched", glassBeforeAim == glassAfterAim);
 
         Debug.Log(string.Format(
-            "[GlassProbe] aimGlass={0} onGlass={1} aimWall={2} onWall={3} tris {4}->{5} mass={6:F0} kg",
-            hitGlass, aimGlass[0], hitWall, aimWall[0], glassBefore, glassAfter, part.Metrics.MassKg));
+            "[GlassProbe] aimGlass={0} onGlass={1} aimWall={2} onWall={3} tris {4}->{5} mass={6:F0} kg outline={7} wide={8:F2} narrow={9:F2}",
+            hitGlass, aimGlass[0], hitWall, aimWall[0], glassBefore, glassAfter, part.Metrics.MassKg,
+            outlineAt90, wide, narrow));
         Debug.Log("[GlassProbe] " + (failures == 0 ? "PASS" : failures + " FAIL"));
         return failures;
     }
@@ -126,6 +134,43 @@ public static class PlayHullRingGlassProbe
         }
 
         return null;
+    }
+
+    private static int CountOutlineLines(GameObject root)
+    {
+        int count = 0;
+        LineRenderer[] lines = root.GetComponentsInChildren<LineRenderer>(true);
+        for (int i = 0; i < lines.Length; i++)
+        {
+            if (lines[i] != null && lines[i].gameObject.activeInHierarchy && lines[i].positionCount > 2)
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    /// <summary>Half width of the outline in ring-local X (the panes sit on ±Z).</summary>
+    private static float OutlineHalfWidth(GameObject root)
+    {
+        float best = 0f;
+        LineRenderer[] lines = root.GetComponentsInChildren<LineRenderer>(true);
+        for (int i = 0; i < lines.Length; i++)
+        {
+            LineRenderer line = lines[i];
+            if (line == null || !line.gameObject.activeInHierarchy)
+            {
+                continue;
+            }
+
+            for (int p = 0; p < line.positionCount; p++)
+            {
+                best = Mathf.Max(best, Mathf.Abs(line.GetPosition(p).x));
+            }
+        }
+
+        return best;
     }
 
     private static int GlassTriangles(PlacedPart part)

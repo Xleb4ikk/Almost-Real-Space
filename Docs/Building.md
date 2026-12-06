@@ -89,11 +89,13 @@ The two windows take a **share of the circumference**:
 .HullRingWindowShare*`); the default 0.30 is the old 2 × 54°. Mass follows it
 (`ProceduralHullRing.EstimateWindowMassKg`).
 
-* **Aim.** Empty hand, crosshair straight into a pane: the glass lights up
-  (mint emissive copy of the glass material, `SetGlassHighlight`). The test is
-  analytic — `FindAimedHullRingIndex(out onGlass)` takes the hollow-cylinder hit
-  and asks `HullRingMesh.IsGlassAt` with the same window layout the mesh was
-  built from, so aim and visual cannot disagree.
+* **Aim.** Empty hand, crosshair straight into a pane: a green line traces each
+  window's outline (`HullRingMesh.WindowOutlines` → `LineRenderer`, unlit green,
+  a centimetre proud of the bezel). The pane is **not** repainted: the first
+  version swapped the glass material and read as "the glass disappeared". The
+  outline follows the share live and hides as soon as the aim leaves. Aim and
+  visual cannot disagree: `FindAimedHullRingIndex(out onGlass)` asks
+  `HullRingMesh.IsGlassAt` with the same window layout the mesh was built from.
 * **Drag.** RMB held + ←/→ stretches or narrows the panes live in 10 % steps
   (same `MouseDelta` accumulation as the ring size drag); the reticle readout
   shows `СТЕКЛО 30 %` / `ДУГА 108°`. Release keeps the value.

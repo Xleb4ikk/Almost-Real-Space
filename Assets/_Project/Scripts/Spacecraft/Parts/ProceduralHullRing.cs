@@ -68,8 +68,8 @@ namespace Galilego.Spacecraft
         [Tooltip("Рама окна (сатинированная сталь).")]
         public Material FrameMaterial;
         public Material GlassMaterial;
-        [Tooltip("Стекло под прицелом: подсветка остекления (миника, эмиссия).")]
-        public Material GlassHighlightMaterial;
+        [Tooltip("Зелёная обводка остекления под прицелом (LineRenderer).")]
+        public Material GlassOutlineMaterial;
         public Material GasketMaterial;
         [Tooltip("Откос окна (тёмный).")]
         public Material RecessMaterial;
@@ -89,6 +89,8 @@ namespace Galilego.Spacecraft
         private MeshFilter filter;
         private MeshRenderer meshRenderer;
         private bool glassHighlight;
+        private GameObject glassOutlineRoot;
+        private LineRenderer[] glassOutlineLines;
 
         /// <summary>Радиус внутренней поверхности лайнера, м.</summary>
         public float InnerRadius
@@ -135,6 +137,10 @@ namespace Galilego.Spacecraft
         private void OnDisable()
         {
             weldGlow = 0f;
+            if (glassOutlineRoot != null)
+            {
+                glassOutlineRoot.SetActive(false);
+            }
         }
 
         private void Ensure()
@@ -205,6 +211,8 @@ namespace Galilego.Spacecraft
             {
                 meshRenderer.sharedMaterials = BuildMaterialSlots();
             }
+
+            RefreshGlassOutline();
         }
 
         private Material[] BuildMaterialSlots()
@@ -212,12 +220,6 @@ namespace Galilego.Spacecraft
             Material hull = HullMaterial;
             Material steel = SteelMaterial != null ? SteelMaterial : hull;
             Material liner = LinerMaterial != null ? LinerMaterial : hull;
-            Material glass = GlassMaterial != null ? GlassMaterial : liner;
-            if (glassHighlight && GlassHighlightMaterial != null)
-            {
-                glass = GlassHighlightMaterial;
-            }
-
             return new[]
             {
                 hull,
@@ -226,18 +228,18 @@ namespace Galilego.Spacecraft
                 SolderMaterial != null ? SolderMaterial : liner,
                 steel,
                 FrameMaterial != null ? FrameMaterial : steel,
-                glass,
+                GlassMaterial != null ? GlassMaterial : liner,
                 GasketMaterial != null ? GasketMaterial : steel,
                 RecessMaterial != null ? RecessMaterial : (PrimerMaterial != null ? PrimerMaterial : hull),
             };
         }
 
-        /// <summary>Стекло сейчас подсвечено (прицел на окне).</summary>
+        /// <summary>Стекло сейчас в прицеле (обводка показана).</summary>
         public bool GlassHighlightActive { get { return glassHighlight; } }
 
         /// <summary>
-        /// Подсветить стекло (прицел наведён прямо в окно). Материал меняется
-        /// только у подмеша стекла, меш не перестраивается.
+        /// Показать/убрать зелёную обводку остекления. Само стекло не трогается:
+        /// материал панели не подменяется, поэтому при наведении оно не «пропадает».
         /// </summary>
         public void SetGlassHighlight(bool on)
         {
@@ -247,9 +249,66 @@ namespace Galilego.Spacecraft
             }
 
             glassHighlight = on;
-            if (meshRenderer != null)
+            RefreshGlassOutline();
+        }
+
+        /// <summary>
+        /// Build the pane outline: one closed LineRenderer per window, following the
+        /// same rounded-rect loop the mesh cut (a few mm proud of the bezel). Cheap
+        /// and rebuilt only on a highlight change or a window-share change.
+        /// </summary>
+        private void RefreshGlassOutline()
+        {
+            HullRingMesh.WindowOutlines(Radius, Height, Windows, WindowShare, out Vector3[][] outlines);
+            if (!glassHighlight || outlines == null || outlines.Length == 0 || !isActiveAndEnabled)
             {
-                meshRenderer.sharedMaterials = BuildMaterialSlots();
+                if (glassOutlineRoot != null)
+                {
+                    glassOutlineRoot.SetActive(false);
+                }
+
+                return;
+            }
+
+            if (glassOutlineRoot == null)
+            {
+                glassOutlineRoot = new GameObject("GlassOutline");
+                glassOutlineRoot.transform.SetParent(transform, false);
+            }
+
+            glassOutlineRoot.SetActive(true);
+            if (glassOutlineLines == null || glassOutlineLines.Length != outlines.Length)
+            {
+                glassOutlineLines = new LineRenderer[outlines.Length];
+            }
+
+            for (int w = 0; w < outlines.Length; w++)
+            {
+                LineRenderer line = glassOutlineLines[w];
+                if (line == null)
+                {
+                    var go = new GameObject("Pane " + w);
+                    go.transform.SetParent(glassOutlineRoot.transform, false);
+                    line = go.AddComponent<LineRenderer>();
+                    line.useWorldSpace = false;
+                    line.loop = true;
+                    line.widthMultiplier = 0.022f;
+                    line.numCapVertices = 0;
+                    line.numCornerVertices = 2;
+                    line.alignment = LineAlignment.View;
+                    line.textureMode = LineTextureMode.Stretch;
+                    line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    line.receiveShadows = false;
+                    line.sharedMaterial = GlassOutlineMaterial;
+                    glassOutlineLines[w] = line;
+                }
+
+                Vector3[] points = outlines[w];
+                line.positionCount = points.Length;
+                for (int i = 0; i < points.Length; i++)
+                {
+                    line.SetPosition(i, points[i]);
+                }
             }
         }
 

@@ -304,8 +304,8 @@ namespace Galilego.Building
         // M-05W only: glazing, rubber gasket, bracket steel, recess and stencil.
         public static Material HullRingWindowGlassMaterial { get; private set; }
 
-        /// <summary>Glass under the aim: same pane, tinted and emissive so it reads as "hittable".</summary>
-        public static Material HullRingWindowGlassHighlightMaterial { get; private set; }
+        /// <summary>Green line outline of the glazing under the aim (LineRenderer).</summary>
+        public static Material HullRingWindowGlassOutlineMaterial { get; private set; }
 
         public static Material HullRingWindowGasketMaterial { get; private set; }
 
@@ -401,31 +401,49 @@ namespace Galilego.Building
             Material stencil = CreateHullRingMaterial(
                 "HullRingWindowStencil", new Color(0.045f, 0.047f, 0.052f), 0f, 0.45f);
             RegisterHullRingWindowMaterials(glass, gasket, bracket, recess, stencil);
-            HullRingWindowGlassHighlightMaterial = CreateHullRingGlassHighlight(glass);
+            HullRingWindowGlassOutlineMaterial = CreateHullRingGlassOutline();
         }
 
         /// <summary>
-        /// The same pane, tinted mint and emissive: shown while the empty hand aims
-        /// straight at the glass, so "this window responds to the mouse" is visible
-        /// before anything is pressed.
+        /// Green stroke for the glazing outline while the empty hand aims into a
+        /// pane: an unlit line material, so it reads the same in shadow and in sun
+        /// and does not touch the pane itself.
         /// </summary>
-        private static Material CreateHullRingGlassHighlight(Material glass)
+        private static Material CreateHullRingGlassOutline()
         {
-            if (glass == null)
+            Shader shader = Shader.Find("HDRP/Unlit");
+            if (shader == null)
+            {
+                shader = Shader.Find("HDRP/Lit");
+            }
+
+            if (shader == null)
             {
                 return null;
             }
 
-            var material = new Material(glass)
+            var material = new Material(shader)
             {
-                name = "HullRingWindowGlassHighlight",
+                name = "HullRingWindowGlassOutline",
                 hideFlags = HideFlags.DontSave
             };
-            material.SetColor("_BaseColor", new Color(0.35f, 1f, 0.70f, 1f));
-            material.SetColor("_EmissiveColor", new Color(0.14f, 0.80f, 0.40f));
-            material.SetColor("_EmissiveColorLDR", new Color(0.14f, 0.80f, 0.40f));
-            material.SetFloat("_EmissiveColorMode", 1f);
-            material.renderQueue = HullRingWindowGlassQueue + 1;
+            var green = new Color(0.25f, 1.6f, 0.55f, 1f);
+            if (material.HasProperty("_UnlitColor"))
+            {
+                material.SetColor("_UnlitColor", green);
+            }
+
+            if (material.HasProperty("_Color"))
+            {
+                material.SetColor("_Color", green);
+            }
+
+            if (material.HasProperty("_EmissiveColor"))
+            {
+                material.SetColor("_EmissiveColor", green);
+            }
+
+            material.enableInstancing = false;
             return material;
         }
 
@@ -752,7 +770,7 @@ namespace Galilego.Building
             ring.SteelMaterial = HullRingSteelMaterial != null ? HullRingSteelMaterial : fallbackSide;
             ring.FrameMaterial = HullRingWindowBracketMaterial;
             ring.GlassMaterial = HullRingWindowGlassMaterial;
-            ring.GlassHighlightMaterial = HullRingWindowGlassHighlightMaterial;
+            ring.GlassOutlineMaterial = HullRingWindowGlassOutlineMaterial;
             ring.GasketMaterial = HullRingWindowGasketMaterial;
             ring.RecessMaterial = HullRingWindowRecessMaterial;
         }

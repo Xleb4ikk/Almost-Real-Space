@@ -126,6 +126,29 @@ namespace Galilego.Spacecraft
             return false;
         }
 
+        /// <summary>
+        /// Outer outline of every window (the skin hole: aperture + bezel) in ring
+        /// local space, floating a few millimetres proud of the bezel. Used by the
+        /// aim outline; null when the ring is too short for windows.
+        /// </summary>
+        public static void WindowOutlines(
+            float radius, float height, int count, float share, out Vector3[][] outlines)
+        {
+            WindowLayout win = WindowLayout.Create(radius, height, count, share);
+            if (win == null)
+            {
+                outlines = null;
+                return;
+            }
+
+            outlines = new Vector3[win.Count][];
+            float r = radius + 0.010f;
+            for (int w = 0; w < win.Count; w++)
+            {
+                outlines[w] = win.Loop3(w, win.Bez, r);
+            }
+        }
+
         /// <summary>Fill an existing mesh (reused, never recreated: HDRP batches keep its id).</summary>
         public static void Fill(Mesh target, HullRingShape shape)
         {
