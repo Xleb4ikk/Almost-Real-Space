@@ -391,13 +391,13 @@ namespace Galilego.Building
                 ring.SetSealed(part.Sealed, animate);
             }
 
-            // The aim outline's LineRenderers are not part of the paintable set:
-            // selecting or ghosting the ring must not tint them.
+            // The aim outline is not part of the paintable set: selecting or
+            // ghosting the ring must not tint it.
             Renderer[] all = part.Visual.Root.GetComponentsInChildren<Renderer>(true);
             var paintable = new System.Collections.Generic.List<Renderer>(all.Length);
             for (int i = 0; i < all.Length; i++)
             {
-                if (!(all[i] is LineRenderer))
+                if (!all[i].gameObject.name.StartsWith("GlassOutline"))
                 {
                     paintable.Add(all[i]);
                 }

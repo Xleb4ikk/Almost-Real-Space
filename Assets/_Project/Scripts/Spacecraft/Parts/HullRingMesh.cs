@@ -91,6 +91,9 @@ namespace Galilego.Spacecraft
         /// <summary>Cavity depth of the glazed ring (wall 138 mm = 16 + 106 + 16).</summary>
         public const float WindowCavity = 0.106f;
 
+        /// <summary>Depth of the outer pane below the skin, × the layout's detail scale.</summary>
+        public const float GlassInset = 0.011f;
+
         private const float Tau = Mathf.PI * 2f;
 
         /// <summary>True when a ring of this size is tall enough to carry its windows.</summary>
@@ -127,26 +130,50 @@ namespace Galilego.Spacecraft
         }
 
         /// <summary>
-        /// Outer outline of every window (the skin hole: aperture + bezel) in ring
-        /// local space, floating a few millimetres proud of the bezel. Used by the
-        /// aim outline; null when the ring is too short for windows.
+        /// Green trim for the aim: a flat frame lying ON the outer pane, inset a few
+        /// millimetres from the aperture edge, built from the same rounded-rect loop
+        /// the mesh cut (so it cannot drift from the frame or facet on the corners).
+        /// It faces the viewer, has no floating-ribbon parallax, and is visible
+        /// through the glass from inside as well.
         /// </summary>
-        public static void WindowOutlines(
-            float radius, float height, int count, float share, out Vector3[][] outlines)
+        public static Mesh BuildWindowOutlineBand(float radius, float height, int count, float share)
         {
             WindowLayout win = WindowLayout.Create(radius, height, count, share);
             if (win == null)
             {
-                outlines = null;
-                return;
+                return null;
             }
 
-            outlines = new Vector3[win.Count][];
-            float r = radius + 0.010f;
+            float halfMin = Mathf.Min(win.A0, win.B0);
+            float inset = Mathf.Min(0.006f, halfMin * 0.25f);
+            float width = Mathf.Min(0.020f, (halfMin * 0.6f) - inset);
+            if (width < 0.004f)
+            {
+                return null;
+            }
+
+            int savedCorners = win.CornerSteps;
+            win.CornerSteps = Mathf.Max(12, savedCorners);
+
+            var b = new Builder(0.5f);
+            float r = radius - (GlassInset * win.K) + 0.0015f;
+            float d0 = -inset;
+            float d1 = -(inset + width);
             for (int w = 0; w < win.Count; w++)
             {
-                outlines[w] = win.Loop3(w, win.Bez, r);
+                b.Band(win.Loop3(w, d0, r), win.Loop3(w, d1, r),
+                    win.Radial(w, d0, 1f), SubHull);
             }
+
+            win.CornerSteps = savedCorners;
+
+            var mesh = new Mesh { name = "HullRingGlazingOutline" };
+            mesh.SetVertices(b.Positions);
+            mesh.SetNormals(b.Normals);
+            mesh.SetUVs(0, b.Uvs);
+            mesh.SetTriangles(b.Triangles[SubHull], 0, false);
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         /// <summary>Fill an existing mesh (reused, never recreated: HDRP batches keep its id).</summary>
@@ -932,7 +959,7 @@ namespace Galilego.Spacecraft
                 Vector3[] e3 = win.Loop3(w, bez * 0.325f, radius + (0.002f * k));
                 Vector3[] e4 = win.Loop3(w, bez * 0.325f, radius - (0.004f * k));
                 Vector3[] e5 = win.Loop3(w, 0f, radius - (0.004f * k));
-                float rPane1 = radius - (0.011f * k);
+                float rPane1 = radius - (GlassInset * k);
                 Vector3[] e6 = win.Loop3(w, 0f, rPane1);
 
                 Vector3[] outRadial0 = win.Radial(w, bez, 1f);

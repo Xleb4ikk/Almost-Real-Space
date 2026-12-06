@@ -443,6 +443,20 @@ namespace Galilego.Building
                 material.SetColor("_EmissiveColor", green);
             }
 
+            // Double-sided: the band lies on the outer pane, and the player may be
+            // standing inside the ring looking out through the same glass.
+            material.SetFloat("_DoubleSidedEnable", 1f);
+            if (material.HasProperty("_CullMode"))
+            {
+                material.SetFloat("_CullMode", 0f);
+            }
+
+            if (material.HasProperty("_CullModeForward"))
+            {
+                material.SetFloat("_CullModeForward", 0f);
+            }
+
+            material.EnableKeyword("_DOUBLESIDED_ON");
             material.enableInstancing = false;
             return material;
         }

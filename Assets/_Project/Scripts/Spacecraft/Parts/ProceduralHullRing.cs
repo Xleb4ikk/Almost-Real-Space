@@ -90,7 +90,8 @@ namespace Galilego.Spacecraft
         private MeshRenderer meshRenderer;
         private bool glassHighlight;
         private GameObject glassOutlineRoot;
-        private LineRenderer[] glassOutlineLines;
+        private MeshFilter glassOutlineFilter;
+        private MeshRenderer glassOutlineRenderer;
 
         /// <summary>Радиус внутренней поверхности лайнера, м.</summary>
         public float InnerRadius
@@ -253,14 +254,16 @@ namespace Galilego.Spacecraft
         }
 
         /// <summary>
-        /// Build the pane outline: one closed LineRenderer per window, following the
-        /// same rounded-rect loop the mesh cut (a few mm proud of the bezel). Cheap
-        /// and rebuilt only on a highlight change or a window-share change.
+        /// Build the pane outline: one green band per window, inside the reveal at
+        /// the aperture loop. Real geometry, so the corners are exactly the frame's
+        /// corners — no line miter, no floating ribbon.
         /// </summary>
         private void RefreshGlassOutline()
         {
-            HullRingMesh.WindowOutlines(Radius, Height, Windows, WindowShare, out Vector3[][] outlines);
-            if (!glassHighlight || outlines == null || outlines.Length == 0 || !isActiveAndEnabled)
+            Mesh band = glassHighlight && isActiveAndEnabled
+                ? HullRingMesh.BuildWindowOutlineBand(Radius, Height, Windows, WindowShare)
+                : null;
+            if (band == null)
             {
                 if (glassOutlineRoot != null)
                 {
@@ -274,42 +277,33 @@ namespace Galilego.Spacecraft
             {
                 glassOutlineRoot = new GameObject("GlassOutline");
                 glassOutlineRoot.transform.SetParent(transform, false);
+                glassOutlineFilter = glassOutlineRoot.AddComponent<MeshFilter>();
+                glassOutlineRenderer = glassOutlineRoot.AddComponent<MeshRenderer>();
+                glassOutlineRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                glassOutlineRenderer.receiveShadows = false;
+                glassOutlineRenderer.sharedMaterial = GlassOutlineMaterial;
+            }
+
+            Mesh previous = glassOutlineFilter.sharedMesh;
+            glassOutlineFilter.sharedMesh = band;
+            if (previous != null && previous != band)
+            {
+                if (Application.isPlaying)
+                {
+                    Destroy(previous);
+                }
+                else
+                {
+                    DestroyImmediate(previous);
+                }
+            }
+
+            if (glassOutlineRenderer.sharedMaterial != GlassOutlineMaterial)
+            {
+                glassOutlineRenderer.sharedMaterial = GlassOutlineMaterial;
             }
 
             glassOutlineRoot.SetActive(true);
-            if (glassOutlineLines == null || glassOutlineLines.Length != outlines.Length)
-            {
-                glassOutlineLines = new LineRenderer[outlines.Length];
-            }
-
-            for (int w = 0; w < outlines.Length; w++)
-            {
-                LineRenderer line = glassOutlineLines[w];
-                if (line == null)
-                {
-                    var go = new GameObject("Pane " + w);
-                    go.transform.SetParent(glassOutlineRoot.transform, false);
-                    line = go.AddComponent<LineRenderer>();
-                    line.useWorldSpace = false;
-                    line.loop = true;
-                    line.widthMultiplier = 0.022f;
-                    line.numCapVertices = 0;
-                    line.numCornerVertices = 2;
-                    line.alignment = LineAlignment.View;
-                    line.textureMode = LineTextureMode.Stretch;
-                    line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                    line.receiveShadows = false;
-                    line.sharedMaterial = GlassOutlineMaterial;
-                    glassOutlineLines[w] = line;
-                }
-
-                Vector3[] points = outlines[w];
-                line.positionCount = points.Length;
-                for (int i = 0; i < points.Length; i++)
-                {
-                    line.SetPosition(i, points[i]);
-                }
-            }
         }
 
         /// <summary>Задать долю окружности под окна и перестроить, если она изменилась.</summary>
