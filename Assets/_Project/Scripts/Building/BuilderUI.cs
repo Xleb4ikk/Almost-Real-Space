@@ -20,7 +20,7 @@ namespace Galilego.Building
     /// scales to DPI/4K via GUI.matrix by screen height.
     /// </summary>
     [DefaultExecutionOrder(-105)]
-    public sealed class BuilderUI : MonoBehaviour
+    public sealed partial class BuilderUI : MonoBehaviour
     {
         [Tooltip("Режим строительства сцены.")]
         public SpacecraftBuilder Builder;
@@ -306,6 +306,11 @@ namespace Galilego.Building
                     SetOpen(false);
                 }
 
+                if (blueprintsOpen)
+                {
+                    SetBlueprintsOpen(false);
+                }
+
                 openAnim = 0f;
                 buildModeShown = false;
                 return;
@@ -323,17 +328,28 @@ namespace Galilego.Building
             // deletion are muted while held (as with the window open). An
             // expanded tablet uses the same flag: clicks on its buttons must not
             // place/delete parts behind it.
-            Builder.UiOpen = open || PlayerInput.Held(GameAction.BuildPeek) || ShipTablet.AnyExpanded;
+            Builder.UiOpen = open || blueprintsOpen || PlayerInput.Held(GameAction.BuildPeek)
+                || ShipTablet.AnyExpanded;
 
             // The station tablet took over the screen (sat in a chair) — close
             // the inventory: two fullscreen windows on top of each other are not needed.
-            if (ShipTablet.AnyExpanded && open)
+            if (ShipTablet.AnyExpanded)
             {
-                SetOpen(false);
+                if (open)
+                {
+                    SetOpen(false);
+                }
+
+                if (blueprintsOpen)
+                {
+                    SetBlueprintsOpen(false);
+                }
             }
 
             openAnim = Mathf.MoveTowards(openAnim, open ? 1f : 0f, Time.unscaledDeltaTime * 9f);
             TickPreview();
+            TickBlueprints();
+            TickBlueprintAutoSave();
 
             // Middle mouse — take the part under the reticle into a hotbar slot
             // (the eyedropper: matching an existing diameter no longer means
@@ -342,6 +358,48 @@ namespace Galilego.Building
             if (!open && !Builder.UiOpen && PlayerInput.MouseMiddleDown())
             {
                 PickAimedPart();
+            }
+
+            // B — the blueprint hangar. A sibling modal of the inventory: opening
+            // one closes the other, and both own the cursor and block the player.
+            if (PlayerInput.Down(GameAction.BuildBlueprints) && !ShipTablet.AnyExpanded
+                && !searchFocused && !blueprintSearchFocused && !blueprintNameFocused)
+            {
+                if (open)
+                {
+                    SetOpen(false);
+                }
+
+                SetBlueprintsOpen(!blueprintsOpen);
+            }
+
+            if (blueprintsOpen)
+            {
+                if (PlayerInput.EscapeDown())
+                {
+                    if (blueprintSearchFocused)
+                    {
+                        blueprintReleaseSearchFocus = true;
+                        blueprintSearchFocused = false;
+                    }
+                    else if (blueprintNameFocused)
+                    {
+                        blueprintReleaseNameFocus = true;
+                        blueprintNameFocused = false;
+                    }
+                    else
+                    {
+                        SetBlueprintsOpen(false);
+                    }
+                }
+
+                if (PlayerInput.Down(GameAction.BuildInventory) && !blueprintSearchFocused && !blueprintNameFocused)
+                {
+                    SetBlueprintsOpen(false);
+                    SetOpen(true);
+                }
+
+                return;
             }
 
             // Inventory is on I (E is taken by world interactions: chairs, tablet).
@@ -496,8 +554,13 @@ namespace Galilego.Building
 
         private void SetOpen(bool value)
         {
+            if (value && blueprintsOpen)
+            {
+                SetBlueprintsOpen(false);
+            }
+
             open = value;
-            AnyOpen = value;
+            AnyOpen = value || blueprintsOpen;
             holdId = -1;
             if (!value)
             {
@@ -548,6 +611,7 @@ namespace Galilego.Building
 
         private void OnDisable()
         {
+            CloseBlueprintsImmediate();
             preview.Release();
             if (open)
             {
@@ -557,6 +621,7 @@ namespace Galilego.Building
 
         private void OnDestroy()
         {
+            ReleaseBlueprintThumbnails();
             preview.Release();
             for (int i = 0; i < hotbar.Length; i++)
             {
@@ -1092,31 +1157,48 @@ namespace Galilego.Building
 
             if (buildActive)
             {
-                DrawSummary();
-                DrawBuildHud();
-                if (openAnim <= 0.001f)
+                // The blueprint hangar is a glass modal: the world should read
+                // through it, but the builder HUD would smear across the glass.
+                if (blueprintAnim <= 0.001f)
+                {
+                    DrawSummary();
+                    DrawBuildHud();
+                }
+
+                if (openAnim <= 0.001f && blueprintAnim <= 0.001f)
                 {
                     DrawHints();                     // the inventory has its own hint line
                 }
 
-                // The time panel (T) is a modal that sits in the same bottom-center spot:
-                // while it is open it owns that area (input is blocked anyway).
-                if (!TimeControlPanel.IsOpen)
+                // The blueprint hangar is a full modal: it doesn't need the hotbar
+                // or the ΔV rail behind it, and drawing them would leave clickable
+                // controls under the dim layer.
+                if (blueprintAnim > 0.001f)
                 {
-                    DrawHotbar();
-                    DrawPickToast();
+                    deltaVPanel.Tick(Builder);
+                    DrawBlueprintWindow();
                 }
-
-                DrawRHold("Включение физики…");
-                if (openAnim > 0.001f)
+                else
                 {
-                    DrawWindow();
-                }
+                    // The time panel (T) is a modal that sits in the same bottom-center spot:
+                    // while it is open it owns that area (input is blocked anyway).
+                    if (!TimeControlPanel.IsOpen)
+                    {
+                        DrawHotbar();
+                        DrawPickToast();
+                    }
 
-                deltaVPanel.Draw(Builder, uiWidth, uiHeight, uiAlpha);
-                DrawSlotMenu();
-                DrawDragIcon();
-                HandleDragRelease();
+                    DrawRHold("Включение физики…");
+                    if (openAnim > 0.001f)
+                    {
+                        DrawWindow();
+                    }
+
+                    deltaVPanel.Draw(Builder, uiWidth, uiHeight, uiAlpha);
+                    DrawSlotMenu();
+                    DrawDragIcon();
+                    HandleDragRelease();
+                }
             }
             else
             {
@@ -1516,6 +1598,7 @@ namespace Galilego.Building
                 new HintRow("РСУ: блоков в кольце", new[] { "X", "Z" })),
             new HintGroup("ИНТЕРФЕЙС",
                 new HintRow("Инвентарь и схема", new[] { "I" }),
+                new HintRow("Чертежи (ангар)", new[] { "B" }),
                 new HintRow("Физика (удерж. 1 с)", new[] { "R" }),
                 new HintRow("Курсор (удерж.)", new[] { "Ctrl" }),
                 new HintRow("Точка центра масс", new[] { "C" }),
@@ -2024,13 +2107,20 @@ namespace Galilego.Building
         {
             var closeRect = new Rect(win.xMax - 160f, win.yMax + 4f, 160f, 40f);
             var clearRect = new Rect(closeRect.x - 12f - 190f, closeRect.y, 190f, 40f);
+            var blueprintRect = new Rect(clearRect.x - 12f - 150f, closeRect.y, 150f, 40f);
 
             string hint = tabIndex == SchematicTab
                 ? "Клик — выделить деталь · × — удалить · Ctrl+Z / Ctrl+Y — отменить / повторить"
-                : "Перетащите деталь в нижнюю панель · двойной клик — в свободный слот      Поставлено: "
+                : "Перетащите деталь в нижнюю панель · двойной клик — в свободный слот · B — чертежи      Поставлено: "
                     + Builder.Parts.Count;
-            DrawOutlinedLabel(new Rect(win.x + 6f, win.yMax + 6f, clearRect.x - win.x - 18f, 36f),
+            DrawOutlinedLabel(new Rect(win.x + 6f, win.yMax + 6f, blueprintRect.x - win.x - 18f, 36f),
                 hint, BuilderSkin.Muted);
+
+            if (DrawTextButton(blueprintRect, "ЧЕРТЕЖИ", BuilderSkin.Tab, BuilderSkin.TabHover, BuilderSkin.ButtonText))
+            {
+                SetOpen(false);
+                SetBlueprintsOpen(true);
+            }
 
             if (DrawTextButton(clearRect, "Очистить площадку", BuilderSkin.Danger, BuilderSkin.DangerHover, BuilderSkin.DangerButtonText))
             {

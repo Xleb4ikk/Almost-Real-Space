@@ -209,6 +209,34 @@ pinned below; layout and the research behind it are in `Docs/NavTablet.md`.
 * `Tools/P1bTests` currently does not compile for unrelated reasons; `Test572` is the
   contract, but validate with the standalone probe until the harness is repaired.
 
+## Blueprints — saved rockets and the hangar window
+
+`B` in build mode opens the blueprint hangar: a grid of saved rockets rendered by
+`BlueprintPreview`, hover grows the card and starts the spin. Files are one JSON per
+rocket under `persistentDataPath/Blueprints`, plus `_autosave.json` (2 s after the
+draft stops changing). Loading replaces the pad and is **one undo step**. Full
+write-up: **[`Docs/Blueprints.md`](Docs/Blueprints.md)**.
+
+* The window is a **sibling modal of the inventory**, not a tab: both set
+  `Builder.UiOpen`, `Controller.InputBlocked`, `BuilderUI.AnyOpen` and the same
+  `FirstPersonCamera.SetCursorClaim`, and opening one closes the other. If you add a
+  third modal, join that list or Esc will open Settings behind it.
+* **Pivots are site-absolute.** The preview subtracts the lowest part's full pivot
+  (`x, bottom, z`), exactly like `RefreshVisualLocals`; subtracting only Y puts the
+  ship 200 m off-camera and the portrait becomes a close-up of a tank.
+* **One rig holds one ship.** Thumbnails bake one per frame *before* the live hover;
+  otherwise a card under the cursor leaves every other card as `…`. The still cache
+  is LRU-capped at 28 textures.
+* The preview frame is **opaque** and inset into the card: HDRP writes alpha 0 for
+  opaque geometry, so a transparent-background photo is not reliable. Exposure is
+  fixed at 0 EV with `TonemappingMode.None`; the floor vignette reaches exact black
+  so the photo edge and the camera clear colour match. The hangar lives on layer 31,
+  25 km from the world (the same layer as `BuilderPreview`; the cameras are too far
+  apart to see each other).
+* Cargo cult warning: a black portrait usually means the camera was placed in world
+  space instead of rig space (`worldTarget = rig.position + target`), not that HDRP
+  failed to render.
+
 ## Debugging rendering at altitude
 
 * **A cabin that disappears in orbit is the near plane, not the hull.** The camera near

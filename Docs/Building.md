@@ -203,6 +203,14 @@ The feedback state is readable from code as `SpacecraftBuilder.Aim`
 Reason`), which is also the easiest way to assert the interaction in a
 play-mode probe.
 
+## Blueprints (`B`)
+
+The draft can be saved as a named blueprint, browsed in a separate hangar window
+(a grid of 3D portraits; hover grows the card and starts the spin) and loaded back
+in one undo step. Files live in `persistentDataPath/Blueprints`, plus a rolling
+autosave. See **[Blueprints.md](Blueprints.md)** for the schema, the modal rules and
+the preview rig.
+
 ## Center-of-mass marker (`CenterOfMassMarker`)
 
 `ЦМ` chip beside the build summary, `ЦМ` button on the ship tablet

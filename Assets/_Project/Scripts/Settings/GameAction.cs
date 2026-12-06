@@ -26,6 +26,7 @@ namespace Galilego.Universe
 
         // Building
         BuildPlace, BuildDelete, BuildPeek, BuildUndo, BuildPhysics, BuildInventory, BuildHints,
+        BuildBlueprints,
         Hotbar1, Hotbar2, Hotbar3, Hotbar4, Hotbar5, Hotbar6, Hotbar7, Hotbar8, Hotbar9,
 
         // Fairings
@@ -129,6 +130,7 @@ namespace Galilego.Universe
             Add(GameAction.BuildUndo, "Отменить последнюю деталь (с «Освободить курсор»)", gB, B, KeyCode.Z);
             Add(GameAction.BuildPhysics, "Физика / стройка (удерживать)", gB, B, KeyCode.R);
             Add(GameAction.BuildInventory, "Инвентарь деталей", gB, B, KeyCode.I);
+            Add(GameAction.BuildBlueprints, "Чертежи (ангар)", gB, B, KeyCode.B);
             Add(GameAction.BuildHints, "Показать/скрыть подсказки", gB, B, KeyCode.H);
             for (int i = 0; i < 9; i++)
             {

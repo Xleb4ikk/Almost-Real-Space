@@ -64,6 +64,10 @@ namespace Galilego.Universe
                  "дополнительной managed-аллокации в кадре нет.")]
         public bool ShowPerformance = true;
 
+        // The builder's inventory/blueprint modal owns the screen; the debug HUD
+        // must not read through its glass or sit behind it.
+        private Galilego.Building.SpacecraftBuilder builder;
+
         [Header("Ноуклип")]
         [Tooltip("Минимальная скорость ноуклипа (м/с) — левый край слайдера.")]
         public double MinNoclipSpeed = 0.1d;
@@ -223,15 +227,22 @@ namespace Galilego.Universe
                 return;
             }
 
+            if (builder == null)
+            {
+                builder = FindAnyObjectByType<Galilego.Building.SpacecraftBuilder>();
+            }
+
+            bool builderModal = builder != null && builder.UiOpen;
+
             CheatGuiSkin.Build();
             UpdateReadout();
-            if (showCoordinates)
+            if (!builderModal && showCoordinates)
             {
                 Rect hud = new Rect(HudMargin, HudMargin, HudWidth, HudHeight);
                 GUI.Label(hud, coordinatesText + "\n" + statusText, CheatGuiSkin.Readout);
             }
 
-            if (ShowPerformance)
+            if (!builderModal && ShowPerformance)
             {
                 // Surface render counters as the second block under the coordinates.
                 // SurfacePerf builds its line itself, only while the flag is on.

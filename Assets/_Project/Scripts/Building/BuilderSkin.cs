@@ -79,6 +79,27 @@ namespace Galilego.Building
         public static GUIStyle Stat { get; private set; }
         public static GUIStyle DescBox { get; private set; }
 
+        // Blueprint window: primary (accent) action and the two text roles of a
+        // saved-rocket card. The card photo is a render, so the type stays quiet.
+        public static GUIStyle Primary { get; private set; }
+        public static GUIStyle PrimaryHover { get; private set; }
+        public static GUIStyle BlueprintName { get; private set; }
+        public static GUIStyle BlueprintMeta { get; private set; }
+
+        // Blueprint sheet: a clear glass header with raised tabs, a smoked-glass
+        // body and soft rounded cards. The game world stays visible through it.
+        public static GUIStyle BlueprintWindow { get; private set; }
+        public static GUIStyle BlueprintBody { get; private set; }
+        public static GUIStyle BlueprintTab { get; private set; }
+        public static GUIStyle BlueprintTabIdle { get; private set; }
+        public static GUIStyle BlueprintTabHover { get; private set; }
+        public static GUIStyle BlueprintSectionTab { get; private set; }
+        public static GUIStyle BlueprintWell { get; private set; }
+        public static GUIStyle BlueprintSearch { get; private set; }
+        public static GUIStyle BlueprintCell { get; private set; }
+        public static GUIStyle BlueprintCellHover { get; private set; }
+        public static GUIStyle BlueprintCellSelected { get; private set; }
+
         // ─── Text styles ─────────────────────────────────────────────────
         public static GUIStyle TitleText { get; private set; }
         public static GUIStyle NameText { get; private set; }
@@ -175,6 +196,26 @@ namespace Galilego.Building
             Stat = Box(Rounded(32, 11f, C(0.175f, 0.183f, 0.194f, 1f), C(0.175f, 0.183f, 0.194f, 1f), 0.5f), 12);
             DescBox = Box(Rounded(32, 12f, C(0.150f, 0.158f, 0.168f, 1f), C(0.150f, 0.158f, 0.168f, 1f), 0.5f), 14);
 
+            // Blueprint window: one accent action, and a card body that lets the
+            // render speak. Primary is the only filled blue control in the builder.
+            Primary = Box(Rounded(32, 9f, C(0.190f, 0.380f, 0.620f, 1f), C(0.380f, 0.640f, 0.940f, 1f), 1.6f), 11);
+            PrimaryHover = Box(Rounded(32, 9f, C(0.250f, 0.470f, 0.740f, 1f), C(0.540f, 0.780f, 1.000f, 1f), 1.8f), 11);
+
+            // Blueprint sheet: clear glass above the body line, smoked glass
+            // below it. Alphas are the point — the launch site must read through
+            // the window, not just around it.
+            BlueprintWindow = Box(Rounded(64, 22f, C(0.030f, 0.036f, 0.042f, 0.00f), C(0.340f, 0.360f, 0.390f, 0.75f), 1.2f), 26);
+            BlueprintBody = Box(RoundedBottom(64, 22f, C(0.050f, 0.056f, 0.063f, 0.82f), C(0.300f, 0.320f, 0.350f, 0.45f), 1.2f), 26);
+            BlueprintTab = Box(Rounded(36, 10f, C(0.080f, 0.090f, 0.100f, 0.78f), C(0.500f, 0.530f, 0.570f, 0.80f), 1.4f), 13);
+            BlueprintTabIdle = Box(Rounded(36, 10f, C(0.120f, 0.132f, 0.145f, 0.65f), C(0.300f, 0.320f, 0.350f, 0.55f), 1.0f), 13);
+            BlueprintTabHover = Box(Rounded(36, 10f, C(0.170f, 0.184f, 0.198f, 0.82f), C(0.600f, 0.640f, 0.680f, 0.90f), 1.4f), 13);
+            BlueprintSectionTab = Box(RoundedTop(56, 12f, C(0.070f, 0.078f, 0.086f, 0.76f), C(0.360f, 0.390f, 0.420f, 0.60f), 1.2f), 16);
+            BlueprintWell = Box(Rounded(40, 10f, C(0.120f, 0.128f, 0.138f, 0.56f), C(0.260f, 0.280f, 0.300f, 0.40f), 1.0f), 16);
+            BlueprintSearch = Box(Rounded(32, 11f, C(0.050f, 0.056f, 0.063f, 0.70f), C(0.330f, 0.350f, 0.380f, 0.55f), 1.2f), 12);
+            BlueprintCell = Box(Rounded(48, 14f, C(0.170f, 0.178f, 0.189f, 0.80f), C(0.150f, 0.157f, 0.166f, 0.80f), 1.0f), 20);
+            BlueprintCellHover = Box(Rounded(48, 14f, C(0.210f, 0.220f, 0.232f, 0.85f), C(0.400f, 0.410f, 0.430f, 0.85f), 1.4f), 20);
+            BlueprintCellSelected = Box(Rounded(48, 14f, C(0.330f, 0.340f, 0.355f, 0.90f), C(0.700f, 0.720f, 0.750f, 0.90f), 2.2f), 20);
+
             // Arrow buttons.
             Step = Box(Rounded(32, 9f, C(0.215f, 0.224f, 0.236f, 1f), C(0.135f, 0.142f, 0.150f, 1f), 1.2f), 11);
             StepHover = Box(Rounded(32, 9f, C(0.280f, 0.290f, 0.305f, 1f), C(0.480f, 0.480f, 0.500f, 1f), 1.6f), 11);
@@ -242,6 +283,14 @@ namespace Galilego.Building
             SlotNumber = Text(19, Color.white, TextAnchor.UpperCenter, FontStyle.Bold);
             CountText = Text(24, Color.white, TextAnchor.LowerRight, FontStyle.Bold);
             SearchPlaceholder = Text(17, TextMuted, TextAnchor.MiddleLeft, FontStyle.Bold);
+
+            // Blueprint card: a 15 px semibold name and a quiet 11 px stat line.
+            // The name is one line: long ones are ellipsized by the caller, never
+            // wrapped over the stats.
+            BlueprintName = Text(16, TextMain, TextAnchor.MiddleLeft, FontStyle.Bold);
+            BlueprintName.clipping = TextClipping.Clip;
+            BlueprintMeta = Text(12, TextMuted, TextAnchor.MiddleLeft, FontStyle.Normal);
+            BlueprintMeta.clipping = TextClipping.Clip;
 
             // Hint card: hierarchy is title (accent) → sections (muted caps) →
             // labels (bright) → key legends (bold). The face is technical, so
@@ -381,6 +430,101 @@ namespace Galilego.Building
                     float dx = x + 0.5f - half;
                     float dy = y + 0.5f - half;
                     float d = RoundedBox(dx, dy, half, half, radius);
+                    float coverage = Mathf.Clamp01(0.5f - d);
+                    float inner = Mathf.Clamp01(0.5f - (d + edgeWidth));
+                    Color color = Color.Lerp(edge, fill, inner);
+                    color.a *= coverage;
+                    pixels[(y * size) + x] = color;
+                }
+            }
+
+            return Make(size, pixels);
+        }
+
+        /// <summary>
+        /// Rounded top corners, square bottom: a folder tab or a title band.
+        /// Row 0 is the bottom of a Texture2D, so the arcs live near y = size.
+        /// </summary>
+        private static Texture2D RoundedTop(int size, float radius, Color fill, Color edge, float edgeWidth)
+        {
+            var pixels = new Color[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float sx = x + 0.5f;
+                    float sy = size - (y + 0.5f); // distance from the top edge
+                    float d;
+                    if (sy < radius)
+                    {
+                        if (sx < radius)
+                        {
+                            float dx = radius - sx;
+                            float dy = radius - sy;
+                            d = Mathf.Sqrt((dx * dx) + (dy * dy)) - radius;
+                        }
+                        else if (sx > size - radius)
+                        {
+                            float dx = sx - (size - radius);
+                            float dy = radius - sy;
+                            d = Mathf.Sqrt((dx * dx) + (dy * dy)) - radius;
+                        }
+                        else
+                        {
+                            d = -sy;
+                        }
+                    }
+                    else
+                    {
+                        d = Mathf.Max(-sx, sx - size, -sy, sy - size);
+                    }
+
+                    float coverage = Mathf.Clamp01(0.5f - d);
+                    float inner = Mathf.Clamp01(0.5f - (d + edgeWidth));
+                    Color color = Color.Lerp(edge, fill, inner);
+                    color.a *= coverage;
+                    pixels[(y * size) + x] = color;
+                }
+            }
+
+            return Make(size, pixels);
+        }
+
+        /// <summary>Rounded bottom corners, square top: the smoked-glass body.</summary>
+        private static Texture2D RoundedBottom(int size, float radius, Color fill, Color edge, float edgeWidth)
+        {
+            var pixels = new Color[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float sx = x + 0.5f;
+                    float by = y + 0.5f; // distance from the bottom edge
+                    float d;
+                    if (by < radius)
+                    {
+                        if (sx < radius)
+                        {
+                            float dx = radius - sx;
+                            float dy = radius - by;
+                            d = Mathf.Sqrt((dx * dx) + (dy * dy)) - radius;
+                        }
+                        else if (sx > size - radius)
+                        {
+                            float dx = sx - (size - radius);
+                            float dy = radius - by;
+                            d = Mathf.Sqrt((dx * dx) + (dy * dy)) - radius;
+                        }
+                        else
+                        {
+                            d = -by;
+                        }
+                    }
+                    else
+                    {
+                        d = Mathf.Max(-sx, sx - size, -by, by - size);
+                    }
+
                     float coverage = Mathf.Clamp01(0.5f - d);
                     float inner = Mathf.Clamp01(0.5f - (d + edgeWidth));
                     Color color = Color.Lerp(edge, fill, inner);
