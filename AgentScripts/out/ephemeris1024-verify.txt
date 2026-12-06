@@ -1,0 +1,30 @@
+Ephemeris 1024 verification
+bodies: 4, horizon: 1024 y, directory: Assets/StreamingAssets/Ephemerides
+gates: seams < 10.0 m, RK4(450 s) at 2 y < 1000 m, energy/L drift < 1.0E-004
+------------------------------------------------------------------------
+PASS manifest attaches every non-root body | bodies=4
+PASS baked start matches the Kepler rails | no mismatch
+PASS root has no ephemeris: Sol
+PASS horizon: Terra | 1024.000 y, 118217 segments, degree 12
+PASS finite samples over 1024 years: Terra | none
+PASS segment seams: Terra | worst=4.509E-001 m at 0.02 y (gate 10.0 m)
+PASS continuation seam: Terra | jump=1.686E-001 m (gate 10.0 m)
+PASS horizon: Артемида | 1024.000 y, 118217 segments, degree 12
+PASS finite samples over 1024 years: Артемида | none
+PASS segment seams: Артемида | worst=6.731E-001 m at 0.01 y (gate 10.0 m)
+PASS continuation seam: Артемида | jump=1.705E-001 m (gate 10.0 m)
+PASS horizon: Aeolus | 1024.000 y, 5840 segments, degree 12
+PASS finite samples over 1024 years: Aeolus | none
+PASS segment seams: Aeolus | worst=2.834E-002 m at 493.59 y (gate 10.0 m)
+PASS continuation seam: Aeolus | jump=1.336E-001 m (gate 10.0 m)
+PASS horizon: Metus | 1024.000 y, 5840 segments, degree 12
+PASS finite samples over 1024 years: Metus | none
+PASS segment seams: Metus | worst=1.782E-002 m at 486.22 y (gate 10.0 m)
+PASS continuation seam: Metus | jump=2.450E-001 m (gate 10.0 m)
+PASS 2-year RK4 reference: Terra | worst=1.544E-001 m (gate 1000 m)
+PASS 2-year RK4 reference: Артемида | worst=5.658E-001 m (gate 1000 m)
+PASS 2-year RK4 reference: Aeolus | worst=2.063E-001 m (gate 1000 m)
+PASS 2-year RK4 reference: Metus | worst=1.453E-001 m (gate 1000 m)
+PASS relative energy drift over 1024 y | 5.446E-010 (gate 1.0E-004)
+PASS relative angular-momentum drift over 1024 y | 2.839E-010 (gate 1.0E-004)
+PASS all bodies remain bound to their parents | closest: Артемида at 528.0 y

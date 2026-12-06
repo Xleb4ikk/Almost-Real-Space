@@ -16,16 +16,42 @@ namespace Galilego.Simulation.ContactZone
     /// </summary>
     public static class SurfaceGravity
     {
-        /// <summary>Half-width of the central difference used for the origin's acceleration (s).</summary>
+        /// <summary>
+        /// Half-width of the finite difference used for the origin's acceleration (s).
+        /// Central in the interior; one-sided in the first/last half-width of a baked product,
+        /// where a central difference would query outside [T0, End].
+        /// </summary>
         private const double DifferenceHalfWidthSeconds = 0.5d;
 
         public static Vector3d EffectiveLocal(StarSystem system, OrbitingBody body, SiteFrame f, double t)
         {
             Vector3d origin = f.Origin;
-            body.EvaluateWorldState(t, out Vector3d bodyPosition, out _);
-            body.EvaluateWorldState(t - DifferenceHalfWidthSeconds, out _, out Vector3d velocityBefore);
-            body.EvaluateWorldState(t + DifferenceHalfWidthSeconds, out _, out Vector3d velocityAfter);
-            Vector3d frameAcceleration = (velocityAfter - velocityBefore) * (1d / (2d * DifferenceHalfWidthSeconds));
+            body.EvaluateWorldState(t, out Vector3d bodyPosition, out Vector3d velocityAt);
+
+            // A baked ephemeris is a finite product: a central difference at its first or
+            // last half-width would query outside [T0, End] and throw. Use a one-sided
+            // difference at those two edges; the truncation error is O(h) only in the
+            // first/last half-second of the product and the acceleration is smooth there.
+            double half = DifferenceHalfWidthSeconds;
+            double start = body.Baked != null ? body.Baked.T0Seconds : double.NegativeInfinity;
+            double end = body.Baked != null ? body.Baked.EndSeconds : double.PositiveInfinity;
+            Vector3d frameAcceleration;
+            if (t - half < start)
+            {
+                body.EvaluateWorldState(t + half, out _, out Vector3d velocityAfter);
+                frameAcceleration = (velocityAfter - velocityAt) * (1d / half);
+            }
+            else if (t + half > end)
+            {
+                body.EvaluateWorldState(t - half, out _, out Vector3d velocityBefore);
+                frameAcceleration = (velocityAt - velocityBefore) * (1d / half);
+            }
+            else
+            {
+                body.EvaluateWorldState(t - half, out _, out Vector3d velocityBefore);
+                body.EvaluateWorldState(t + half, out _, out Vector3d velocityAfter);
+                frameAcceleration = (velocityAfter - velocityBefore) * (1d / (2d * half));
+            }
 
             // Point masses (no J2): the ground is a sphere, and J2 over a sphere flips the equator/pole sign of weight.
             Vector3d gravity = system.EvaluateShipAccelerationCached(origin, t, includeOblateness: false);

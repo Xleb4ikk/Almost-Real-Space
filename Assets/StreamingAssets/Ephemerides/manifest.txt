@@ -1,0 +1,4 @@
+Terra	Terra.bin
+Артемида	Артемида.bin
+Aeolus	Aeolus.bin
+Metus	Metus.bin
