@@ -5,7 +5,7 @@ namespace Galilego.Building
 {
     /// <summary>
     /// Building UI skin — light gray theme. Textures are drawn in code (rounded
-    /// rectangles via SDF, soft shadows, chevrons, cross, vignette); the
+    /// rectangles via SDF, soft shadows, chevrons, cross); the
     /// typeface is the game-wide Noto Sans from <see cref="UiFonts"/>.
     /// Independent of CheatGuiSkin, so the cheat menu and building are styled
     /// separately.
@@ -38,7 +38,6 @@ namespace Galilego.Building
         public static GUIStyle Window { get; private set; }
         public static GUIStyle PanelInner { get; private set; }
         public static GUIStyle Plate { get; private set; }
-        public static GUIStyle Viewport { get; private set; }
         public static GUIStyle Slot { get; private set; }
         public static GUIStyle SlotHover { get; private set; }
         public static GUIStyle SlotSelected { get; private set; }
@@ -68,12 +67,8 @@ namespace Galilego.Building
         public static GUIStyle HintClose { get; private set; }
         public static GUIStyle HintShadow { get; private set; }
 
-        // Reference-style inventory: flat grid cells, tabs, search, stat pills.
-        public static GUIStyle Cell { get; private set; }
-        public static GUIStyle CellHover { get; private set; }
-        public static GUIStyle CellSelected { get; private set; }
-        public static GUIStyle Tab { get; private set; }
-        public static GUIStyle TabHover { get; private set; }
+        // Reference-style inventory: flat tabs, search, stat pills.
+        public static GUIStyle Tab { get; private set; }        public static GUIStyle TabHover { get; private set; }
         public static GUIStyle SearchBox { get; private set; }
         public static GUIStyle SearchField { get; private set; }
         public static GUIStyle Stat { get; private set; }
@@ -112,6 +107,16 @@ namespace Galilego.Building
         /// <summary>White fill with rounded bottom corners and an open top: a key face.</summary>
         public static GUIStyle FlatFoot { get; private set; }
 
+        /// <summary>
+        /// Inventory card: the same plate as a saved-rocket card. The keyed portrait (the
+        /// part in the studio) lies on the card colour, full bleed.
+        /// </summary>
+        public static GUIStyle PartCard { get; private set; }
+        public static GUIStyle PartCardHover { get; private set; }
+        public static GUIStyle PartCardSelected { get; private set; }
+        /// <summary>An empty slot of the grid: a quieter card, no border highlight.</summary>
+        public static GUIStyle PartCardEmpty { get; private set; }
+
         // ─── Text styles ─────────────────────────────────────────────────
         public static GUIStyle TitleText { get; private set; }
         public static GUIStyle NameText { get; private set; }
@@ -136,7 +141,6 @@ namespace Galilego.Building
         public static GUIStyle TabTextActive { get; private set; }
         public static GUIStyle StatText { get; private set; }
         public static GUIStyle DescText { get; private set; }
-        public static GUIStyle PreviewName { get; private set; }
         public static GUIStyle SlotNumber { get; private set; }
         public static GUIStyle CountText { get; private set; }
         public static GUIStyle SearchPlaceholder { get; private set; }
@@ -160,7 +164,6 @@ namespace Galilego.Building
         public static Texture2D DoubleRight { get; private set; }
         public static Texture2D Cross { get; private set; }
         public static Texture2D Dot { get; private set; }
-        public static Texture2D Vignette { get; private set; }
         public static Texture2D Search { get; private set; }
 
         private static bool built;
@@ -188,7 +191,6 @@ namespace Galilego.Building
             // and a 16 px border needs 32 px, so the shortest ones squeezed their
             // top/bottom slices into a seam across the middle.
             Pill = Box(Rounded(40, 14f, C(0.150f, 0.158f, 0.168f, 0.96f), C(0.085f, 0.090f, 0.096f, 1f), 1.2f), 14);
-            Viewport = Box(Rounded(48, 14f, C(0.168f, 0.176f, 0.186f, 1f), C(0.110f, 0.116f, 0.122f, 1f), 1.2f), 16);
 
             // Hotbar slots: separate dark squares; the selected one gets a white outline.
             Slot = Box(Rounded(32, 9f, C(0.165f, 0.172f, 0.180f, 0.94f), C(0.100f, 0.105f, 0.110f, 1f), 1.2f), 11);
@@ -198,12 +200,10 @@ namespace Galilego.Building
             CardHover = Box(Rounded(32, 10f, C(0.205f, 0.212f, 0.222f, 1f), C(0.470f, 0.470f, 0.490f, 1f), 1.6f), 12);
             CardSelected = Box(Rounded(32, 10f, C(0.330f, 0.340f, 0.355f, 1f), C(0.640f, 0.650f, 0.670f, 1f), 2.2f), 12);
 
-            // Inventory grid cells (flat, slightly rounded) and tabs.
-            Cell = Box(Rounded(24, 5f, C(0.168f, 0.176f, 0.186f, 1f), C(0.168f, 0.176f, 0.186f, 1f), 0.5f), 8);
-            CellHover = Box(Rounded(24, 5f, C(0.215f, 0.224f, 0.236f, 1f), C(0.330f, 0.340f, 0.355f, 1f), 1.2f), 8);
-            CellSelected = Box(Rounded(24, 5f, C(0.335f, 0.345f, 0.360f, 1f), C(0.640f, 0.650f, 0.670f, 1f), 2.2f), 8);
+            // Tabs.
             Tab = Box(Rounded(24, 5f, C(0.140f, 0.150f, 0.160f, 1f), C(0.140f, 0.150f, 0.160f, 1f), 0.5f), 8);
             TabHover = Box(Rounded(24, 5f, C(0.190f, 0.200f, 0.212f, 1f), C(0.190f, 0.200f, 0.212f, 1f), 0.5f), 8);
+
             SearchBox = Box(Rounded(32, 11f, C(0.085f, 0.090f, 0.096f, 1f), C(0.175f, 0.184f, 0.195f, 1f), 1.2f), 12);
             Stat = Box(Rounded(32, 11f, C(0.175f, 0.183f, 0.194f, 1f), C(0.175f, 0.183f, 0.194f, 1f), 0.5f), 12);
             DescBox = Box(Rounded(32, 12f, C(0.150f, 0.158f, 0.168f, 1f), C(0.150f, 0.158f, 0.168f, 1f), 0.5f), 14);
@@ -233,6 +233,14 @@ namespace Galilego.Building
             FlatTooth = Box(Rounded(48, 12f, Color.white, Color.white, 0.5f), 14);
             FlatTab = Box(RoundedTopOpen(48, 12f, Color.white, Color.white, 0.5f), 14);
             FlatFoot = Box(RoundedBottom(48, 12f, Color.white, Color.white, 0.5f), 14);
+
+            // Inventory cards: the saved-rocket card plate (BpCard family). The part
+            // portrait is keyed onto the card colour, so the fill is the photograph's
+            // background — no separate dark well behind the model.
+            PartCard = Box(Rounded(48, 16f, C(0.236f, 0.247f, 0.255f, 1f), C(0.150f, 0.157f, 0.166f, 1f), 1.0f), 20);
+            PartCardHover = Box(Rounded(48, 16f, C(0.292f, 0.304f, 0.314f, 1f), C(0.470f, 0.480f, 0.500f, 1f), 1.4f), 20);
+            PartCardSelected = Box(Rounded(48, 16f, C(0.300f, 0.312f, 0.324f, 1f), C(0.380f, 0.640f, 0.940f, 1f), 2.2f), 20);
+            PartCardEmpty = Box(Rounded(48, 16f, C(0.182f, 0.191f, 0.200f, 0.50f), C(0.150f, 0.157f, 0.166f, 0.28f), 1.0f), 20);
 
             // Arrow buttons.
             Step = Box(Rounded(32, 9f, C(0.215f, 0.224f, 0.236f, 1f), C(0.135f, 0.142f, 0.150f, 1f), 1.2f), 11);
@@ -297,7 +305,6 @@ namespace Galilego.Building
             DescText = Text(15, new Color(0.90f, 0.91f, 0.92f, 1f), TextAnchor.UpperLeft, FontStyle.Normal);
             DescText.wordWrap = true;
             DescText.richText = true;
-            PreviewName = Text(18, Color.white, TextAnchor.MiddleCenter, FontStyle.Normal);
             SlotNumber = Text(19, Color.white, TextAnchor.UpperCenter, FontStyle.Bold);
             CountText = Text(24, Color.white, TextAnchor.LowerRight, FontStyle.Bold);
             SearchPlaceholder = Text(17, TextMuted, TextAnchor.MiddleLeft, FontStyle.Bold);
@@ -356,7 +363,6 @@ namespace Galilego.Building
             DoubleRight = Chevron(true, true);
             Cross = MakeCross();
             Dot = MakeDot();
-            Vignette = MakeVignette();
             Search = MakeSearch();
 
             guard = Dot;
@@ -706,28 +712,6 @@ namespace Galilego.Building
                 h = (h ^ (h >> 13)) * 1274126177u;
                 return ((h ^ (h >> 16)) & 0xFFFFu) / 65535f;
             }
-        }
-
-        /// <summary>Vignette for the preview window: soft darkening towards the edges.</summary>
-        private static Texture2D MakeVignette()
-        {
-            const int size = 128;
-            float half = size * 0.5f;
-            var pixels = new Color[size * size];
-            for (int y = 0; y < size; y++)
-            {
-                for (int x = 0; x < size; x++)
-                {
-                    float dx = (x + 0.5f - half) / half;
-                    float dy = (y + 0.5f - half) / half;
-                    float d = Mathf.Sqrt((dx * dx) + (dy * dy));
-                    float a = Mathf.Clamp01((d - 0.62f) / 0.38f);
-                    a = a * a * 0.22f;
-                    pixels[(y * size) + x] = new Color(0.06f, 0.06f, 0.07f, a);
-                }
-            }
-
-            return Make(size, pixels);
         }
 
         private static float RoundedBox(float px, float py, float halfW, float halfH, float radius)

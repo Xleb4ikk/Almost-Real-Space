@@ -646,16 +646,23 @@ namespace Galilego.Building
                 return;
             }
 
+            // Card portraits (part on the grid) are baked one per frame after the rig
+            // has lived a full frame — the probe/volume must be registered first.
+            preview.TickIcons();
+
             // Slot icons with changed sizes: at most one render per frame (sizes
             // are edited by holding arrows, so renders don't pile up). Works with
             // the window CLOSED too: a slot can be filled by dragging and the
             // window closed right away — the icon must still become exact.
-            for (int i = 0; i < hotbar.Length; i++)
+            if (preview.ReadyToCapture)
             {
-                HotSlot slot = hotbar[i];
-                if (slot.Occupied && slot.IconDirty && CaptureSlotIcon(slot))
+                for (int i = 0; i < hotbar.Length; i++)
                 {
-                    break;
+                    HotSlot slot = hotbar[i];
+                    if (slot.Occupied && slot.IconDirty && CaptureSlotIcon(slot))
+                    {
+                        break;
+                    }
                 }
             }
 
@@ -676,7 +683,7 @@ namespace Galilego.Building
         {
             Texture2D texture = preview.CaptureIcon(slot.Preset.Kind, Builder.MetricsFor(slot.Preset),
                 Builder.EngineFor(slot.Preset), Builder.TankSideMaterial, Builder.TankCapMaterial,
-                Builder.SeparatorMaterial, false);
+                Builder.SeparatorMaterial, false, onGrid: false);
             if (texture != null)
             {
                 SetIcon(slot, texture, owned: true);
@@ -1970,12 +1977,12 @@ namespace Galilego.Building
             rightW = Mathf.Min(rightW, win.width - 360f);
             float rightX = win.xMax - pad - rightW;
 
-            // Top row: tabs on the left, search (or history controls for the
-            // vessel scheme) over the right column.
-            var tabsRow = new Rect(win.x + pad, win.y + pad, rightX - pad - (win.x + pad), TabHeight);
+            // Top row: filter tabs on the left, search (or history controls for the
+            // vessel scheme) over the right column. The tabs are teeth of the parts plate,
+            // so the plate is drawn as one silhouette with them and the body follows
+            // without its own plate.
             var searchRect = new Rect(rightX, win.y + pad, rightW, TabHeight);
             bool schematic = tabIndex == SchematicTab;
-            DrawTabs(tabsRow);
             if (schematic)
             {
                 GUI.FocusControl(null);
@@ -1987,19 +1994,23 @@ namespace Galilego.Building
                 DrawSearch(searchRect);
             }
 
-            float bodyY = win.y + pad + TabHeight + 10f;
+            float bodyY = win.y + pad + TabHeight;
             float bodyH = win.yMax - pad - bodyY;
             var grid = new Rect(win.x + pad, bodyY, rightX - pad - (win.x + pad), bodyH);
             var stats = new Rect(rightX, bodyY, rightW, bodyH);
+            var schematicPanel = new Rect(win.x + pad, bodyY, win.width - (pad * 2f), bodyH);
+
+            // The tabs rise out of the plate to the window's own top edge.
+            DrawFilterStrip(schematic ? schematicPanel : grid, win.y + 1f);
 
             if (schematic)
             {
-                DrawSchematic(new Rect(win.x + pad, bodyY, win.width - (pad * 2f), bodyH));
+                DrawSchematic(schematicPanel, false);
             }
             else
             {
                 schematicHovered = false;
-                DrawGrid(grid);
+                DrawGrid(grid, false);
                 DrawStats(stats);
             }
 
@@ -2040,30 +2051,77 @@ namespace Galilego.Building
             return hay.Contains(search.Trim().ToLowerInvariant());
         }
 
-        private void DrawTabs(Rect row)
+        // Filter strip: a copy of the saved-rocket sheet's tab geometry — the plate and its
+        // tabs form ONE silhouette. The active tab reaches the window's top edge, the idle
+        // ones sit 14 px lower; all of them in the plate's own colour, and the rim is drawn
+        // around the union (plate first, teeth over it) so nothing separates a tab from the
+        // plate it grows out of.
+        private const float FilterTabDrop = 14f;
+        private const float FilterToothDepth = 28f;
+        private const float FilterTabGap = 16f;
+        private const float FilterTabInset = 18f;
+
+        private void DrawFilterStrip(Rect plate, float top)
         {
             Event e = Event.current;
-            float x = row.x;
-            for (int i = 0; i < TabNames.Length; i++)
+            int count = TabNames.Length;
+
+            Color rim = new Color(0.42f, 0.45f, 0.49f, 0.75f);
+            float riseActive = Mathf.Max(FilterTabDrop + 12f, plate.y - top);
+            float riseIdle = riseActive - FilterTabDrop;
+
+            var teeth = new Rect[count];
+            var faces = new Rect[count];
+            float x = plate.x + FilterTabInset;
+            for (int i = 0; i < count; i++)
             {
-                float w = Mathf.Max(72f, BuilderSkin.TabText.CalcSize(new GUIContent(TabNames[i])).x + 40f);
-                var rect = new Rect(x, row.y, w, row.height);
-                bool active = i == tabIndex;
-                bool hover = controlsActive && !Dragging && rect.Contains(e.mousePosition);
+                float w = Mathf.Max(132f, BuilderSkin.TabText.CalcSize(new GUIContent(TabNames[i])).x + 56f);
+                float rise = i == tabIndex ? riseActive : riseIdle;
+                faces[i] = new Rect(x, plate.y - rise, w, rise);
+                teeth[i] = new Rect(x, plate.y - rise, w, rise + FilterToothDepth);
+                x += w + FilterTabGap;
+            }
 
-                GUI.Box(rect, GUIContent.none, hover && !active ? BuilderSkin.TabHover : BuilderSkin.Tab);
-                DrawSolid(new Rect(rect.x + 2f, rect.yMax - 3f, rect.width - 4f, 3f), BuilderSkin.TabLine);
-                GUI.Label(rect, TabNames[i], active ? BuilderSkin.TabTextActive : BuilderSkin.TabText);
+            // Header well: the band the tabs stand in, darker than the plate. It also covers
+            // the window's own top border behind them.
+            float wellRight = teeth[count - 1].xMax + 8f;
+            DrawSolid(new Rect(plate.x + 2f, top, wellRight - plate.x - 2f, plate.y - top),
+                new Color(0.070f, 0.075f, 0.082f, 1f));
 
-                if (controlsActive && !Dragging && e.type == EventType.MouseDown && e.button == 0 && rect.Contains(e.mousePosition))
+            // Rims first: every tab plus the sheet. The sheet's fill is drawn after the tab
+            // rims, so a tab never carries a bottom line of its own.
+            for (int i = 0; i < count; i++)
+            {
+                DrawFlatTooth(Expand(teeth[i], 1.5f), rim);
+            }
+
+            DrawFlatWindow(Expand(plate, 1.5f), rim);
+
+            // Tabs in front of the sheet: their feet melt into the plate, so no edge crosses
+            // them — the only horizontal line left is the plate's own edge between the tabs.
+            DrawFlatWindow(plate, BpPanel);
+            for (int i = 0; i < count; i++)
+            {
+                DrawFlatTooth(teeth[i], BpPanel);
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                bool over = controlsActive && !Dragging && faces[i].Contains(e.mousePosition);
+                if (over)
+                {
+                    DrawFlatTooth(faces[i], new Color(1f, 1f, 1f, 0.05f));
+                }
+
+                GUI.Label(faces[i], TabNames[i], BuilderSkin.TabText);
+
+                if (over && e.type == EventType.MouseDown && e.button == 0)
                 {
                     tabIndex = i;
                     gridScroll = 0f;
                     schematicScroll = 0f;
                     e.Use();
                 }
-
-                x += w + 6f;
             }
         }
 
@@ -2106,20 +2164,13 @@ namespace Galilego.Building
         {
             var closeRect = new Rect(win.xMax - 160f, win.yMax + 4f, 160f, 40f);
             var clearRect = new Rect(closeRect.x - 12f - 190f, closeRect.y, 190f, 40f);
-            var blueprintRect = new Rect(clearRect.x - 12f - 150f, closeRect.y, 150f, 40f);
 
             string hint = tabIndex == SchematicTab
                 ? "Клик — выделить деталь · × — удалить · Ctrl+Z / Ctrl+Y — отменить / повторить"
-                : "Перетащите деталь в нижнюю панель · двойной клик — в свободный слот · B — чертежи      Поставлено: "
+                : "Перетащите деталь в нижнюю панель · двойной клик — в свободный слот      Поставлено: "
                     + Builder.Parts.Count;
-            DrawOutlinedLabel(new Rect(win.x + 6f, win.yMax + 6f, blueprintRect.x - win.x - 18f, 36f),
+            DrawOutlinedLabel(new Rect(win.x + 6f, win.yMax + 6f, clearRect.x - win.x - 18f, 36f),
                 hint, BuilderSkin.Muted);
-
-            if (DrawTextButton(blueprintRect, "ЧЕРТЕЖИ", BuilderSkin.Tab, BuilderSkin.TabHover, BuilderSkin.ButtonText))
-            {
-                SetOpen(false);
-                SetBlueprintsOpen(true);
-            }
 
             if (DrawTextButton(clearRect, "Очистить площадку", BuilderSkin.Danger, BuilderSkin.DangerHover, BuilderSkin.DangerButtonText))
             {
@@ -2163,9 +2214,13 @@ namespace Galilego.Building
             }
         }
 
-        private void DrawSchematic(Rect panel)
+        private void DrawSchematic(Rect panel, bool withPlate = true)
         {
-            GUI.Box(panel, GUIContent.none, BuilderSkin.PanelInner);
+            if (withPlate)
+            {
+                GUI.Box(panel, GUIContent.none, BuilderSkin.PanelInner);
+            }
+
             const float pad = 14f;
 
             System.Collections.Generic.IReadOnlyList<PlacedPart> parts = Builder.Parts;
@@ -2180,15 +2235,17 @@ namespace Galilego.Building
                 high = Mathf.Max(high, p.Pivot.y + p.Metrics.Top);
             }
 
-            GUI.Label(new Rect(panel.x + pad, panel.y + pad, panel.width * 0.45f, 28f),
+            // Header band under the tabs (their feet run into the plate), then the title row.
+            const float header = 34f;
+            GUI.Label(new Rect(panel.x + pad, panel.y + header, panel.width * 0.45f, 28f),
                 "СХЕМА АППАРАТА", BuilderSkin.TitleText);
             string summary = parts.Count + " дет. · " + FormatMass(mass)
                 + (parts.Count > 0 ? " · высота " + (high - low).ToString("F1") + " м" : string.Empty);
-            GUI.Label(new Rect(panel.x + pad, panel.y + pad, panel.width - (pad * 2f), 28f),
+            GUI.Label(new Rect(panel.x + pad, panel.y + header, panel.width - (pad * 2f), 28f),
                 summary, BuilderSkin.MutedRight);
 
-            var list = new Rect(panel.x + pad, panel.y + 46f, panel.width - (pad * 2f),
-                panel.height - 58f);
+            var list = new Rect(panel.x + pad, panel.y + header + 32f, panel.width - (pad * 2f),
+                panel.height - header - 44f);
             schematicHovered = list.Contains(Event.current.mousePosition);
 
             if (parts.Count == 0)
@@ -2525,7 +2582,7 @@ namespace Galilego.Building
             // The column is a stack of rounded blocks: preview (with the name
             // inside), stat pills, description, then the editors.
             float w = width - StatsGutter;
-            float previewH = Mathf.Clamp(w * 0.80f, 220f, 340f);
+            float previewH = Mathf.Clamp(w, 240f, 360f);
             string description = KindDescription(kind, EngineSpecFor(preset));
             float descH = BuilderSkin.DescText.CalcHeight(new GUIContent(description), w - 28f) + 22f;
             float pills = rows * (StatPillHeight + StatPillGap);
@@ -2561,22 +2618,23 @@ namespace Galilego.Building
 
             PartKind kind = layout.Kind;
             PartMetrics m = layout.Metrics;
-            const float nameH = 42f;
 
-            // Preview: the 3D frame with the part name at the bottom, inside one rounded block.
+            // Preview: the same photograph as a saved-rocket card — the part standing
+            // on the coordinate grid, keyed onto the card colour. No plate around the
+            // model and no vignette: the grid fades into the card by itself.
             var viewport = new Rect(x, y, w, layout.PreviewH);
-            GUI.Box(viewport, GUIContent.none, BuilderSkin.Viewport);
+            GUI.Box(viewport, GUIContent.none, BuilderSkin.PartCard);
 
             Texture frame = preview.Texture;
             if (frame != null)
             {
-                var inner = new Rect(viewport.x + 3f, viewport.y + 3f, viewport.width - 6f, viewport.height - nameH - 3f);
-                GUI.DrawTexture(inner, frame, ScaleMode.ScaleToFit);
-                GUI.DrawTexture(inner, BuilderSkin.Vignette, ScaleMode.StretchToFill);
+                var inner = new Rect(viewport.x + 4f, viewport.y + 4f, viewport.width - 8f, viewport.height - 8f);
+                GUI.DrawTexture(inner, frame, ScaleMode.StretchToFill, true);
             }
 
-            GUI.Label(new Rect(viewport.x, viewport.yMax - nameH, viewport.width, nameH),
-                PartCatalog.DisplayName(kind, EngineSpecFor(layout.Preset)).ToUpperInvariant(), BuilderSkin.PreviewName);
+            // Name over the grid, at the foot of the card (like a saved rocket).
+            DrawOutlinedLabel(new Rect(viewport.x + 12f, viewport.yMax - 44f, viewport.width - 24f, 32f),
+                PartCatalog.DisplayName(kind, EngineSpecFor(layout.Preset)), BuilderSkin.NameTextCenter);
 
             y = viewport.yMax + 8f;
 
@@ -3273,9 +3331,13 @@ namespace Galilego.Building
             }
         }
 
-        private void DrawGrid(Rect r)
+        private void DrawGrid(Rect r, bool withPlate = true)
         {
-            GUI.Box(r, GUIContent.none, BuilderSkin.PanelInner);
+            if (withPlate)
+            {
+                GUI.Box(r, GUIContent.none, BuilderSkin.PanelInner);
+            }
+
             cellTooltip = null;
             RefreshPlacedCounts();
 
@@ -3291,8 +3353,13 @@ namespace Galilego.Building
 
             const float inset = 8f;
             const float gap = 4f;
+            // Header band under the tabs: their feet run 28 px into the plate, and the cards
+            // must start below them — otherwise the first row's top edge is the "line behind
+            // the buttons".
+            const float header = 34f;
             const int columns = GridColumns;
-            var view = new Rect(r.x + inset, r.y + inset, r.width - (inset * 2f) - 8f, r.height - (inset * 2f));
+            var view = new Rect(r.x + inset, r.y + header, r.width - (inset * 2f) - 8f,
+                r.height - header - inset);
             float cell = (view.width - (gap * (columns - 1))) / columns;
 
             // Empty cells fill the visible area, like the reference: the grid is never "short".
@@ -3325,9 +3392,7 @@ namespace Galilego.Building
 
                 if (n >= visibleCards.Count)
                 {
-                    SetColor(new Color(1f, 1f, 1f, 0.55f));
-                    GUI.Box(card, GUIContent.none, BuilderSkin.Cell);   // empty cell
-                    SetColor(Color.white);
+                    GUI.Box(card, GUIContent.none, BuilderSkin.PartCardEmpty);   // empty slot
                     continue;
                 }
 
@@ -3339,33 +3404,25 @@ namespace Galilego.Building
                 bool selected = statsIndex == i;
                 bool hover = controlsActive && !Dragging && mouseInView && cardTop.Contains(mouseTop);
 
-                GUI.Box(card, GUIContent.none, selected ? BuilderSkin.CellSelected : hover ? BuilderSkin.CellHover : BuilderSkin.Cell);
+                GUI.Box(card, GUIContent.none,
+                    selected ? BuilderSkin.PartCardSelected : hover ? BuilderSkin.PartCardHover : BuilderSkin.PartCard);
 
                 if (hover)
                 {
                     cellTooltip = PartCatalog.DisplayName(kind, spec);
                 }
 
-                // The cell shows the preset's picture: if this card is already in
-                // the hotbar — the slot icon (matched to shape/sizes), otherwise
-                // the default kind render (per-model for an engine).
-                Texture2D picture = SlotIconFor(entry);
-                if (picture == null)
-                {
-                    picture = PartIcons.Get(kind, entry.EngineId);
-                }
+                // The cell shows the kind's own portrait — the part in the studio, no
+                // floor: the coordinate grid belongs to the big card on the right, at
+                // 100 px it was only noise under the model.
+                Texture2D picture = PartIcons.Get(kind, entry.EngineId);
 
-                float iconSize = cell * 0.80f;
-                GUI.DrawTexture(new Rect(card.center.x - (iconSize * 0.5f), card.center.y - (iconSize * 0.5f), iconSize, iconSize),
-                    picture, ScaleMode.ScaleToFit);
-
-                // "In hotbar" badge: slot number (top-left).
-                int slot = FindInHotbar(entry);
-                if (slot >= 0)
+                // Full-bleed portrait over the card colour (keyed alpha: the model keeps
+                // its own colours, the rest is card).
+                var photo = new Rect(card.x + 4f, card.y + 4f, card.width - 8f, card.height - 8f);
+                if (photo.width > 4f && photo.height > 4f && picture != null)
                 {
-                    var badge = new Rect(card.x + 8f, card.y + 8f, 24f, 22f);
-                    GUI.Box(badge, GUIContent.none, BuilderSkin.Key);
-                    GUI.Label(badge, (slot + 1).ToString(), BuilderSkin.KeyText);
+                    GUI.DrawTexture(photo, picture, ScaleMode.StretchToFill, true);
                 }
 
                 // Bottom-right: how many of this part are placed (where the reference shows stock).
@@ -3448,20 +3505,6 @@ namespace Galilego.Building
             }
 
             return -1;
-        }
-
-        /// <summary>Icon of this card's first slot (otherwise null — use the kind default).</summary>
-        private Texture2D SlotIconFor(CatalogEntry entry)
-        {
-            for (int i = 0; i < hotbar.Length; i++)
-            {
-                if (hotbar[i].Occupied && MatchesEntry(entry, hotbar[i].Preset) && hotbar[i].Icon != null)
-                {
-                    return hotbar[i].Icon;
-                }
-            }
-
-            return null;
         }
 
         /// <summary>

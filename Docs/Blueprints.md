@@ -169,6 +169,44 @@ other, and the main camera's mask is cleared of layer 31).
 * Only one ship is alive in the rig. `Release()` destroys the rig, RT, floor
   material/texture and profile on close; the thumbnail textures are kept.
 
+## Part cards — the same studio
+
+The big card at the right of the inventory is the same photograph as a saved-rocket
+card: **the part stands on the same coordinate grid, on the same plate**. Both rigs
+therefore share `PreviewStudio` — one floor texture and one keying rule — so a part
+card and a saved-rocket card cannot drift apart. The small cards in the grid and the
+hotbar use the same studio with the floor hidden: at 100 px the grid was only noise
+under the model.
+
+`BuilderPreview` changed to match the blueprint rig, and four HDRP details had to be
+paid for again:
+
+* **Standing, not floating.** The part is placed by its renderer bounds: the bottom
+  sits on the grid and the footprint is centred over the origin (`StandOnGrid`), so a
+  radial RCS block no longer hangs over the card edge. Framing uses those bounds, and
+  flat parts (separator, hull ring) still get the raised camera.
+* **The plate is the card.** `RenderKeyed` now always renders the coverage pass, so the
+  part is opaque and only the grid is laid over the card colour. A missing coverage
+  pass made dark parts semi-transparent and washed out in the hotbar.
+* **The studio is a cubemap, and the probe must be told where it lives.** A tank is
+  `Metallic 1, Smoothness 0.88`: it shows whatever it reflects, and with no probe it
+  mirrored the scene sky — blown white by day, black at night. `FillStudioCubemap`
+  bakes a dark floor, light walls, a ceiling bank and a warm/cool pair at 128², and the
+  custom probe is given an explicit `InfluenceVolume` (box, 200 m): a probe created
+  from code gets a 1 m box, so the part stood outside its own studio and the reflection
+  silently fell back to the sky. HDRP also convolves the new cubemap a few frames after
+  the rig exists, hence `ReadyToCapture` (1.5 s) and the warm-up renders.
+* **The local Volume must win.** The game's exposure volume sits at priority 1000, so
+  the rig's volume is 1500 — at 1000 the portraits were exposed by the scene's night
+  adaptation and came out white. It also carries `TonemappingMode.Neutral`: with no
+  curve at all a white-painted block (the RCS) clipped into a flat blob.
+
+Portraits are 384², baked **one per frame** (never in `Start`, where the probe is not
+registered yet). The grid cards and the hotbar use the clean portrait without the floor
+(`onGrid: false`); only the big live card stands the part on the grid. The vignette and
+the dark preview plate are gone; the name sits over the grid at the foot of the stats
+card, like a saved rocket.
+
 ## Verification
 
 What was checked in the running Editor (Unity 6000.6.0f1, HDRP):
