@@ -213,8 +213,7 @@ the preview rig.
 
 ## Center-of-mass marker (`CenterOfMassMarker`)
 
-`ЦМ` chip beside the build summary, `ЦМ` button on the ship tablet
-(`УПРАВЛЕНИЕ`, next to `ЛЮК`), or the rebindable key `C` toggle
+`ЦМ` chip beside the build summary, or the rebindable key `C`, toggle
 `Galilego.Universe.CenterOfMassMarker`: a crisp sight at the point (dot + thin
 ring + four ticks, drawn procedurally with screen-derivative anti-aliasing) plus
 a 3D ring in the plane perpendicular to the rocket and three axes through the
@@ -222,15 +221,16 @@ point. Everything is additive with `ZTest Always`
 (`Resources/ComMarker.shader`), so the hull never hides it; the dot is
 deliberately dimmer than the ring so it reads as a marker, not a flash.
 
-The point is the **real** centre of mass, not the model centre:
+It is a **build-mode tool and nothing else**: while the draft stands on the pad
+with physics off. Launching physics (`SpacecraftBuilder.PhysicsOn`) turns it
+off — `Update`/`LateUpdate` clear the flag themselves, so neither the flight
+tablet nor the `C` key can bring it back in flight. There is deliberately no
+`ЦМ` button on the ship tablet: the flight `УПРАВЛЕНИЕ` panel's last row is the
+hatch alone.
 
-* build mode — mass-weighted part centres from the draft (`Pivot + Rotation ·
-  (Center + PhysicsCenterLocal)`, mass from `PartMetrics`);
-* contact zone — `ContactZoneProxy.TryGetShipCenterOfMassWorld`: live PhysX
-  `worldCenterOfMass` of the **root island** bodies, so a jettisoned stage or a
-  piece that broke off does not drag the point away;
-* free flight — `Ship.Position`, which is the COM there; the reticle rotation is
-  the vessel root's rotation, which is the ship attitude.
+The point is the **real** centre of mass of the draft, not the model centre:
+mass-weighted part centres (`Pivot + Rotation · (Center + PhysicsCenterLocal)`,
+mass from `PartMetrics`), i.e. the same number the flight model starts from.
 
 The reticle is built once in unit radius and only scaled
 (`R = hull radius at the COM's height + 0.12 m`, clamped 0.35…6 m): the ring

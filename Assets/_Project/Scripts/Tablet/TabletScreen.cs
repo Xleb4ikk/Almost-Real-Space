@@ -482,18 +482,13 @@ namespace Galilego.Tablet
                 cmd.RequestStage();
             }
 
-            // Hatch and the COM marker share the last row. The marker is a VIEW
-            // toggle, not a ship system: it stays clickable even with no controls.
-            int half = (iw - 6) / 2;
-            if (ToggleButton(ix, y + 102, half, 17, "ЛЮК", t.HatchOpen, t.HatchAvailable,
+            // The hatch owns the last row. The COM marker is a BUILD-mode tool
+            // (build HUD chip / key C): after physics is launched it must not
+            // exist anywhere, the flight tablet included.
+            if (ToggleButton(ix, y + 102, iw, 17, "ЛЮК", t.HatchOpen, t.HatchAvailable,
                     "ОТКР", "ЗАКР"))
             {
                 cmd.SetHatchOpen(!t.HatchOpen);
-            }
-
-            if (ToggleButton(ix + half + 6, y + 102, iw - half - 6, 17, "ЦМ", t.CenterOfMassVisible, true))
-            {
-                cmd.SetCenterOfMassVisible(!t.CenterOfMassVisible);
             }
         }
 

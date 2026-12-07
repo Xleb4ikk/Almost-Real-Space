@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using Galilego.Building;
-using Galilego.Simulation.ContactZone;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -10,13 +9,14 @@ namespace Galilego.Universe
     /// Центр масс аппарата: прицел в точке (точка + тонкое кольцо + четыре
     /// штриха) и 3D-кольцо по сечению корпуса в плоскости центра масс с тремя
     /// осями. Всё видно СКВОЗЬ корпус (аддитивный шейдер с ZTest Always).
-    /// Включается кнопкой «ЦМ» на планшете, чипом в HUD стройки или клавишей C.
+    /// Включается чипом «ЦМ» в HUD стройки или клавишей C.
     ///
-    /// Центр масс берётся там, где он настоящий, а не по форме модели:
-    ///   • стройка — взвешенные центры деталей чертежа (масса детали из метрик);
-    ///   • зона контакта — worldCenterOfMass тел ПРОКСИ, входящих в корневой
-    ///     остров (отделённые ступени и отломки не тянут точку на себя);
-    ///   • свободный полёт — Ship.Position: там она и ЕСТЬ центр масс.
+    /// Это инструмент СТРОЙКИ: пока чертёж стоит на площадке и физика не
+    /// запущена. Как только включена физика (полёт), маркера нет ни на экране,
+    /// ни по клавише — Update гасит его сам, независимо от того, кто его включил.
+    ///
+    /// Центр масс берётся там, где он настоящий, а не по форме модели: в
+    /// стройке — взвешенные центры деталей чертежа (масса детали из метрик).
     /// Радиус кольца — по сечению ступени, в которой лежит точка (+12 см), а не
     /// по самой широкой детали аппарата: кольцо обнимает корпус, а не висит
     /// вокруг обтекателя. Сетка строится один раз в единичном радиусе и только
@@ -46,7 +46,7 @@ namespace Galilego.Universe
         private static CenterOfMassMarker instance;
         private static bool visible;
 
-        /// <summary>Маркер включён (единое состояние для HUD, планшета и клавиши).</summary>
+        /// <summary>Маркер включён (единое состояние для HUD стройки и клавиши).</summary>
         public static bool Visible { get { return visible; } }
 
         /// <summary>
@@ -66,7 +66,7 @@ namespace Galilego.Universe
             return instance;
         }
 
-        /// <summary>Показать/скрыть маркер (кнопки интерфейса и клавиша C).</summary>
+        /// <summary>Показать/скрыть маркер (чип «ЦМ» в HUD стройки и клавиша C).</summary>
         public static void SetVisible(bool on)
         {
             visible = on;
@@ -99,9 +99,7 @@ namespace Galilego.Universe
 
         // ─── Ссылки сцены (ищутся лениво: сцена может достраиваться) ──────────
 
-        private SimulationRunner runner;
         private SpacecraftBuilder builder;
-        private ContactZoneHost zone;
         private Camera camera;
         private float nextRefSearch;
 
@@ -205,15 +203,41 @@ namespace Galilego.Universe
         {
             ResolveRefs();
 
-            // C: клавиша общая для стройки и полёта. Пока открыт интерфейс с
-            // текстовым вводом (инвентарь, навигационный планшет, развёрнутый
-            // планшет), горячая клавиша молчит — кнопки на экране работают.
-            bool uiOpen = (builder != null && builder.UiOpen)
+            // ЦМ существует только в стройке. Физика запущена — маркер гаснет
+            // сам, и клавиша C молчит: это правило, а не настройка.
+            if (!InBuildMode)
+            {
+                if (visible)
+                {
+                    SetVisible(false);
+                }
+
+                return;
+            }
+
+            // Пока открыт интерфейс с текстовым вводом (инвентарь, навигационный
+            // планшет, развёрнутый планшет), горячая клавиша молчит — чип «ЦМ»
+            // в HUD стройки работает.
+            bool uiOpen = builder.UiOpen
                 || Galilego.Tablet.ShipTablet.AnyExpanded
                 || Galilego.Tablet.NavOverlayState.Open;
             if (!uiOpen && PlayerInput.Down(GameAction.CenterOfMass))
             {
                 Toggle();
+            }
+        }
+
+        /// <summary>
+        /// Маркер живёт только в стройке: физика включена (полёт) — точки нет.
+        /// Тот же признак, что у HUD стройки: <see cref="SimulationRunner.BuildMode"/>
+        /// и физика ещё не запущена.
+        /// </summary>
+        private bool InBuildMode
+        {
+            get
+            {
+                return builder != null && builder.Runner != null
+                    && builder.Runner.BuildMode && !builder.PhysicsOn;
             }
         }
 
@@ -238,13 +262,25 @@ namespace Galilego.Universe
 
         private void UpdateVisuals()
         {
-            if (!visible || reticle == null || glow == null)
+            if (reticle == null || glow == null)
             {
                 return;
             }
 
+            // Тот же закон, что и в Update: физика включена — маркера нет
+            // (гасим здесь же, чтобы кадр запуска не успел его показать).
+            if (!visible || !InBuildMode)
+            {
+                if (visible)
+                {
+                    SetVisible(false);
+                }
+
+                return;
+            }
+
             ResolveRefs();
-            if (!TryGetPose(out Vector3 position, out Quaternion rotation))
+            if (!TryGetBuildPose(out Vector3 position, out Quaternion rotation))
             {
                 if (reticleObject.activeSelf)
                 {
@@ -281,65 +317,25 @@ namespace Galilego.Universe
 
         private void ResolveRefs()
         {
-            bool need = runner == null || builder == null || camera == null
-                || (ContactZoneHost.Active && zone == null);
+            bool need = builder == null || camera == null;
             if (!need || Time.unscaledTime < nextRefSearch)
             {
                 return;
             }
 
             nextRefSearch = Time.unscaledTime + 0.5f;
-            if (runner == null) runner = FindAnyObjectByType<SimulationRunner>();
             if (builder == null) builder = FindAnyObjectByType<SpacecraftBuilder>();
-            if (zone == null) zone = FindAnyObjectByType<ContactZoneHost>();
             if (camera == null) camera = Camera.main;
         }
 
         // ─── Положение и ориентация ──────────────────────────────────────────
 
         /// <summary>
-        /// Положение центра масс в рендер-пространстве и ориентация корабля
-        /// (ось Y ракеты — ось кольца прицела).
+        /// Центр масс чертежа по визуалам деталей и ориентация корабля (ось Y
+        /// ракеты — ось кольца прицела). Масса — из метрик детали (полный бак,
+        /// как на старте), центр — Pivot + Rotation·(Center + PhysicsCenter).
         /// </summary>
-        private bool TryGetPose(out Vector3 position, out Quaternion rotation)
-        {
-            position = Vector3.zero;
-            rotation = Quaternion.identity;
-
-            SimulationRunner currentRunner = runner;
-            if (currentRunner == null || currentRunner.Ship == null)
-            {
-                return false;
-            }
-
-            // 1) Зона контакта: точный центр масс корневого острова тел PhysX.
-            // Отделённые ступени/отломки в остров не входят — точка не уезжает.
-            if (ContactZoneHost.Active && zone != null && zone.Proxy != null
-                && zone.Proxy.TryGetShipCenterOfMassWorld(out position, out _))
-            {
-                rotation = ShipRotationFromZone(zone.Proxy);
-                return true;
-            }
-
-            // 2) Свободный полёт: Ship.Position — это и есть центр масс.
-            if (!currentRunner.BuildMode && currentRunner.Ship.PositionIsCom)
-            {
-                position = FloatingOrigin.ToRender(currentRunner.Ship.Position);
-                rotation = currentRunner.VesselRoot != null
-                    ? currentRunner.VesselRoot.rotation
-                    : Quaternion.identity;
-                return true;
-            }
-
-            // 3) Стройка (и любое состояние без физики): взвешенные центры деталей.
-            return TryGetDraftPose(out position, out rotation);
-        }
-
-        /// <summary>
-        /// Центр масс чертежа по визуалам деталей. Масса — из метрик детали
-        /// (полный бак, как на старте), центр — Pivot + Rotation·(Center + PhysicsCenter).
-        /// </summary>
-        private bool TryGetDraftPose(out Vector3 position, out Quaternion rotation)
+        private bool TryGetBuildPose(out Vector3 position, out Quaternion rotation)
         {
             position = Vector3.zero;
             rotation = Quaternion.identity;
@@ -386,48 +382,14 @@ namespace Galilego.Universe
             return true;
         }
 
-        /// <summary>
-        /// Ориентация корабля в зоне контакта: тело корневого острова даёт рамку
-        /// ДЕТАЛИ, а нам нужна рамка корабля (снимаем собственный разворот детали).
-        /// </summary>
-        private Quaternion ShipRotationFromZone(ContactZoneProxy proxy)
-        {
-            int rootBody = proxy.RootBodyIndex();
-            Rigidbody body = rootBody >= 0 ? proxy.BodyAt(rootBody) : null;
-            if (body == null)
-            {
-                return Quaternion.identity;
-            }
-
-            Quaternion ship = body.rotation;
-            Galilego.Flight.VesselFlightModel flight = runner != null ? runner.Flight : null;
-            if (flight != null && flight.PartOfBody != null && rootBody < flight.PartOfBody.Length)
-            {
-                int part = flight.PartOfBody[rootBody];
-                if (part >= 0 && part < flight.Defs.Length)
-                {
-                    Vector4 o = flight.Defs[part].Orientation;
-                    ship *= Quaternion.Inverse(new Quaternion(o.x, o.y, o.z, o.w));
-                }
-            }
-
-            return ship;
-        }
-
         // ─── Масштаб ─────────────────────────────────────────────────────────
 
         /// <summary>
         /// Высота центра масс над низом аппарата вдоль оси ракеты (в осях деталей:
-        /// y — вверх от низа сборки). В полёте — точная модель с выгоревшим топливом,
-        /// в стройке — взвешенные центры деталей чертежа.
+        /// y — вверх от низа сборки), по взвешенным центрам деталей чертежа.
         /// </summary>
         private float LocalComHeight()
         {
-            if (runner != null && !runner.BuildMode && runner.Flight != null)
-            {
-                return (float)runner.Flight.Com.Y;
-            }
-
             if (builder == null)
             {
                 return 0f;
