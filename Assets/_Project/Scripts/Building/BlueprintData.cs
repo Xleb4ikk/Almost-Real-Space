@@ -86,6 +86,10 @@ namespace Galilego.Building
         public string Folder;
         public long CreatedUtcTicks;
         public long SavedUtcTicks;
+        /// <summary>Launch history snapshot (read-only, named by the launch time).</summary>
+        public bool LaunchSnapshot;
+        /// <summary>Draft signature of the design that was flown; a repeat launch is not saved twice.</summary>
+        public int DraftHash;
         public BlueprintPart[] Parts = Array.Empty<BlueprintPart>();
 
         public int PartCount
@@ -172,6 +176,8 @@ namespace Galilego.Building
     {
         public const string AutoSaveId = "_autosave";
         public const string FolderName = "Blueprints";
+        /// <summary>Rolling launch history: the last 100 flown designs, one file each.</summary>
+        public const int MaxSnapshots = 100;
         private const int MaxFiles = 512;
 
         public static string Folder
@@ -179,9 +185,26 @@ namespace Galilego.Building
             get { return Path.Combine(Application.persistentDataPath, FolderName); }
         }
 
+        /// <summary>Launch snapshots live beside the library, not in it: they never mix with saves.</summary>
+        public static string SnapshotFolder
+        {
+            get { return Path.Combine(Folder, "Autosaves"); }
+        }
+
         public static string PathFor(string id)
         {
             return Path.Combine(Folder, id + ".json");
+        }
+
+        public static string SnapshotPathFor(string id)
+        {
+            return Path.Combine(SnapshotFolder, id + ".json");
+        }
+
+        /// <summary>Card name of a launch snapshot: the moment it was flown.</summary>
+        public static string SnapshotName(DateTime local)
+        {
+            return local.ToString("dd.MM.yyyy HH:mm:ss");
         }
 
         /// <summary>
@@ -226,6 +249,113 @@ namespace Galilego.Building
 
         public static bool Save(ShipBlueprint bp)
         {
+            return Write(bp, Folder);
+        }
+
+        /// <summary>
+        /// Write one launch snapshot into the history folder and drop the oldest
+        /// files beyond <see cref="MaxSnapshots"/>.
+        /// </summary>
+        public static bool SaveSnapshot(ShipBlueprint bp)
+        {
+            if (!Write(bp, SnapshotFolder))
+            {
+                return false;
+            }
+
+            PruneSnapshots(MaxSnapshots);
+            return true;
+        }
+
+        /// <summary>Launch history, newest first (at most <see cref="MaxSnapshots"/>).</summary>
+        public static List<ShipBlueprint> LoadSnapshots()
+        {
+            var list = new List<ShipBlueprint>();
+            try
+            {
+                Directory.CreateDirectory(SnapshotFolder);
+                string[] files = Directory.GetFiles(SnapshotFolder, "*.json");
+                for (int i = 0; i < files.Length; i++)
+                {
+                    ShipBlueprint bp = TryRead(files[i]);
+                    if (bp != null && bp.PartCount > 0)
+                    {
+                        list.Add(bp);
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[Blueprints] не удалось прочитать автосохранения: " + e.Message);
+            }
+
+            list.Sort((a, b) => b.SavedUtcTicks.CompareTo(a.SavedUtcTicks));
+            return list;
+        }
+
+        /// <summary>
+        /// True when the newest launch snapshot already shows this exact design: pressing
+        /// physics again without touching the rocket must not add a duplicate card.
+        /// Reads only the newest file — a launch must not walk the whole history.
+        /// </summary>
+        public static bool HasSnapshot(int draftHash)
+        {
+            try
+            {
+                Directory.CreateDirectory(SnapshotFolder);
+                string[] files = Directory.GetFiles(SnapshotFolder, "*.json");
+                string newest = null;
+                DateTime newestTime = DateTime.MinValue;
+                for (int i = 0; i < files.Length; i++)
+                {
+                    DateTime time = File.GetLastWriteTimeUtc(files[i]);
+                    if (newest == null || time > newestTime)
+                    {
+                        newest = files[i];
+                        newestTime = time;
+                    }
+                }
+
+                if (newest == null)
+                {
+                    return false;
+                }
+
+                ShipBlueprint bp = TryRead(newest);
+                return bp != null && bp.DraftHash == draftHash;
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[Blueprints] не удалось проверить историю запусков: " + e.Message);
+                return false;
+            }
+        }
+
+        private static void PruneSnapshots(int keep)
+        {
+            try
+            {
+                string[] files = Directory.GetFiles(SnapshotFolder, "*.json");
+                if (files.Length <= keep)
+                {
+                    return;
+                }
+
+                Array.Sort(files, (a, b) => File.GetLastWriteTimeUtc(a).CompareTo(File.GetLastWriteTimeUtc(b)));
+                int remove = files.Length - keep;
+                for (int i = 0; i < remove; i++)
+                {
+                    File.Delete(files[i]);
+                }
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[Blueprints] не удалось почистить историю запусков: " + e.Message);
+            }
+        }
+
+        private static bool Write(ShipBlueprint bp, string folder)
+        {
             if (bp == null || string.IsNullOrEmpty(bp.Id))
             {
                 return false;
@@ -233,11 +363,11 @@ namespace Galilego.Building
 
             try
             {
-                Directory.CreateDirectory(Folder);
+                Directory.CreateDirectory(folder);
                 bp.Version = ShipBlueprint.CurrentVersion;
                 bp.SavedUtcTicks = DateTime.UtcNow.Ticks;
                 string json = JsonUtility.ToJson(bp, true);
-                string path = PathFor(bp.Id);
+                string path = Path.Combine(folder, bp.Id + ".json");
                 string temp = path + ".tmp";
                 File.WriteAllText(temp, json);
                 try
@@ -281,6 +411,12 @@ namespace Galilego.Building
                 if (File.Exists(path))
                 {
                     File.Delete(path);
+                }
+
+                string snapshot = SnapshotPathFor(id);
+                if (File.Exists(snapshot))
+                {
+                    File.Delete(snapshot);
                 }
 
                 return true;

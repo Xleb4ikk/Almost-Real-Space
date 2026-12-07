@@ -1098,6 +1098,10 @@ namespace Galilego.Building
             // is pulled flush and rigidly attached.
             WeldLoosePartsAtLaunch();
 
+            // The launch history: one card per flown design, named by this moment.
+            // Taken after the welds so an unchanged rocket hashes the same next time.
+            SaveLaunchSnapshot();
+
             PartDefinition[] defs = BuildMath.ToPartDefinitions(parts);
 
             // Staged propulsion: cores from the draft (same "separator ends the

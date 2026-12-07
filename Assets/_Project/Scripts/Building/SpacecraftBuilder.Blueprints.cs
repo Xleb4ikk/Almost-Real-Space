@@ -279,6 +279,32 @@ namespace Galilego.Building
             return DraftHash();
         }
 
+        /// <summary>
+        /// Write one launch snapshot unless the newest one already shows this exact
+        /// design. Called at the instant physics is switched on, after the launch
+        /// welds, so a second launch of an untouched rocket hashes the same.
+        /// </summary>
+        public void SaveLaunchSnapshot()
+        {
+            if (parts.Count == 0)
+            {
+                return;
+            }
+
+            int hash = DraftHashForBlueprints();
+            if (BlueprintStore.HasSnapshot(hash))
+            {
+                return;
+            }
+
+            ShipBlueprint bp = CaptureBlueprint("Автосейв", null);
+            bp.Name = BlueprintStore.SnapshotName(DateTime.Now);
+            bp.Folder = null;
+            bp.LaunchSnapshot = true;
+            bp.DraftHash = hash;
+            BlueprintStore.SaveSnapshot(bp);
+        }
+
         /// <summary>One line, no control characters, at most 48 characters.</summary>
         public static string CleanBlueprintName(string name)
         {
