@@ -207,6 +207,23 @@ registered yet). The grid cards and the hotbar use the clean portrait without th
 the dark preview plate are gone; the name sits over the grid at the foot of the stats
 card, like a saved rocket.
 
+**The inventory window follows the same rule** (`BuilderUI.DrawFilterStrip`). Its body
+is one plate and the filter tabs `ВСЕ … СХЕМА` are its teeth: the active tab rises 44 px
+above the plate's top edge, the idle ones 30 px, and the rim is drawn around the union
+(plate first, teeth over it) so nothing separates a tab from the plate it grows out of.
+Each tab is only as wide as its caption needs (20 px either side) with an 8 px seam, so
+`ВСЕ` is a short pad and `ДВИГАТЕЛИ` is wider — five equal buttons read as a toolbar,
+not as folder tabs.
+The tabs stand *above* the window, not in a header band inside it — the "grey line behind
+the buttons" was the old window frame at the tab tops, and any frame behind the teeth
+reintroduces it. The window top moved from 64 to 108 px so the teeth clear the summary
+pill (18..52), and their feet run 28 px into the plate while the grid keeps a 34 px
+header, so the first card row can never be read as a line across the feet. The search
+field stays on the plate, 14 px below its top edge. Re-checked 2026-12-08 in the Game
+view (Play, a 3-part pad): no line above or behind the tabs; the plate's edge shows only
+in the gaps, to the left of `ВСЕ` and to the right of `СХЕМА`, and `СХЕМА` swaps heights
+the same way `ЧЕРТЕЖИ` does.
+
 ## Verification
 
 What was checked in the running Editor (Unity 6000.6.0f1, HDRP):

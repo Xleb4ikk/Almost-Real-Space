@@ -96,8 +96,12 @@ namespace Galilego.Building
         /// </summary>
         private const float WindowRightReserve = 146f;
 
-        /// <summary>Top of the window: below the parts/mass summary pill.</summary>
-        private const float WindowTop = 64f;
+        /// <summary>
+        /// Top of the window's plate. The filter tabs stand ABOVE it (they are teeth of
+        /// the plate), so the window starts low enough for them to clear the summary pill
+        /// (18..52) — otherwise the last tab slides under it on a narrow screen.
+        /// </summary>
+        private const float WindowTop = 108f;
 
         /// <summary>
         /// Screen height kept free under the window: close row, ΔV header block
@@ -1970,17 +1974,20 @@ namespace Galilego.Building
             SetColor(BuilderSkin.Shadow);
             GUI.Box(Expand(win, 26f), GUIContent.none, BuilderSkin.Glow);
             SetColor(Color.white);
-            GUI.Box(win, GUIContent.none, BuilderSkin.Window);
 
             const float pad = 14f;
             float rightW = Mathf.Clamp(win.width * 0.26f, 380f, 520f);
             rightW = Mathf.Min(rightW, win.width - 360f);
             float rightX = win.xMax - pad - rightW;
 
-            // Top row: filter tabs on the left, search (or history controls for the
-            // vessel scheme) over the right column. The tabs are teeth of the parts plate,
-            // so the plate is drawn as one silhouette with them and the body follows
-            // without its own plate.
+            // The window is ONE plate with the filter tabs as its teeth — the saved-rocket
+            // sheet's rule. Draw the plate first (the strip paints its rim, fill and tabs),
+            // then everything that lives on it. The tabs stand ABOVE the plate's top edge,
+            // so nothing is drawn behind them: the only horizontal line in that band is the
+            // plate's own edge between them.
+            DrawFilterStrip(win);
+
+            // Search (or history controls for the vessel scheme) on the plate, top right.
             var searchRect = new Rect(rightX, win.y + pad, rightW, TabHeight);
             bool schematic = tabIndex == SchematicTab;
             if (schematic)
@@ -1999,9 +2006,6 @@ namespace Galilego.Building
             var grid = new Rect(win.x + pad, bodyY, rightX - pad - (win.x + pad), bodyH);
             var stats = new Rect(rightX, bodyY, rightW, bodyH);
             var schematicPanel = new Rect(win.x + pad, bodyY, win.width - (pad * 2f), bodyH);
-
-            // The tabs rise out of the plate to the window's own top edge.
-            DrawFilterStrip(schematic ? schematicPanel : grid, win.y + 1f);
 
             if (schematic)
             {
@@ -2051,23 +2055,26 @@ namespace Galilego.Building
             return hay.Contains(search.Trim().ToLowerInvariant());
         }
 
-        // Filter strip: a copy of the saved-rocket sheet's tab geometry — the plate and its
-        // tabs form ONE silhouette. The active tab reaches the window's top edge, the idle
-        // ones sit 14 px lower; all of them in the plate's own colour, and the rim is drawn
-        // around the union (plate first, teeth over it) so nothing separates a tab from the
-        // plate it grows out of.
+        // Filter strip: the window plate and its tabs are ONE silhouette — the same rule
+        // as the saved-rocket sheet. The active tab rises 44 px, the idle ones 30 px, and
+        // all of them stand ABOVE the plate: the rim runs around the union (plate first,
+        // teeth over it), so a tab never carries a line at its foot and there is no frame
+        // behind the buttons, only the plate's own edge between them.
+        private const float FilterTabRise = 44f;
         private const float FilterTabDrop = 14f;
         private const float FilterToothDepth = 28f;
-        private const float FilterTabGap = 16f;
+        private const float FilterTabGap = 8f;    // the tabs are teeth of one plate: a narrow seam
         private const float FilterTabInset = 18f;
+        private const float FilterTabPadding = 40f; // 20 px either side of the caption
+        private const float FilterTabMinWidth = 56f;
 
-        private void DrawFilterStrip(Rect plate, float top)
+        private void DrawFilterStrip(Rect plate)
         {
             Event e = Event.current;
             int count = TabNames.Length;
 
             Color rim = new Color(0.42f, 0.45f, 0.49f, 0.75f);
-            float riseActive = Mathf.Max(FilterTabDrop + 12f, plate.y - top);
+            float riseActive = FilterTabRise;
             float riseIdle = riseActive - FilterTabDrop;
 
             var teeth = new Rect[count];
@@ -2075,30 +2082,26 @@ namespace Galilego.Building
             float x = plate.x + FilterTabInset;
             for (int i = 0; i < count; i++)
             {
-                float w = Mathf.Max(132f, BuilderSkin.TabText.CalcSize(new GUIContent(TabNames[i])).x + 56f);
+                // The tab is as wide as its caption needs: the strip reads as a row of
+                // labels, not as five identical buttons with a lot of air around them.
+                float w = Mathf.Max(FilterTabMinWidth,
+                    BuilderSkin.TabText.CalcSize(new GUIContent(TabNames[i])).x + FilterTabPadding);
                 float rise = i == tabIndex ? riseActive : riseIdle;
                 faces[i] = new Rect(x, plate.y - rise, w, rise);
                 teeth[i] = new Rect(x, plate.y - rise, w, rise + FilterToothDepth);
                 x += w + FilterTabGap;
             }
 
-            // Header well: the band the tabs stand in, darker than the plate. It also covers
-            // the window's own top border behind them.
-            float wellRight = teeth[count - 1].xMax + 8f;
-            DrawSolid(new Rect(plate.x + 2f, top, wellRight - plate.x - 2f, plate.y - top),
-                new Color(0.070f, 0.075f, 0.082f, 1f));
-
-            // Rims first: every tab plus the sheet. The sheet's fill is drawn after the tab
-            // rims, so a tab never carries a bottom line of its own.
+            // Rims of the union first: the plate's edge, then the teeth over it. The
+            // plate's fill goes on top of the teeth rims (their vertical edges stop at
+            // the plate edge), and the teeth fills go last — they cover the plate's edge
+            // under each tab, leaving it visible only between them.
+            DrawFlatWindow(Expand(plate, 1.5f), rim);
             for (int i = 0; i < count; i++)
             {
                 DrawFlatTooth(Expand(teeth[i], 1.5f), rim);
             }
 
-            DrawFlatWindow(Expand(plate, 1.5f), rim);
-
-            // Tabs in front of the sheet: their feet melt into the plate, so no edge crosses
-            // them — the only horizontal line left is the plate's own edge between the tabs.
             DrawFlatWindow(plate, BpPanel);
             for (int i = 0; i < count; i++)
             {
@@ -2110,7 +2113,8 @@ namespace Galilego.Building
                 bool over = controlsActive && !Dragging && faces[i].Contains(e.mousePosition);
                 if (over)
                 {
-                    DrawFlatTooth(faces[i], new Color(1f, 1f, 1f, 0.05f));
+                    // Open-bottomed face: the hover highlight melts into the plate too.
+                    DrawFlatTabFace(faces[i], new Color(1f, 1f, 1f, 0.05f));
                 }
 
                 GUI.Label(faces[i], TabNames[i], BuilderSkin.TabText);
