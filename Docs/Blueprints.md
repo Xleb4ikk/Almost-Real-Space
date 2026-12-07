@@ -8,7 +8,9 @@ inventory, or `Esc` / `B` to close.
 ## Where the files live
 
 `Application.persistentDataPath/Blueprints/` — one pretty-printed JSON per
-rocket, named by a GUID, plus the rolling `_autosave.json`. On Windows this is
+rocket, named by a GUID. The launch history lives beside it in
+`Blueprints/Autosaves/`: one JSON per flown design, at most 100 (the oldest file is
+removed when a new one lands). On Windows this is
 `AppData/LocalLow/<company>/<product>/Blueprints`.
 
 `BlueprintStore`:
@@ -44,46 +46,80 @@ while physics is on (`PhysicsOn`), i.e. in flight. Pivot coordinates are
 site-absolute (the game has one launch site), which is also what the builder's
 own undo snapshots use.
 
-## Autosave
+## No draft autosave
 
-`BuilderUI.Update` hashes the draft (`DraftHashForBlueprints`, the same signature
-undo uses) every 0.5 s. When the hash has been stable for 2 s and the pad is not
-empty it writes `_autosave.json`. It never overwrites a good autosave with an
-empty draft, so "clear the pad" does not destroy the last build. The autosave
-card is the muted one, first in the root section; loading it is a normal load,
-and the footer has a dedicated **ВОССТАНОВИТЬ** shortcut for it.
+The rolling draft autosave (`_autosave.json`, written 2 s after the draft went quiet)
+is **gone**: the only automatic saves are the launch snapshots below. `BuilderUI`
+no longer runs the ticker, and `BlueprintStore.LoadAll`'s autosave output is discarded,
+so an `_autosave.json` left on disk by an older build is never shown in the window.
+
+## Launch history (`АВТОСЕЙВЫ`)
+
+`SpacecraftBuilder.EnterFlightAt` calls `SaveLaunchSnapshot()` at the instant physics
+is switched on — after `FairingFinishForLaunch` and `WeldLoosePartsAtLaunch`, so an
+untouched rocket hashes the same on the next launch and is **not** saved twice
+(`BlueprintStore.HasSnapshot` reads only the newest file). A card is named by the
+moment of the launch (`07.12.2026 17:38:47`), `ShipBlueprint.LaunchSnapshot` marks it
+and `DraftHash` carries the signature.
+
+The history is read-only in the window: cards can be loaded, but not renamed,
+overwritten **or deleted** — `DrawBlueprintPills` returns early for `LaunchSnapshot`,
+so neither `УДАЛИТЬ` nor `ОБНОВИТЬ` is offered, `StartBlueprintRename` and
+`DeleteSelectedBlueprint` both refuse it. Only the 100-file cap removes cards.
+
+**`АВТОСЕЙВЫ` is a mode, not a section.** The footer key switches the whole window to
+the history: `blueprintHistoryOnly` makes `FillVisibleBlueprints` return only the
+snapshots, so the root, the folders, the draft autosave card and the `Сохранить
+текущую` tile all disappear; the search field still filters by date. The window grows
+to 80 % of the screen in this mode and the grid is **flat**: no section strip, no
+well — just square tiles laid out by `BuildBlueprintHistoryLayout`, whose column count
+comes from the window width (`round(width / 180)`, 4…12), so a wide monitor simply
+gets more columns. Each tile is the preview cropped square (`ScaleAndCrop`) with the
+date in 12 px over its bottom edge; on hover it grows, but there are no pills. With no
+launches the window says "ЗАПУСКОВ ПОКА НЕ БЫЛО" in the middle. The way back is the
+`ЧЕРТЕЖИ` tab — in history mode no tab is raised, so the raised tab is itself the
+signal that you are on the drawings. Opening the window always resets to the drawings.
+`SaveSnapshot` prunes to `MaxSnapshots = 100` by file time, oldest first, and
+`BlueprintStore.Delete` looks in both folders, so a snapshot deletes like a save.
 
 ## The window
 
 `BuilderUI.Blueprints.cs` (IMGUI, `BuilderSkin`):
 
-* a near-fullscreen glass sheet with 22 px rounded corners: the top strip is
-  clear (the launch site shows through it), the body is smoked glass and the
-  builder HUD/debug readouts are hidden while it is open. Raised `ЧЕРТЕЖИ` /
-  `МАСТЕРСКАЯ` plates sit on top (the second is a disabled placeholder; the
-  active one is taller and reaches lower), search on the right;
-* below it each folder is a dark tab over its own rounded well of cards — 250 px
-  minimum card width, two to eight columns (six at 1080p); the tab carries the
-  chevron, the cyan/orange title and the card count, and clicking it collapses
-  that folder. Cards are soft 14 px rounded plates;
-* every card is a still 3D portrait from `BlueprintPreview` (384×402), with a
-  centered bold name and `parts · mass · height` under the photo. Long names are
-  ellipsized by measurement, never wrapped over the stats;
-* **hover**: the card grows by 4 %, gets a 2 px outline, a soft blue glow and
-  switches to the live preview — the rocket turns at 52°/s. The growth and
-  shrink are per-card `MoveTowards(..., 13/s)` so moving between cards makes the
-  old one settle while the new one rises;
-* **click** selects, **double click** loads. The selected card gets the
-  `BlueprintCellSelected` fill, the accent outline and a 22×3 px accent tick. The name
-  field is pre-filled with `Папка/Название`; editing it turns "СОХРАНИТЬ"
-  (overwrite the selected id) into "СОХРАНИТЬ КОПИЮ" (new id), and a slash in
-  the field puts the save in that folder;
-* the footer is one row: **ВОССТАНОВИТЬ** · name + **СОХРАНИТЬ** ·
-  **ЗАГРУЗИТЬ** · **УДАЛИТЬ** · **ЗАКРЫТЬ**. The groups scale down with the
-  window so the name field never runs under the buttons;
-* **delete** is a two-step `УДАЛИТЬ → ТОЧНО?` within 3 s;
-* a status line above the buttons shows a dot + text: saved / loaded / deleted /
-  error, and the key legend when idle.
+* a centered window at 70 % of the screen (`BlueprintWindowScale`). Its **plate is one
+  silhouette**: the outline bulges up under each tab and down under each key, so every
+  caption has its own protruding pad cut into the plate's edge — the controls grow out
+  of the plate instead of floating beside it. The rim is drawn over the union of the
+  plate and its pads (`FlatTooth`) and the fill goes on top, which is what keeps the
+  steps seamless. 22 px corners, a soft shadow over a 45 % scrim. The builder HUD,
+  hotbar and ΔV rail are not drawn while it is open;
+* the tabs are the plate's two top pads: `ЧЕРТЕЖИ` 44 px tall, `МАСТЕРСКАЯ` 30 px, so
+  the selected one stands higher by 14 px. Both captions are the same white — the
+  selection is read by height, not by colour. The search field stays on the plate, top
+  right;
+* each folder is a full-width strip (`КОРЕНЬ` in cyan, folders in orange) carrying
+  the card count; clicking it collapses that section. Cards sit in a rounded well
+  under the strip — 300 px minimum width, two to eight columns, 14 px gap, wheel
+  scroll 48 px per notch, a 6 px scrollbar on the right;
+* every card is a still 3D portrait (384×402, keyed to a transparent background) with
+  its name centered over the photo bottom, outlined so it reads on any hull; long
+  names are ellipsized by measurement. The autosave card has the muted name style;
+  the first tile of the root is `Сохранить текущую` (a plus sign), which saves the
+  draft as a new blueprint and opens its rename field immediately;
+* **hover**: the card grows by 3 % on a per-card `MoveTowards(..., 13/s)`, the plate
+  lightens, `parts · mass · height` appears above the name, the pills `ОБНОВИТЬ` ·
+  `УДАЛИТЬ` sit in the top-right corner (overwrite only when the pad has a draft) and
+  the photo switches to the live frame — the rocket turns at 52°/s;
+* **the name is the rename button**: the card under the cursor darkens a small plate
+  behind its name and a left click there opens the inline field (a `/` in the name
+  moves the file to that folder; Enter or a click outside commits). Right click on the
+  card does the same. Anywhere else a left click loads the blueprint — the window
+  closes and the pad is replaced in one undo step. Delete and overwrite are two-step
+  `… → ТОЧНО?` within 3 s;
+* the footer is two keys on the plate's bottom pads: a lighter `BpTile` face with
+  rounded lower corners, brighter on hover, dimmed and 45 % text when disabled —
+  **АВТОСЕЙВЫ** (switches the window to the launch history) and **ЗАКРЫТЬ**. The
+  toast lives on the plate's bottom band between them.
 
 The window is modal: `Builder.UiOpen`, `Controller.InputBlocked` and the shared
 cursor claim (`FirstPersonCamera.SetCursorClaim(..., "BuilderUI")`) are set
@@ -103,11 +139,23 @@ other, and the main camera's mask is cleared of layer 31).
 * Fixed exposure `0 EV`, `TonemappingMode.None`, bloom off, in a local Volume;
   otherwise the scene's filmic curve lifts the black background and the card
   photo stops matching the card.
-* The sun is the key (the camera is placed on its azimuth, elevation fixed);
-  three local point lights (warm fill from the camera side, cool rim behind, a
-  top light) keep a turned-away hull readable. No shadows on the ship.
-* A 512² floor texture (20-cell grid, soft contact shadow, vignette to exact
-  black) on an unlit plane; the plane is scaled with the ship height.
+* The sun is the key: the camera sits on its azimuth at a fixed 34° elevation, so the
+  grid always reads as a floor and the ship is never a silhouette. Three local point
+  lights (warm fill from the camera side, cool rim behind, a top light) keep a
+  turned-away hull readable. No shadows on the ship.
+* A 1024² floor texture on an unlit plane, scaled with the ship height: 32 cells with
+  every fourth bolder, a warm X axis and an ice Z axis through the origin, two range
+  rings, and a soft pool of light under the ship. Everything fades to black well before
+  the plane edge, so the plane has no visible border; trilinear + 8× aniso.
+* **The photo is keyed, not pasted.** `RenderKeyed` renders ship + floor over black,
+  then the ship alone over white (the floor is hidden for that pass), and writes
+  `alpha = max(luminance, coverage)`, where `coverage` is how much the pixel dimmed the
+  white pass relative to the empty corner (`whiteRef`, read from the frame so exposure
+  and tonemap are factored out). Unpremultiplying by that alpha keeps black paint
+  opaque and its own colour, lets the grid — absent from the white pass — lie as light
+  over the card, and empties the rest to alpha 0. That is why the card colour shows
+  through the photo and the rounded card edges stay clean. A single black-background
+  render cannot do this: HDRP writes alpha 0 for opaque geometry.
 * Framing uses the DTO's frozen `HeightM` and radii, `1.32` margin, so the
   capsule/engine bell never touch the photo edge.
 * Thumbnails: **one still per frame**, until every card in the grid has one;
@@ -125,8 +173,8 @@ other, and the main camera's mask is cleared of layer 31).
 
 What was checked in the running Editor (Unity 6000.6.0f1, HDRP):
 
-1. Save the 3-part pad stack → `_autosave.json` + a manual JSON appear; the
-   cards render the rocket and the floor grid.
+1. Save the 3-part pad stack → a manual JSON appears (no `_autosave.json` is written
+   any more); the cards render the rocket and the floor grid.
 2. Build four different stacks (narrow tank + Orion capsule, wide tank + cone
    adapter, hull-ring module with glazed ring, micro stack), save each; every
    card shows its own silhouette, no cross-talk.
@@ -134,21 +182,37 @@ What was checked in the running Editor (Unity 6000.6.0f1, HDRP):
    part is the engine, `Ctrl+Z` returns the previous stack.
 4. Delete "Микро": the file disappears from disk and from the grid; the
    two-step confirmation arms and expires.
-5. Save a copy under a new name: a second file appears and the new card is
-   selected; the button label switches to overwrite mode.
-6. Hover a card: it grows, gets the accent outline/glow and the rocket spins;
-   all other cards keep their stills.
-7. The window follows the reference sheet: rounded outer corners, the clear top
-   strip showing the launch site, the active `ЧЕРТЕЖИ` plate standing proud of
-   `МАСТЕРСКАЯ`, and every folder as a dark tab over its own rounded well;
-   collapsing a folder closes its well. The full-screen dim was removed; the
-   window edge and shadow separate the sheet from the world.
-8. Autosave: after the 2 s quiet window the auto card updates; clearing the pad
-   does not overwrite it.
+5. `Сохранить текущую` on a draft: a new file appears at the head of the root
+   section and its rename field opens, so the name can be typed immediately; the
+   `ОБНОВИТЬ` pill on a card replaces that file in place (name and folder kept).
+6. Hover a card: it grows, the plate lightens, `parts · mass · height` and the
+   `ОБНОВИТЬ / УДАЛИТЬ` pills appear and the rocket spins; all other cards
+   keep their stills. Clicking the name opens its field, clicking the photo loads.
+7. The window follows the reference sheet: a centered plate under a dimmed world whose
+   outline steps up over the two tabs (the selected `ЧЕРТЕЖИ` higher, the same white
+   caption as `МАСТЕРСКАЯ`) and steps down under the two keys, every folder as a
+   full-width strip over its own rounded well, and cards as photos over the plate with
+   the name centered on the photo. Collapsing a folder closes its well.
+8. No draft autosave: after the draft has been quiet for a while the root shows no
+   extra card, and an `_autosave.json` left by an older build is not displayed.
+9. Re-checked 2026-12-07 after the move to a centered 70 % window with the raised
+   tabs and the hanging footer keys (6000.6.0f1, 1808×1010 Game view, a cold project
+   open): the plate, both tabs, the search field, the save tile, the autosave card and
+   a saved card render with the keyed portrait over the card colour and the grid lying
+   over it; no exceptions from the window.
+10. Launch history: switching physics on writes exactly one file into
+   `Blueprints/Autosaves`, `АВТОСЕЙВЫ` shows one card named `07.12.2026 17:38:47`;
+   going back to build and switching physics on again without touching the rocket
+   leaves the folder at one file unchanged.
+11. `АВТОСЕЙВЫ` switches the window to the history: the root, the folders, the draft
+   autosave and the `Сохранить текущую` tile are gone, both tabs sit at the same idle
+   height, the window grows to 80 % and the grid turns into square tiles (8 columns at
+   1808 px wide, dates in 12 px); with no launches the window reads "ЗАПУСКОВ ПОКА НЕ
+   БЫЛО"; `ЧЕРТЕЖИ` brings the drawings back.
 
-Known limits: one launch site (pivots are site-absolute), no in-place rename of
-a saved file (editing the field and saving makes a copy), folders are labels
+Known limits: one launch site (pivots are site-absolute), folders are labels
 rather than directories, and frozen metrics mean a blueprint reproduces the
-design as built, not as the current part registry would resize it. Bump
+design as built, not as the current part registry would resize it. Renaming
+writes the same file (the id and `<id>.json` name are stable). Bump
 `ShipBlueprint.CurrentVersion` if the schema changes; old files are then skipped
 instead of half-loaded.

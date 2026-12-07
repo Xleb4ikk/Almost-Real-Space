@@ -349,7 +349,6 @@ namespace Galilego.Building
             openAnim = Mathf.MoveTowards(openAnim, open ? 1f : 0f, Time.unscaledDeltaTime * 9f);
             TickPreview();
             TickBlueprints();
-            TickBlueprintAutoSave();
 
             // Middle mouse — take the part under the reticle into a hotbar slot
             // (the eyedropper: matching an existing diameter no longer means
@@ -1872,9 +1871,9 @@ namespace Galilego.Building
         }
 
         /// <summary>
-        /// Кнопка-чип «ЦМ» у сводки: включает маркер центра масс (та же кнопка,
-        /// что и на планшете, и клавиша C). Жмётся при свободном курсоре —
-        /// в инвентаре или с зажатым Ctrl; клавиша работает всегда.
+        /// Кнопка-чип «ЦМ» у сводки: включает маркер центра масс (то же, что
+        /// клавиша C). Только стройка: с запуском физики маркер гаснет сам.
+        /// Жмётся при свободном курсоре — в инвентаре или с зажатым Ctrl.
         /// </summary>
         private void DrawComChip(float x, float y, float h)
         {

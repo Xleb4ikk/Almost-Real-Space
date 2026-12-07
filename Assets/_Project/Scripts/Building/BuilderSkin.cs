@@ -99,6 +99,18 @@ namespace Galilego.Building
         public static GUIStyle BlueprintCell { get; private set; }
         public static GUIStyle BlueprintCellHover { get; private set; }
         public static GUIStyle BlueprintCellSelected { get; private set; }
+        /// <summary>White rounded fill: tint it with GUI.color for flat panels, cards and buttons.</summary>
+        public static GUIStyle FlatRound { get; private set; }
+        /// <summary>Same, with large corners: blueprint cards and section wells.</summary>
+        public static GUIStyle FlatCard { get; private set; }
+        /// <summary>White 22 px rounded plate: the hangar window body and its rim.</summary>
+        public static GUIStyle FlatWindow { get; private set; }
+        /// <summary>White 12 px rounded plate: a window's protruding pad (a "tooth").</summary>
+        public static GUIStyle FlatTooth { get; private set; }
+        /// <summary>White fill with rounded top corners and an open bottom: a tab face.</summary>
+        public static GUIStyle FlatTab { get; private set; }
+        /// <summary>White fill with rounded bottom corners and an open top: a key face.</summary>
+        public static GUIStyle FlatFoot { get; private set; }
 
         // ─── Text styles ─────────────────────────────────────────────────
         public static GUIStyle TitleText { get; private set; }
@@ -215,6 +227,12 @@ namespace Galilego.Building
             BlueprintCell = Box(Rounded(48, 14f, C(0.170f, 0.178f, 0.189f, 0.80f), C(0.150f, 0.157f, 0.166f, 0.80f), 1.0f), 20);
             BlueprintCellHover = Box(Rounded(48, 14f, C(0.210f, 0.220f, 0.232f, 0.85f), C(0.400f, 0.410f, 0.430f, 0.85f), 1.4f), 20);
             BlueprintCellSelected = Box(Rounded(48, 14f, C(0.330f, 0.340f, 0.355f, 0.90f), C(0.700f, 0.720f, 0.750f, 0.90f), 2.2f), 20);
+            FlatRound = Box(Rounded(40, 10f, Color.white, Color.white, 0.5f), 12);
+            FlatCard = Box(Rounded(56, 18f, Color.white, Color.white, 0.5f), 20);
+            FlatWindow = Box(Rounded(64, 22f, Color.white, Color.white, 0.5f), 26);
+            FlatTooth = Box(Rounded(48, 12f, Color.white, Color.white, 0.5f), 14);
+            FlatTab = Box(RoundedTopOpen(48, 12f, Color.white, Color.white, 0.5f), 14);
+            FlatFoot = Box(RoundedBottom(48, 12f, Color.white, Color.white, 0.5f), 14);
 
             // Arrow buttons.
             Step = Box(Rounded(32, 9f, C(0.215f, 0.224f, 0.236f, 1f), C(0.135f, 0.142f, 0.150f, 1f), 1.2f), 11);
@@ -430,6 +448,56 @@ namespace Galilego.Building
                     float dx = x + 0.5f - half;
                     float dy = y + 0.5f - half;
                     float d = RoundedBox(dx, dy, half, half, radius);
+                    float coverage = Mathf.Clamp01(0.5f - d);
+                    float inner = Mathf.Clamp01(0.5f - (d + edgeWidth));
+                    Color color = Color.Lerp(edge, fill, inner);
+                    color.a *= coverage;
+                    pixels[(y * size) + x] = color;
+                }
+            }
+
+            return Make(size, pixels);
+        }
+
+        /// <summary>
+        /// Rounded top corners, open bottom: a tab that stands on a plate. The foot is
+        /// left solid so the tab melts into the surface it rests on.
+        /// </summary>
+        private static Texture2D RoundedTopOpen(int size, float radius, Color fill, Color edge, float edgeWidth)
+        {
+            var pixels = new Color[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float sx = x + 0.5f;
+                    float sy = size - (y + 0.5f); // distance from the top edge
+                    float d;
+                    if (sy < radius)
+                    {
+                        if (sx < radius)
+                        {
+                            float dx = radius - sx;
+                            float dy = radius - sy;
+                            d = Mathf.Sqrt((dx * dx) + (dy * dy)) - radius;
+                        }
+                        else if (sx > size - radius)
+                        {
+                            float dx = sx - (size - radius);
+                            float dy = radius - sy;
+                            d = Mathf.Sqrt((dx * dx) + (dy * dy)) - radius;
+                        }
+                        else
+                        {
+                            d = -sy;
+                        }
+                    }
+                    else
+                    {
+                        // No bottom edge at all: the tab's foot stays solid.
+                        d = Mathf.Max(-sx, sx - size, -sy);
+                    }
+
                     float coverage = Mathf.Clamp01(0.5f - d);
                     float inner = Mathf.Clamp01(0.5f - (d + edgeWidth));
                     Color color = Color.Lerp(edge, fill, inner);

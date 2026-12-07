@@ -213,9 +213,11 @@ pinned below; layout and the research behind it are in `Docs/NavTablet.md`.
 
 `B` in build mode opens the blueprint hangar: a grid of saved rockets rendered by
 `BlueprintPreview`, hover grows the card and starts the spin. Files are one JSON per
-rocket under `persistentDataPath/Blueprints`, plus `_autosave.json` (2 s after the
-draft stops changing). Loading replaces the pad and is **one undo step**. Full
-write-up: **[`Docs/Blueprints.md`](Docs/Blueprints.md)**.
+rocket under `persistentDataPath/Blueprints`, and the launch history in
+`Blueprints/Autosaves` — one card per flown design, named by the launch time, at most
+100, a repeat launch of an unchanged rocket writes nothing (draft hash), and the
+history cannot be renamed, overwritten or deleted by hand. Loading replaces the pad
+and is **one undo step**. Full write-up: **[`Docs/Blueprints.md`](Docs/Blueprints.md)**.
 
 * The window is a **sibling modal of the inventory**, not a tab: both set
   `Builder.UiOpen`, `Controller.InputBlocked`, `BuilderUI.AnyOpen` and the same
@@ -227,12 +229,17 @@ write-up: **[`Docs/Blueprints.md`](Docs/Blueprints.md)**.
 * **One rig holds one ship.** Thumbnails bake one per frame *before* the live hover;
   otherwise a card under the cursor leaves every other card as `…`. The still cache
   is LRU-capped at 28 textures.
-* The preview frame is **opaque** and inset into the card: HDRP writes alpha 0 for
-  opaque geometry, so a transparent-background photo is not reliable. Exposure is
-  fixed at 0 EV with `TonemappingMode.None`; the floor vignette reaches exact black
-  so the photo edge and the camera clear colour match. The hangar lives on layer 31,
-  25 km from the world (the same layer as `BuilderPreview`; the cameras are too far
-  apart to see each other).
+* The portrait is **keyed to a transparent background**, not pasted as a black plate
+  (`BlueprintPreview.RenderKeyed`): the ship + floor are rendered over black, then the
+  ship alone over white, and `alpha = max(luminance, coverage)` with `coverage` taken
+  from how much that pixel dimmed the white pass. Black paint therefore stays opaque
+  (it keeps its own colour), while the floor grid — which is not in the white pass —
+  comes out as light laid over the card, so the card colour shows through and there is
+  no black rectangle. Do not "simplify" this back to one render: `whiteRef` reads the
+  white backdrop's actual brightness from the frame, so exposure and tonemap stay out
+  of the key. Exposure is fixed at 0 EV with `TonemappingMode.None`. The hangar lives
+  on layer 31, 25 km from the world (the same layer as `BuilderPreview`; the cameras
+  are too far apart to see each other).
 * Cargo cult warning: a black portrait usually means the camera was placed in world
   space instead of rig space (`worldTarget = rig.position + target`), not that HDRP
   failed to render.

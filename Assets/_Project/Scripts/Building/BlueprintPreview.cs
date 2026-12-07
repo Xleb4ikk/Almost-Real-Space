@@ -30,7 +30,7 @@ namespace Galilego.Building
         private const float SpinDegreesPerSecond = 52f;
         private const float RenderInterval = 1f / 30f;
         private const float FrameMargin = 1.32f;
-        private const int FloorTextureSize = 512;
+        private const int FloorTextureSize = 1024;
 
         private static readonly Color Background = Color.black;
         private static readonly Vector3 RigPosition = new Vector3(25000f, -12000f, 0f);
@@ -47,8 +47,14 @@ namespace Galilego.Building
         private Material floorMaterial;
         private float yaw = StartYaw;
         private float nextRender;
+        private Texture2D liveKeyed;
+        private Texture2D scratch;
+        private Color32[] pxFull;
+        private Color32[] pxWhite;
+        private Color32[] pxOut;
 
-        public Texture LiveTexture { get { return target; } }
+        /// <summary>Hovered ship on a transparent background (null until the first live frame).</summary>
+        public Texture LiveTexture { get { return liveKeyed; } }
 
         // ─── Public surface ─────────────────────────────────────────────────
 
@@ -75,7 +81,7 @@ namespace Galilego.Building
                 if (Time.unscaledTime >= nextRender)
                 {
                     nextRender = Time.unscaledTime + RenderInterval;
-                    camera.Render();
+                    RenderKeyed(ref liveKeyed);
                 }
             }
         }
@@ -101,20 +107,13 @@ namespace Galilego.Building
 
             yaw = ThumbnailYaw;
             shipRoot.localRotation = Quaternion.Euler(0f, yaw, 0f);
-            camera.Render();
-
-            RenderTexture previous = RenderTexture.active;
-            RenderTexture.active = target;
-            var texture = new Texture2D(Width, Height, TextureFormat.RGBA32, false)
+            Texture2D texture = null;
+            RenderKeyed(ref texture);
+            if (texture != null)
             {
-                name = "BlueprintThumbnail_" + key,
-                wrapMode = TextureWrapMode.Clamp,
-                filterMode = FilterMode.Bilinear,
-                hideFlags = HideFlags.HideAndDontSave
-            };
-            texture.ReadPixels(new Rect(0, 0, Width, Height), 0, 0);
-            texture.Apply(false, false);
-            RenderTexture.active = previous;
+                texture.name = "BlueprintThumbnail_" + key;
+            }
+
             return texture;
         }
 
@@ -164,6 +163,139 @@ namespace Galilego.Building
                 Object.Destroy(floorTexture);
                 floorTexture = null;
             }
+
+            if (liveKeyed != null)
+            {
+                Object.Destroy(liveKeyed);
+                liveKeyed = null;
+            }
+
+            if (scratch != null)
+            {
+                Object.Destroy(scratch);
+                scratch = null;
+            }
+
+            pxFull = null;
+            pxWhite = null;
+            pxOut = null;
+        }
+
+        // ─── Transparent background ─────────────────────────────────────────
+
+        private void SetBackdrop(Color color)
+        {
+            camera.backgroundColor = color;
+            var hd = camera.GetComponent<HDAdditionalCameraData>();
+            if (hd != null)
+            {
+                hd.backgroundColorHDR = color;
+            }
+        }
+
+        private void ReadTarget(ref Color32[] cache)
+        {
+            if (cache == null || cache.Length != Width * Height)
+            {
+                cache = new Color32[Width * Height];
+            }
+
+            RenderTexture previous = RenderTexture.active;
+            RenderTexture.active = target;
+            scratch.ReadPixels(new Rect(0, 0, Width, Height), 0, 0);
+            RenderTexture.active = previous;
+            scratch.GetRawTextureData<Color32>().CopyTo(cache);
+        }
+
+        /// <summary>
+        /// Renders the ship + floor over black, then the ship alone over white, and
+        /// merges them into one RGBA image: the ship keeps its true alpha (black paint
+        /// stays opaque), the floor grid becomes light added over whatever the card is.
+        /// The card colour then shows through the photo — no black rectangle.
+        /// </summary>
+        private void RenderKeyed(ref Texture2D dest)
+        {
+            if (camera == null || target == null)
+            {
+                return;
+            }
+
+            if (scratch == null)
+            {
+                scratch = new Texture2D(Width, Height, TextureFormat.RGBA32, false)
+                {
+                    hideFlags = HideFlags.HideAndDontSave,
+                };
+            }
+
+            if (dest == null)
+            {
+                dest = new Texture2D(Width, Height, TextureFormat.RGBA32, false)
+                {
+                    wrapMode = TextureWrapMode.Clamp,
+                    filterMode = FilterMode.Bilinear,
+                    hideFlags = HideFlags.HideAndDontSave,
+                };
+            }
+
+            SetBackdrop(Color.black);
+            camera.Render();
+            ReadTarget(ref pxFull);
+
+            bool matte = floor != null;
+            if (matte)
+            {
+                floor.SetActive(false);
+                SetBackdrop(Color.white);
+                camera.Render();
+                ReadTarget(ref pxWhite);
+                floor.SetActive(true);
+                SetBackdrop(Color.black);
+            }
+
+            if (pxOut == null || pxOut.Length != pxFull.Length)
+            {
+                pxOut = new Color32[pxFull.Length];
+            }
+
+            // Brightness of the empty white backdrop as the camera really outputs it.
+            float whiteRef = 0f;
+            if (matte)
+            {
+                Color32 corner = pxWhite[0];
+                whiteRef = (corner.r + corner.g + corner.b) / 765f;
+                matte = whiteRef > 0.25f;
+            }
+
+            for (int i = 0; i < pxFull.Length; i++)
+            {
+                Color32 c = pxFull[i];
+                float lum = Mathf.Max(c.r, Mathf.Max(c.g, c.b)) / 255f;
+                float cover = 0f;
+                if (matte)
+                {
+                    Color32 w = pxWhite[i];
+                    float diff = ((w.r + w.g + w.b) - (c.r + c.g + c.b)) / 765f;
+                    cover = Mathf.Clamp01(1f - (diff / whiteRef));
+                }
+
+                float a = Mathf.Max(lum, cover);
+                if (a < 0.004f)
+                {
+                    pxOut[i] = new Color32(0, 0, 0, 0);
+                    continue;
+                }
+
+                float k = 1f / a;
+                pxOut[i] = new Color32(
+                    (byte)Mathf.Min(255f, c.r * k),
+                    (byte)Mathf.Min(255f, c.g * k),
+                    (byte)Mathf.Min(255f, c.b * k),
+                    (byte)Mathf.Min(255f, (a * 255f) + 0.5f));
+            }
+
+            dest.SetPixelData(pxOut, 0);
+            dest.Apply(false, false);
         }
 
         // ─── Rig ────────────────────────────────────────────────────────────
@@ -291,17 +423,17 @@ namespace Galilego.Building
         }
 
         /// <summary>
-        /// Dark hangar plate: a regular grid, a soft contact shadow under the ship
-        /// and a vignette that reaches exact black at the edges (the camera clear
-        /// colour), so the plane has no visible border.
+        /// Coordinate-grid floor: a fine grid, bolder lines every fourth cell, two
+        /// accent axes through the origin, range rings and a soft light pool under the
+        /// ship. Everything fades to black well before the plane edge. Black is
+        /// transparent after keying, so only the lines lie over the card.
         /// </summary>
         private static Texture2D BuildFloorTexture()
         {
             const int size = FloorTextureSize;
-            var pixels = new Color[size * size];
-            Color line = new Color(0.255f, 0.295f, 0.350f, 1f);
-            Color major = new Color(0.420f, 0.480f, 0.560f, 1f);
-            const int cells = 20;
+            const float cells = 32f;
+            const float texel = cells / size; // cell units per texel
+            var pixels = new Color32[size * size];
 
             for (int y = 0; y < size; y++)
             {
@@ -309,46 +441,75 @@ namespace Galilego.Building
                 {
                     float u = (x + 0.5f) / size;
                     float v = (y + 0.5f) / size;
-                    float gx = Mathf.Abs(Mathf.Repeat(u * cells, 1f) - 0.5f);
-                    float gy = Mathf.Abs(Mathf.Repeat(v * cells, 1f) - 0.5f);
-                    float thin = 0.0045f;
-                    float grid = 1f - Mathf.Clamp01((Mathf.Min(gx, gy) - thin) / 0.0025f);
-                    float mgx = Mathf.Abs(Mathf.Repeat(u * (cells / 5f), 1f) - 0.5f);
-                    float mgy = Mathf.Abs(Mathf.Repeat(v * (cells / 5f), 1f) - 0.5f);
-                    float majorLine = 1f - Mathf.Clamp01((Mathf.Min(mgx, mgy) - 0.0035f) / 0.0025f);
+                    float cu = u * cells;
+                    float cv = v * cells;
 
-                    // Radial vignette: the grid dies well before the plane edge.
+                    float du = Mathf.Abs(cu - Mathf.Round(cu));
+                    float dv = Mathf.Abs(cv - Mathf.Round(cv));
+                    float minor = Mathf.Max(GridLine(du / texel, 0.45f), GridLine(dv / texel, 0.45f));
+
+                    float mu = Mathf.Abs((cu / 4f) - Mathf.Round(cu / 4f)) * 4f;
+                    float mv = Mathf.Abs((cv / 4f) - Mathf.Round(cv / 4f)) * 4f;
+                    float major = Mathf.Max(GridLine(mu / texel, 0.85f), GridLine(mv / texel, 0.85f));
+
+                    float axisX = Mathf.Clamp01(1.6f - (Mathf.Abs(v - 0.5f) * size));
+                    float axisZ = Mathf.Clamp01(1.6f - (Mathf.Abs(u - 0.5f) * size));
+
                     float dx = u - 0.5f;
                     float dy = v - 0.5f;
-                    float radius = Mathf.Sqrt((dx * dx) + (dy * dy));
-                    float fade = Mathf.Clamp01(1f - Mathf.InverseLerp(0.16f, 0.46f, radius));
-                    fade *= fade;
+                    float r = Mathf.Sqrt((dx * dx) + (dy * dy));
+                    float ring = Mathf.Max(
+                        Mathf.Clamp01(1.3f - (Mathf.Abs(r - 0.062f) * size)),
+                        Mathf.Clamp01(1.3f - (Mathf.Abs(r - 0.124f) * size)));
 
-                    // Contact shadow under the rocket: an ellipse around the centre.
-                    float sx = dx / 0.145f;
-                    float sy = dy / 0.050f;
-                    float shadow = Mathf.Exp(-((sx * sx) + (sy * sy)) * 2.1f);
+                    float f = Mathf.Clamp01((r - 0.045f) / (0.215f - 0.045f));
+                    float fade = Mathf.Pow(1f - (f * f * (3f - (2f * f))), 1.3f);
+                    float pool = Mathf.Exp(-((r / 0.05f) * (r / 0.05f)) * 1.4f);
 
-                    Color gridColor = Color.Lerp(line, major, majorLine);
-                    Color color = Color.Lerp(Color.black, gridColor, grid * fade * (1f - (0.72f * shadow)));
-                    color.a = 1f;
-                    pixels[(y * size) + x] = color;
+                    float cr = pool * 0.10f;
+                    float cg = pool * 0.14f;
+                    float cb = pool * 0.18f;
+                    MaxInto(ref cr, ref cg, ref cb, minor * 0.42f, 0.36f, 0.45f, 0.54f);
+                    MaxInto(ref cr, ref cg, ref cb, ring * 0.38f, 0.40f, 0.55f, 0.70f);
+                    MaxInto(ref cr, ref cg, ref cb, major * 0.72f, 0.55f, 0.68f, 0.80f);
+                    MaxInto(ref cr, ref cg, ref cb, axisX * 0.62f, 1.00f, 0.55f, 0.32f);
+                    MaxInto(ref cr, ref cg, ref cb, axisZ * 0.62f, 0.35f, 0.70f, 1.00f);
+
+                    pixels[(y * size) + x] = new Color32(
+                        (byte)Mathf.Round(Mathf.Clamp01(cr * fade) * 255f),
+                        (byte)Mathf.Round(Mathf.Clamp01(cg * fade) * 255f),
+                        (byte)Mathf.Round(Mathf.Clamp01(cb * fade) * 255f),
+                        255);
                 }
             }
 
-            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, true)
             {
                 name = "BlueprintFloor",
                 wrapMode = TextureWrapMode.Clamp,
-                filterMode = FilterMode.Bilinear,
+                filterMode = FilterMode.Trilinear,
+                anisoLevel = 8,
                 hideFlags = HideFlags.HideAndDontSave,
             };
-            texture.SetPixels(pixels);
-            texture.Apply(false, false);
+            texture.SetPixels32(pixels);
+            texture.Apply(true, false);
             return texture;
         }
 
-        /// <summary>Brightest enabled directional light — the camera is placed on its side.</summary>
+        /// <summary>Anti-aliased line: distance and half-width are in texels.</summary>
+        private static float GridLine(float distanceTexels, float halfWidth)
+        {
+            return Mathf.Clamp01(1f - (distanceTexels - halfWidth));
+        }
+
+        private static void MaxInto(ref float r, ref float g, ref float b, float amount,
+            float cr, float cg, float cb)
+        {
+            r = Mathf.Max(r, amount * cr);
+            g = Mathf.Max(g, amount * cg);
+            b = Mathf.Max(b, amount * cb);
+        }
+
         private static Light FindKeyLight()
         {
             Light best = null;
@@ -366,12 +527,12 @@ namespace Galilego.Building
             return best;
         }
 
-        /// <summary>The sun's azimuth, a fixed elevation: never a silhouette, never overhead.</summary>
+        /// <summary>The sun's azimuth at ~34° elevation: the floor grid reads as a floor, never a silhouette, never overhead.</summary>
         private Vector3 ViewDirection()
         {
             if (keyLight == null)
             {
-                return new Vector3(0.62f, 0.26f, 1f).normalized;
+                return new Vector3(0.62f, 0.79f, 1f).normalized;
             }
 
             Vector3 toLight = -keyLight.transform.forward;
@@ -384,7 +545,7 @@ namespace Galilego.Building
             horizontal.Normalize();
             Vector3 side = Vector3.Cross(Vector3.up, horizontal);
             side.Normalize();
-            return (horizontal + (side * 0.62f) + (Vector3.up * 0.26f)).normalized;
+            return (horizontal + (side * 0.62f) + (Vector3.up * 0.79f)).normalized;
         }
 
         private void KeepHidden()
