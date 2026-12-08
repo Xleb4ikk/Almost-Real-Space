@@ -67,6 +67,32 @@ whole world for a couple of moments at night, ~45° up" report of 2026-11-28. Re
 with `AgentScripts/MoonFlashProbe.cs` (Play, warp ×1000); verify by eye with
 `AgentScripts/MoonNightShot.cs`.
 
+## Windows — a dielectric pane, not a sheen texture
+
+The M-05W glazing is physical: no albedo sheen at all, opacity 0.05, smoothness
+0.98, F0 = 4 % with Fresnel, no clear coat (the two mesh panes are the real double
+reflection). The image on the pane is a realtime cube probe at the ring centre
+(`HullRingCabinReflection`), 256², HDRP `OnDemand`, time-sliced one face per
+frame, refreshed at 1 Hz only while the camera is within 12 m (0.1–0.2 ms/frame
+average; a full update is 7–10 ms). Do not put a reflection band back into the
+texture.
+
+Three rules:
+
+* **The glass is its own renderer** (`WindowGlass`, submesh 6 emptied on the ring)
+  with rendering layer mask 3 (default + glass bit 1), so the probe's light layer
+  (bit 1) reaches only the panes. The hull stays on layer 0 and keeps the sky
+  reflection. Light Layers are on in the HDRP asset; without that the whole
+  aluminium ring samples the cabin and goes dark.
+* **No transparent SSR.** It needs the transparent depth prepass, which writes
+  the pane into the main depth buffer; the star field, far disc and gas giant disc
+  are transparent and `ZTest LEqual` below queue 3100, so they would disappear
+  behind every window. Alpha blend, not transmission, for the same reason: the
+  sky is transparent camera-centred domes, not an opaque buffer.
+* **A/B by isolation**: disable `CabinReflection` — the hull must not change (that
+  proves the light layer); set the glass material metallic 1 to see the probe
+  image. Full write-up and limits: **[`Docs/Glass.md`](Docs/Glass.md)**.
+
 ## Eclipses — one shadow rule for every body
 
 Solar (Moon in front of Sol from Terra), lunar (Artemis in Terra's penumbra) and a

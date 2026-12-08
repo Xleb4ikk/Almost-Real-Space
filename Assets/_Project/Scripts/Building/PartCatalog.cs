@@ -659,19 +659,32 @@ namespace Galilego.Building
         }
 
         /// <summary>
-        /// HDRP transparent glass. Alpha blend, NOT transmission: HDRP's transmission
-        /// pass makes the pane vanish when it is viewed from inside the ring (the player
-        /// walks through the segment). Double-sided: one pane, both sides.
+        /// HDRP transparent glass that behaves like a pane, not like a decal.
         ///
-        /// The look is the same from outside and from inside (the old pane was green
-        /// from one side and blue from the other: it tinted whatever was behind it, and
-        /// behind it was the green cavity on one side and the sky on the other):
-        ///  * a neutral smoky blue-grey tint, low alpha;
-        ///  * a baked "sheen" texture: soft diagonal reflection bands and a slightly
-        ///    denser, teal edge, so the pane reads as glass even over a flat background;
-        ///  * smoothness 1 plus a clear coat for the real specular highlight;
-        ///  * _EnableBlendModePreserveSpecularLighting keeps the highlight at full
-        ///    strength where the pane is nearly clear.
+        /// Physics, not paint:
+        ///  * 10 mm low-iron float glass is clear: opacity 5 % (95 % of the
+        ///    background passes) and a neutral, barely-green base colour. There
+        ///    is no baked reflection anywhere in the albedo — a painted band
+        ///    stays put while the eye moves, which is exactly what a window does
+        ///    not do;
+        ///  * the reflection is the HDRP Lit dielectric BRDF: F0 = 4 % at normal
+        ///    incidence, rising to a mirror at grazing angles (Fresnel), with a
+        ///    smooth GGX lobe. What it reflects is the local environment — the
+        ///    realtime cube probe at the ring centre (HullRingCabinReflection).
+        ///    The sun is the directional light's specular, so its glint appears
+        ///    only at the true mirror direction;
+        ///  * no clear coat: each pane is one air/glass interface in the mesh
+        ///    (the two panes are the real double reflection), and a coat would
+        ///    add a second 4 % Fresnel lobe on the same interface and double the
+        ///    grazing brightness;
+        ///  * _EnableBlendModePreserveSpecularLighting keeps the reflection at
+        ///    full strength where the pane is nearly clear: the HDRP alpha blend
+        ///    otherwise multiplies the whole shading by opacity.
+        ///
+        /// Alpha blend, NOT transmission: HDRP's transmission pass samples the
+        /// opaque colour buffer only. This project's sky is a set of transparent,
+        /// camera-centred proxy domes, so transmission would show no sky through
+        /// the pane. Alpha blending keeps the whole transparent stack.
         ///
         /// Render queue: the sky is a set of CAMERA-CENTRED proxy spheres, not a
         /// skybox. The atmosphere (3000 own / 3005 foreign), star field (3001),
@@ -680,90 +693,6 @@ namespace Galilego.Building
         /// and paint over it. Glazing must be drawn after every one of them.
         /// </summary>
         private const int HullRingWindowGlassQueue = 3100;
-
-        private static Texture2D hullRingGlassTexture;
-
-        /// <summary>
-        /// 256 x 256 glass sheen: base smoky tint with a diagonal reflection and a
-        /// teal edge. u, v are 0..1 over the pane (the mesh writes them that way).
-        /// </summary>
-        private static Texture2D CreateHullRingGlassTexture()
-        {
-            if (hullRingGlassTexture != null)
-            {
-                return hullRingGlassTexture;
-            }
-
-            const int Size = 256;
-            var tex = new Texture2D(Size, Size, TextureFormat.RGBA32, true, false)
-            {
-                name = "HullRingGlassSheen",
-                wrapMode = TextureWrapMode.Clamp,
-                filterMode = FilterMode.Bilinear,
-                anisoLevel = 4,
-                hideFlags = HideFlags.DontSave,
-            };
-
-            var pixels = new Color32[Size * Size];
-            for (int y = 0; y < Size; y++)
-            {
-                float v = (y + 0.5f) / Size;
-                for (int x = 0; x < Size; x++)
-                {
-                    float u = (x + 0.5f) / Size;
-
-                    // Base: smoky blue-grey, nearly clear.
-                    float r = 0.16f;
-                    float g = 0.23f;
-                    float b = 0.29f;
-                    float a = 0.17f;
-
-                    // Reflection bands: a wide soft one, a thin bright one, a faint wide one.
-                    float s = (u * 0.82f) + (v * 0.57f);
-                    float sheen = (0.85f * Band(s, 0.34f, 0.060f))
-                        + (0.55f * Band(s, 0.455f, 0.014f))
-                        + (0.30f * Band(s, 0.63f, 0.110f));
-                    sheen *= Mathf.Lerp(0.55f, 1f, v);        // sky is brighter at the top
-                    r = Mathf.Lerp(r, 0.88f, sheen);
-                    g = Mathf.Lerp(g, 0.94f, sheen);
-                    b = Mathf.Lerp(b, 1.00f, sheen);
-                    a += 0.26f * sheen;
-
-                    // Edge of the sheet: thicker glass looks denser and a little green.
-                    float edge = Mathf.Min(Mathf.Min(u, 1f - u), Mathf.Min(v, 1f - v));
-                    float rim = 1f - Mathf.Clamp01(edge / 0.06f);
-                    rim *= rim;
-                    r = Mathf.Lerp(r, 0.10f, rim * 0.6f);
-                    g = Mathf.Lerp(g, 0.30f, rim * 0.6f);
-                    b = Mathf.Lerp(b, 0.30f, rim * 0.6f);
-                    a += 0.20f * rim;
-
-                    pixels[(y * Size) + x] = new Color32(
-                        (byte)Mathf.RoundToInt(Mathf.Clamp01(r) * 255f),
-                        (byte)Mathf.RoundToInt(Mathf.Clamp01(g) * 255f),
-                        (byte)Mathf.RoundToInt(Mathf.Clamp01(b) * 255f),
-                        (byte)Mathf.RoundToInt(Mathf.Clamp01(a) * 255f));
-                }
-            }
-
-            tex.SetPixels32(pixels);
-            tex.Apply(true, true);
-            hullRingGlassTexture = tex;
-            return tex;
-        }
-
-        /// <summary>Smooth bell-shaped band of the given centre and half width.</summary>
-        private static float Band(float s, float centre, float half)
-        {
-            float d = Mathf.Abs(s - centre) / half;
-            if (d >= 1f)
-            {
-                return 0f;
-            }
-
-            float t = 1f - d;
-            return t * t * (3f - (2f * t));
-        }
 
         private static Material CreateHullRingGlassMaterial(string name)
         {
@@ -775,10 +704,13 @@ namespace Galilego.Building
             }
 
             var material = new Material(shader) { name = name, hideFlags = HideFlags.DontSave };
-            material.SetColor("_BaseColor", Color.white);
-            material.SetTexture("_BaseColorMap", CreateHullRingGlassTexture());
+            // The alpha is the opacity of the pane, not a tint: 0.05 leaves 95 %
+            // of the view through it and adds 5 % of the glass's own (clear)
+            // shading. The colour is a whisper of green from the iron in real
+            // float glass, far below a visible film.
+            material.SetColor("_BaseColor", new Color(0.94f, 0.99f, 0.97f, 0.05f));
             material.SetFloat("_Metallic", 0f);
-            material.SetFloat("_Smoothness", 1f);
+            material.SetFloat("_Smoothness", 0.98f);
             material.SetFloat("_SmoothnessTextureChannel", 0f);
             material.SetFloat("_SurfaceType", 1f);
             material.SetFloat("_BlendMode", 0f);
@@ -795,12 +727,12 @@ namespace Galilego.Building
             material.SetFloat("_TransmissionMask", 0f);
             material.SetFloat("_EnableFogOnTransparent", 1f);
             material.SetFloat("_EnableBlendModePreserveSpecularLighting", 1f);
-            material.SetFloat("_ReceivesSSR", 1f);
+            material.SetFloat("_ReceivesSSR", 0f);
             material.SetFloat("_ReceivesSSRTransparent", 0f);
             material.SetFloat("_TransparentSortPriority", 0f);
-            material.SetFloat("_CoatMask", 1f);
-            material.SetFloat("_CoatSmoothness", 1f);
-            material.EnableKeyword("_CLEARCOAT");
+            material.SetFloat("_CoatMask", 0f);
+            material.SetFloat("_CoatSmoothness", 0f);
+            material.DisableKeyword("_CLEARCOAT");
             material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
             material.EnableKeyword("_ENABLE_FOG_ON_TRANSPARENT");
             material.EnableKeyword("_DISABLE_SSR_TRANSPARENT");
@@ -1356,6 +1288,18 @@ namespace Galilego.Building
                 }
 
                 root.AddComponent<VesselPartCollider>();
+
+                // Real glass needs a real environment: the cabin cube probe exists
+                // only for a placed glazed ring (colliders on), never for the
+                // placement ghost or the hangar preview rig (colliders off).
+                if (Application.isPlaying && kind == PartKind.HullRingWindow)
+                {
+                    ProceduralHullRing ring = root.GetComponent<ProceduralHullRing>();
+                    if (ring != null && ring.HasWindows)
+                    {
+                        root.AddComponent<HullRingCabinReflection>();
+                    }
+                }
             }
             else
             {

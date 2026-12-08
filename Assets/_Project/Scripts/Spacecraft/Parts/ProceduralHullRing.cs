@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Galilego.Spacecraft
 {
@@ -26,6 +27,18 @@ namespace Galilego.Spacecraft
     {
         /// <summary>Сколько подмешей и слотов материалов у кольца.</summary>
         public const int SubmeshCount = HullRingMesh.SubmeshCount;
+
+        /// <summary>
+        /// Rendering layer of the glazing. The window is the only surface that
+        /// samples the cabin reflection probe (see HullRingCabinReflection), so
+        /// the probe's light-layer mask is this bit. Layer 0 stays in the pane's
+        /// mask as well: the sun, the sky fill and every ordinary light are on
+        /// the default layer and must keep lighting the glass.
+        /// </summary>
+        public const int GlassLightLayer = 1;
+
+        /// <summary>Rendering layer mask of the pane renderer: default lights + cabin probe.</summary>
+        public const uint GlassRenderingLayerMask = (1u << 0) | (1u << GlassLightLayer);
 
         [Header("Кольцо")]
         [Min(0.20f)] public float Radius = 2.5f;
@@ -88,6 +101,10 @@ namespace Galilego.Spacecraft
         private Mesh mesh;
         private MeshFilter filter;
         private MeshRenderer meshRenderer;
+        private GameObject windowGlassRoot;
+        private MeshFilter windowGlassFilter;
+        private MeshRenderer windowGlassRenderer;
+        private Mesh windowGlassMesh;
         private bool glassHighlight;
         private GameObject glassOutlineRoot;
         private MeshFilter glassOutlineFilter;
@@ -213,6 +230,7 @@ namespace Galilego.Spacecraft
                 meshRenderer.sharedMaterials = BuildMaterialSlots();
             }
 
+            RefreshWindowGlass();
             RefreshGlassOutline();
         }
 
@@ -233,6 +251,79 @@ namespace Galilego.Spacecraft
                 GasketMaterial != null ? GasketMaterial : steel,
                 RecessMaterial != null ? RecessMaterial : (PrimerMaterial != null ? PrimerMaterial : hull),
             };
+        }
+
+        /// <summary>
+        /// Move the glazing out of the ring's 9-submesh MeshRenderer into its own
+        /// renderer. The panes are the only surfaces that sample the cabin cube
+        /// probe; HDRP filters probes by the renderer's light layers, so the hull
+        /// keeps its sky reflection and only the glass gets the cabin. The
+        /// parent's submesh 6 is emptied, not duplicated, and the eight other
+        /// material slots stay exactly as they were.
+        /// </summary>
+        private void RefreshWindowGlass()
+        {
+            if (mesh == null || !HasWindows || GlassMaterial == null)
+            {
+                if (windowGlassRoot != null)
+                {
+                    windowGlassRoot.SetActive(false);
+                }
+
+                return;
+            }
+
+            int[] triangles = mesh.GetTriangles(HullRingMesh.SubGlass);
+            if (triangles.Length < 3)
+            {
+                if (windowGlassRoot != null)
+                {
+                    windowGlassRoot.SetActive(false);
+                }
+
+                return;
+            }
+
+            if (windowGlassRoot == null)
+            {
+                windowGlassRoot = new GameObject("WindowGlass")
+                {
+                    hideFlags = HideFlags.DontSave
+                };
+                windowGlassRoot.transform.SetParent(transform, false);
+                windowGlassRoot.layer = gameObject.layer;
+                windowGlassFilter = windowGlassRoot.AddComponent<MeshFilter>();
+                windowGlassRenderer = windowGlassRoot.AddComponent<MeshRenderer>();
+                windowGlassRenderer.shadowCastingMode = ShadowCastingMode.Off;
+                windowGlassRenderer.receiveShadows = false;
+                windowGlassRenderer.lightProbeUsage = LightProbeUsage.Off;
+                windowGlassRenderer.reflectionProbeUsage = ReflectionProbeUsage.BlendProbes;
+                windowGlassRenderer.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
+                windowGlassMesh = new Mesh
+                {
+                    name = "HullRingWindowGlassMesh",
+                    hideFlags = HideFlags.DontSave,
+                };
+                windowGlassFilter.sharedMesh = windowGlassMesh;
+            }
+
+            // The child indexes the same vertex buffer as the ring; only the
+            // glass triangles are copied. The pane is a small part of the mesh.
+            windowGlassMesh.Clear();
+            windowGlassMesh.indexFormat = mesh.indexFormat;
+            windowGlassMesh.SetVertices(mesh.vertices);
+            windowGlassMesh.SetNormals(mesh.normals);
+            windowGlassMesh.SetUVs(0, mesh.uv);
+            windowGlassMesh.SetTriangles(triangles, 0);
+            windowGlassMesh.bounds = mesh.bounds;
+
+            windowGlassRenderer.sharedMaterial = GlassMaterial;
+            windowGlassRenderer.renderingLayerMask = GlassRenderingLayerMask;
+            windowGlassRoot.SetActive(true);
+
+            // The ring must not draw the pane a second time. Emptying the submesh
+            // leaves the material slots and submesh count untouched.
+            mesh.SetTriangles(new int[0], HullRingMesh.SubGlass);
         }
 
         /// <summary>Стекло сейчас в прицеле (обводка показана).</summary>
