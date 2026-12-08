@@ -127,6 +127,16 @@ the host's, so only the height changes. The drag accumulates
 position would never move — and shows `H 1,00 м` above the reticle and
 `Ø 3,00 м` below it (`· от кольца` added while the diameter is locked).
 
+**The view holds still while any of these drags runs.** The same delta that
+sizes the part would otherwise turn the camera, and the aimed spot would swing
+away from under the ghost mid-drag. `SpacecraftBuilder.SyncDragLook` takes a
+`FirstPersonCamera` look hold for as long as `hullRingAim`, `hullRingGlassAim`
+or `shelfAim` is alive; the hold skips only `ApplyMouse`, the cursor stays
+locked and `PlayerInput.MouseDelta()` keeps feeding the part. It is one
+ref-counted claim (`SetLookHold`, sibling of the cursor claims) and it is
+re-evaluated every frame, so any cancel path — physics on, inventory opened,
+Alt, part removed, builder disabled — releases it on its own.
+
 Do not extend the inheritance past rings: on a tank, a separator or the pad the
 menu's number is the only way to size the first ring of a hull, and a silent
 override would discard what the player just set.

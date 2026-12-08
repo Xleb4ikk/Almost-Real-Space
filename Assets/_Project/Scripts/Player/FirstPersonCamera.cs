@@ -305,12 +305,60 @@ namespace Galilego.Universe
             }
         }
 
+        /// <summary>
+        /// Look holds: owners that need the mouse while the cursor stays locked, and
+        /// therefore need the camera NOT to turn with it — a build drag sizes a part
+        /// with the same delta (ring diameter/height, glazing width, shelf arc/depth).
+        /// The camera still keeps the cursor; only ApplyMouse is skipped, so the raw
+        /// delta stays readable through PlayerInput.MouseDelta. A counter for the same
+        /// reason as cursorClaims: every hold is released exactly once.
+        /// </summary>
+        private static int lookHolds;
+
+        /// <summary>A gesture owns the mouse deltas: the camera must not turn.</summary>
+        public static bool LookHeld { get { return lookHolds > 0; } }
+
+        /// <summary>Hold the view. Every hold needs exactly one release.</summary>
+        public static void HoldLook(string owner)
+        {
+            lookHolds++;
+            Debug.Log("[Camera] взгляд удержан +" + lookHolds + " (" + owner + ")");
+        }
+
+        /// <summary>Release a hold; mouse look resumes on the next frame.</summary>
+        public static void ReleaseLook(string owner)
+        {
+            lookHolds = Mathf.Max(0, lookHolds - 1);
+            Debug.Log("[Camera] взгляд удержан -" + lookHolds + " (" + owner + ")");
+        }
+
+        /// <summary>Owner-side helper: hold/release once per state change (idempotent).</summary>
+        public static void SetLookHold(ref bool held, bool hold, string owner)
+        {
+            if (hold == held)
+            {
+                return;
+            }
+
+            held = hold;
+            if (hold)
+            {
+                HoldLook(owner);
+            }
+            else
+            {
+                ReleaseLook(owner);
+            }
+        }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetCursorClaims()
         {
             // The project enters Play with DisableDomainReload: a claim left by a
-            // previous session would keep the cursor released forever.
+            // previous session would keep the cursor released forever, and a look
+            // hold left by a drag would freeze the mouse look for the whole session.
             cursorClaims = 0;
+            lookHolds = 0;
         }
 
         /// <summary>Smooth stand ↔ crouch blend (0..1) for eye height.</summary>
@@ -541,7 +589,16 @@ namespace Galilego.Universe
             if (Cursor.lockState == CursorLockMode.Locked)
             {
                 NoteMouseIgnored(null);
-                ApplyMouse(up);
+
+                // A build drag (ring diameter/height, glazing width, shelf arc/depth)
+                // reads the same mouse delta to size the part. Turning the view with
+                // it swings the aimed spot away while the player is still sizing —
+                // the hold freezes only the look, the cursor stays locked and the
+                // builder keeps reading PlayerInput.MouseDelta().
+                if (!LookHeld)
+                {
+                    ApplyMouse(up);
+                }
             }
             else
             {

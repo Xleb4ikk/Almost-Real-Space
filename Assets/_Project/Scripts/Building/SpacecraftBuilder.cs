@@ -183,6 +183,14 @@ namespace Galilego.Building
         // HUD state of the current placement aim.
         private BuildAimInfo aim;
 
+        /// <summary>
+        /// The first-person look is held while a procedural drag is running: the very
+        /// mouse delta that sizes the part (ring diameter/height, glazing width, shelf
+        /// arc/depth) would otherwise turn the camera and swing the aim away. One
+        /// claim for all drags — they are mutually exclusive (see Update's chain).
+        /// </summary>
+        private bool lookHeld;
+
         // Moving ghost pose (smoothed; placement still uses the exact pivot).
         private Vector3 ghostDisplayPosition;
         private bool ghostDisplayInit;
@@ -410,6 +418,10 @@ namespace Galilego.Building
 
         private void OnDisable()
         {
+            // Never leave the view frozen behind: the drag state outlives a disabled
+            // builder but the camera would stay locked for the rest of the session.
+            FirstPersonCamera.SetLookHold(ref lookHeld, false, "SpacecraftBuilder");
+
             if (Runner != null && ReferenceEquals(Runner.BuildModeFrameHook, frameHook))
             {
                 Runner.BuildModeFrameHook = null;
@@ -421,9 +433,25 @@ namespace Galilego.Building
             feedback.Release();
         }
 
+        /// <summary>
+        /// Hold the view for the running part drag. Idempotent and called every frame,
+        /// so any cancel path (physics toggle, inventory opened, Alt, part removed)
+        /// releases the hold on its own — no per-branch bookkeeping to forget.
+        /// </summary>
+        private void SyncDragLook()
+        {
+            bool dragging = hullRingAim != null || hullRingGlassAim != null || shelfAim != null;
+            FirstPersonCamera.SetLookHold(ref lookHeld, dragging, "SpacecraftBuilder");
+        }
+
         private void Update()
         {
             SyncCatalog();
+
+            // The drags are exclusive and their state is set below, so the hold is
+            // re-checked at the end of the frame as well — pressing RMB must freeze
+            // the view in the SAME frame the drag starts, before the camera's LateUpdate.
+            SyncDragLook();
 
             if (Runner == null || Zone == null)
             {
@@ -593,6 +621,11 @@ namespace Galilego.Building
                     Redo();
                 }
             }
+
+            // A drag may have started earlier in THIS frame (the RMB-down handler
+            // runs above) — the camera's LateUpdate comes after Update, so the view
+            // is already frozen on the click frame itself.
+            SyncDragLook();
         }
 
         // ─── Aimed deletion (Alt) ───────────────────────────────────────
