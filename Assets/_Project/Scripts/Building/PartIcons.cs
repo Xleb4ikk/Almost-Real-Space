@@ -19,6 +19,7 @@ namespace Galilego.Building
         private static Texture2D separator;
         private static Texture2D hullRing;
         private static Texture2D hullRingWindow;
+        private static Texture2D shelf;
 
         private static readonly System.Collections.Generic.Dictionary<string, Texture2D> overrides =
             new System.Collections.Generic.Dictionary<string, Texture2D>();
@@ -73,6 +74,13 @@ namespace Galilego.Building
                     }
 
                     return hullRingWindow;
+                case PartKind.Shelf:
+                    if (shelf == null)
+                    {
+                        shelf = DrawShelf();
+                    }
+
+                    return shelf;
                 default:
                     if (tank == null)
                     {
@@ -210,6 +218,83 @@ namespace Galilego.Building
             }
 
             Outline(pixels, cx - 36, topY - 11, cx + 36, bottomY + 11, new Color(0.13f, 0.15f, 0.17f));
+            return Finish(pixels);
+        }
+
+        // ─── M-06 shelf: an arc deck seen from above ──────────────────────────
+
+        private static Texture2D DrawShelf()
+        {
+            var pixels = NewCanvas(new Color(0f, 0f, 0f, 0f));
+            const int cx = Size / 2;
+            const int cy = 10;
+            const float outer = 40f;
+            const float inner = 24f;
+            const float from = 52f * Mathf.Deg2Rad;
+            const float to = 128f * Mathf.Deg2Rad;
+
+            for (int y = 0; y < Size; y++)
+            {
+                for (int x = 0; x < Size; x++)
+                {
+                    float dx = x - cx;
+                    float dy = y - cy;
+                    float r = Mathf.Sqrt((dx * dx) + (dy * dy));
+                    if (r < inner || r > outer)
+                    {
+                        continue;
+                    }
+
+                    float angle = Mathf.Atan2(dy, dx);
+                    if (angle < from || angle > to)
+                    {
+                        continue;
+                    }
+
+                    // Brushed deck: brighter toward the wall, darker at the free edge.
+                    float t = (r - inner) / (outer - inner);
+                    float shade = 0.56f + (0.16f * t);
+                    var color = new Color(0.70f * shade, 0.71f * shade, 0.72f * shade);
+
+                    // Dark trim along both curved edges.
+                    if (r < inner + 1.6f || r > outer - 1.6f)
+                    {
+                        color = new Color(0.20f * shade, 0.21f * shade, 0.23f * shade);
+                    }
+
+                    // Radial panel seams.
+                    float a = angle * Mathf.Rad2Deg;
+                    if (Mathf.Abs(Mathf.Repeat(a - 90f + 14f, 28f) - 14f) < 1.2f)
+                    {
+                        color *= 0.62f;
+                    }
+
+                    // Bolt heads near the wall rail.
+                    for (int b = 0; b < 5; b++)
+                    {
+                        float ba = Mathf.Lerp(from + 0.18f, to - 0.18f, b / 4f);
+                        float bx = cx + (Mathf.Cos(ba) * (outer - 4f));
+                        float by = cy + (Mathf.Sin(ba) * (outer - 4f));
+                        float bd = Mathf.Sqrt(((x - bx) * (x - bx)) + ((y - by) * (y - by)));
+                        if (bd < 1.6f)
+                        {
+                            color = new Color(0.86f, 0.87f, 0.89f);
+                        }
+                    }
+
+                    Set(pixels, x, y, color);
+                }
+            }
+
+            // A dark cut line where the central hole is, so the arc reads as a ledge.
+            for (int angle = 52; angle <= 128; angle++)
+            {
+                float a = angle * Mathf.Deg2Rad;
+                int hx = cx + Mathf.RoundToInt(Mathf.Cos(a) * inner);
+                int hy = cy + Mathf.RoundToInt(Mathf.Sin(a) * inner);
+                Set(pixels, hx, hy, new Color(0.11f, 0.12f, 0.14f, 0.85f));
+            }
+
             return Finish(pixels);
         }
 

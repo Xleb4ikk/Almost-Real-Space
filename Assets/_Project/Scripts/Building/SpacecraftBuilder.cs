@@ -454,6 +454,7 @@ namespace Galilego.Building
 
             if (PhysicsOn)
             {
+                CancelShelfAim();
                 CancelHullRingAim();
                 UpdateStaging();
                 UpdateFairingJettison();
@@ -462,7 +463,9 @@ namespace Galilego.Building
 
             if (UiOpen)
             {
+                CancelShelfAim();
                 CancelHullRingAim();
+                HideShelfGhost();
                 feedback.Hide();
             }
 
@@ -474,6 +477,7 @@ namespace Galilego.Building
             if (!UiOpen && PlayerInput.Held(GameAction.BuildDelete))
             {
                 CancelHullRingAim();
+                CancelShelfAim();
                 if (fairingBuild != null)
                 {
                     // Editing a shell: Alt is "remove the last section", the red part
@@ -495,7 +499,8 @@ namespace Galilego.Building
                 // again on the next click). The target also drives the prompt;
                 // aiming straight into the glazing turns the pane into a slider.
                 if (!UiOpen && !HasSelection
-                    && fairingBuild == null && hullRingAim == null && hullRingGlassAim == null)
+                    && fairingBuild == null && hullRingAim == null && hullRingGlassAim == null
+                    && shelfAim == null)
                 {
                     hullRingSealTarget = FindAimedHullRingIndex(out hullRingAimOnGlass);
                 }
@@ -507,7 +512,12 @@ namespace Galilego.Building
                 // the stars and the atmosphere behind it. The ring height aim is a
                 // drag in progress: it keeps following the aim even if the player
                 // drifts away from the pad.
-                if (hullRingGlassAim != null)
+                if (shelfAim != null)
+                {
+                    SetHullRingGlassHighlight(-1);
+                    UpdateShelfAim();
+                }
+                else if (hullRingGlassAim != null)
                 {
                     SetHullRingGlassHighlight(hullRingGlassAim.Index);
                     UpdateHullRingGlassAim();
@@ -567,7 +577,8 @@ namespace Galilego.Building
                         }
                     }
                 }
-                else if (ghostVisible && ghostValid && PlayerInput.Down(GameAction.BuildPlace))
+                else if (ghostVisible && (ghostValid || SelectedPreset.Kind == PartKind.Shelf)
+                    && PlayerInput.Down(GameAction.BuildPlace))
                 {
                     PlaceGhostedPart();
                 }
@@ -768,11 +779,14 @@ namespace Galilego.Building
 
                 // The proxy body sits at the CENTER of the part shape, while the
                 // visual is built from the part PIVOT (tank/engine bottom,
-                // separator center). Lower the visual root by Metrics.Center
-                // along the body's local up.
+                // separator center, shelf ring centre). Subtract BOTH the shape
+                // centre and the radial body offset (RCS blocks, M-06 shelf):
+                // without PhysicsCenterLocal a radial part jumped outward by its
+                // body offset when the contact zone took over.
                 Quaternion rot = zone.rotation * mirrorRot[i];
-                Vector3 pivot = zone.TransformPoint(mirrorPos[i])
-                    - (rot * Vector3.up * (float)part.Metrics.Center);
+                Vector3 localCenter = new Vector3(0f, part.Metrics.Center, 0f)
+                    + part.PhysicsCenterLocal;
+                Vector3 pivot = zone.TransformPoint(mirrorPos[i]) - (rot * localCenter);
                 part.Visual.Root.transform.SetPositionAndRotation(pivot, rot);
             }
 
@@ -1622,6 +1636,17 @@ namespace Galilego.Building
                         Height = PartCatalog.HullRingDefaultHeight,
                         Count = 0,
                     };
+                case PartKind.Shelf:
+                    // The host ring supplies the wall radius; the aim supplies the
+                    // angle and height. Arc and depth start at 2 m / 1 m and are
+                    // adjusted with the RMB drag at installation. The preset has
+                    // no sizes of its own.
+                    return new PartPreset
+                    {
+                        Kind = kind,
+                        Radius = PartCatalog.ShelfDefaultRadius,
+                        Height = PartCatalog.ShelfThickness,
+                    };
                 default:
                     PartCatalog.EngineTemplate engine = DefaultEngine;
                     return new PartPreset
@@ -1657,6 +1682,15 @@ namespace Galilego.Building
                     preset.Kind, preset.Radius, preset.Height, false);
             }
 
+            if (preset.Kind == PartKind.Shelf)
+            {
+                // The shelf takes its radius from the aimed ring. Until it is
+                // aimed, the card/preview shows the default demo sector.
+                return PartCatalog.MeasureShelf(
+                    PartCatalog.ShelfDefaultRadius, PartCatalog.ShelfDefaultArc,
+                    PartCatalog.ShelfDefaultDepth);
+            }
+
             return PartCatalog.Measure(preset.Kind, preset.Radius, 0f, DefaultEngine);
         }
 
@@ -1677,7 +1711,8 @@ namespace Galilego.Building
             PartCatalog.EngineTemplate engineTemplate = null,
             Quaternion rotation = default, bool radial = false, int group = 0,
             bool hullRingSealed = false,
-            float hullRingWindowShare = PartCatalog.HullRingWindowShareDefault)
+            float hullRingWindowShare = PartCatalog.HullRingWindowShareDefault,
+            float shelfArc = 0f, float shelfDepth = 0f, float shelfAngle = 0f)
         {
             PartCatalog.EngineTemplate visualEngine = kind == PartKind.Engine
                 ? (engineTemplate != null ? engineTemplate : DefaultEngine)
@@ -1686,6 +1721,18 @@ namespace Galilego.Building
             if (rotation.w == 0f && rotation.x == 0f && rotation.y == 0f && rotation.z == 0f)
             {
                 rotation = Quaternion.identity;
+            }
+
+            if (kind == PartKind.Shelf)
+            {
+                // The shelf's local +X is the centre of the arc: the whole sector
+                // is baked around it, and this rotation aims that centre at the
+                // player's chosen wall spot.
+                rotation = Quaternion.Euler(0f, -shelfAngle * Mathf.Rad2Deg, 0f);
+                shelfArc = Mathf.Clamp(shelfArc, PartCatalog.ShelfMinArc,
+                    PartCatalog.ShelfMaxArc(metrics.Radius));
+                shelfDepth = Mathf.Clamp(shelfDepth, PartCatalog.ShelfMinDepth(metrics.Radius),
+                    PartCatalog.ShelfMaxDepth(metrics.Radius));
             }
 
             var part = new PlacedPart
@@ -1702,17 +1749,24 @@ namespace Galilego.Building
                 Rotation = rotation,
                 Radial = radial,
                 Group = group,
-                PhysicsCenterLocal = radial
-                    ? new Vector3(0f, 0f, RcsBlockPlacement.BodyCenterOutward)
-                    : Vector3.zero,
+                PhysicsCenterLocal = kind == PartKind.Shelf
+                    ? new Vector3(
+                        PartCatalog.ShelfMeshCenterRadius(metrics.Radius, shelfDepth, shelfArc), 0f, 0f)
+                    : radial
+                        ? new Vector3(0f, 0f, RcsBlockPlacement.BodyCenterOutward)
+                        : Vector3.zero,
                 EngineSpec = visualEngine != null ? visualEngine.Spec : null,
                 Sealed = PartCatalog.IsHullRing(kind) && hullRingSealed,
                 WindowShare = kind == PartKind.HullRingWindow ? hullRingWindowShare : 0f,
+                ShelfArc = kind == PartKind.Shelf ? shelfArc : 0f,
+                ShelfDepth = kind == PartKind.Shelf ? shelfDepth : 0f,
+                ShelfAngle = kind == PartKind.Shelf ? shelfAngle : 0f,
             };
 
             part.Visual = PartCatalog.CreateVisual(
                 kind, metrics, visualEngine, TankSideMaterial, TankCapMaterial, SeparatorMaterial,
-                ShipTransform, hullRingSealed: part.Sealed, hullRingWindowShare: part.WindowShare);
+                ShipTransform, hullRingSealed: part.Sealed, hullRingWindowShare: part.WindowShare,
+                shelfArc: part.ShelfArc, shelfDepth: part.ShelfDepth);
 
             parts.Add(part);
 
@@ -1750,6 +1804,13 @@ namespace Galilego.Building
             {
                 // Ctrl+Z during the ring height drag cancels the drag, not the ring.
                 CancelHullRingAim();
+                return;
+            }
+
+            if (shelfAim != null)
+            {
+                // Ctrl+Z during the shelf drag cancels the drag, not the shelf.
+                CancelShelfAim();
                 return;
             }
 
@@ -1792,6 +1853,39 @@ namespace Galilego.Building
             }
 
             PlacedPart part = parts[index];
+
+            // Interior shelves belong to their ring: removing the ring removes
+            // them too. Removing the ring alone would leave a floating ledge in
+            // the air (children become roots).
+            if (PartCatalog.IsHullRing(part.Kind))
+            {
+                for (int i = parts.Count - 1; i >= 0; i--)
+                {
+                    if (i != index && parts[i].ParentIndex == index && parts[i].Kind == PartKind.Shelf)
+                    {
+                        RemoveAt(i);
+                        if (i < index)
+                        {
+                            index--;
+                        }
+                    }
+                }
+
+                if (index < 0 || index >= parts.Count || parts[index] != part)
+                {
+                    index = parts.IndexOf(part);
+                    if (index < 0)
+                    {
+                        return;
+                    }
+                }
+            }
+
+            if (shelfAim != null && (shelfAim.HostIndex == index || shelfAim.HostIndex >= parts.Count))
+            {
+                CancelShelfAim();
+            }
+
             if (hullRingAim != null && hullRingAim.HostIndex == index)
             {
                 CancelHullRingAim();
@@ -1977,6 +2071,7 @@ namespace Galilego.Building
             fairingBuild = null;
             HideFairingSectionGhost();
             CancelHullRingAim();
+            CancelShelfAim();
         }
 
         /// <summary>
@@ -2030,6 +2125,7 @@ namespace Galilego.Building
                 {
                     marker.VisualCovered = !enabled
                         && part.Kind != PartKind.Capsule
+                        && part.Kind != PartKind.Shelf
                         && !PartCatalog.IsHullRing(part.Kind);
                 }
 
@@ -2095,6 +2191,11 @@ namespace Galilego.Building
                 return;
             }
 
+            if (SelectedPreset.Kind != PartKind.Shelf)
+            {
+                HideShelfGhost();
+            }
+
             if (!HasSelection)
             {
                 // Empty hand: RMB on a fairing still continues it.
@@ -2111,6 +2212,12 @@ namespace Galilego.Building
             if (SelectedPreset.Kind == PartKind.Fairing)
             {
                 UpdateFairingPlacement();
+                return;
+            }
+
+            if (SelectedPreset.Kind == PartKind.Shelf)
+            {
+                UpdateShelfPlacement();
                 return;
             }
 
@@ -2775,6 +2882,12 @@ namespace Galilego.Building
                 return;
             }
 
+            if (SelectedPreset.Kind == PartKind.Shelf)
+            {
+                BeginShelfAim();
+                return;
+            }
+
             if (SelectedPreset.Kind == PartKind.Fairing)
             {
                 PlaceFairingBase();
@@ -2865,6 +2978,11 @@ namespace Galilego.Building
             if (ghost != null && ghost.Root != null)
             {
                 ghost.Root.SetActive(false);
+            }
+
+            if (shelfPlacementGhost != null)
+            {
+                shelfPlacementGhost.gameObject.SetActive(false);
             }
         }
 

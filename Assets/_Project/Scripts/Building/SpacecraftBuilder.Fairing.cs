@@ -1062,6 +1062,7 @@ namespace Galilego.Building
 
             DrawFairingHud();
             DrawHullRingHud();
+            DrawShelfHud();
             DrawHullRingSealPrompt();
         }
 

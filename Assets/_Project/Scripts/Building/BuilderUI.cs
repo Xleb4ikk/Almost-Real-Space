@@ -69,6 +69,7 @@ namespace Galilego.Building
             entries.Add(new CatalogEntry(PartKind.Fairing, null));
             entries.Add(new CatalogEntry(PartKind.HullRing, null));
             entries.Add(new CatalogEntry(PartKind.HullRingWindow, null));
+            entries.Add(new CatalogEntry(PartKind.Shelf, null));
             entries.Add(new CatalogEntry(PartKind.Capsule, null));
             entries.Add(new CatalogEntry(PartKind.RcsBlock, null));
             return entries.ToArray();
@@ -282,6 +283,7 @@ namespace Galilego.Building
                 AssignPreset(5, Builder.DefaultPreset(PartKind.Fairing));
                 AssignPreset(6, Builder.DefaultPreset(PartKind.HullRing));
                 AssignPreset(7, Builder.DefaultPreset(PartKind.HullRingWindow));
+                AssignPreset(8, Builder.DefaultPreset(PartKind.Shelf));
             }
 
             hotbarIndex = 0;
@@ -976,7 +978,8 @@ namespace Galilego.Building
             bool tank = kind == PartKind.FuelTank;
             bool rcs = kind == PartKind.RcsBlock || kind == PartKind.Fairing;
             bool hullRing = PartCatalog.IsHullRing(kind);
-            bool hasSize = kind != PartKind.Engine && !rcs && !hullRing;
+            bool shelf = kind == PartKind.Shelf;
+            bool hasSize = kind != PartKind.Engine && kind != PartKind.Shelf && !rcs && !hullRing;
             int editors = tank ? (slot.Preset.Form == TankForm.Cone ? 3 : 2) : (hullRing ? 2 : 1);
             float bodyH = hasSize || rcs || hullRing
                 ? (tank ? ShapeRowHeight + LoadRowHeight(PropellantLoads.All.Count) : 0f)
@@ -1077,6 +1080,12 @@ namespace Galilego.Building
 
                 DrawEditor(px, ref py, pw, "Высота кольца", ref preset.Height,
                     PartCatalog.HullRingMinHeight, PartCatalog.HullRingMaxHeight, SlotMenuIdBase + 10, "F2");
+            }
+            else if (shelf)
+            {
+                AddRow(px, ref py, pw, "Установка", "внутренняя стенка кольца");
+                AddRow(px, ref py, pw, "Дуга", PartCatalog.ShelfDefaultArc.ToString("F1") + " м по умолчанию");
+                AddRow(px, ref py, pw, "Глубина", PartCatalog.ShelfDefaultDepth.ToString("F1") + " м · ПКМ в кольце");
             }
             else if (hasSize)
             {
@@ -1352,6 +1361,11 @@ namespace Galilego.Building
                 dims = "Ø " + (m.Radius * 2f).ToString("F1") + " м  ·  H "
                     + m.Height.ToString("F1") + " м";
             }
+            else if (preset.Kind == PartKind.Shelf)
+            {
+                dims = "дуга " + PartCatalog.ShelfDefaultArc.ToString("F1") + " м  ·  глубина "
+                    + PartCatalog.ShelfDefaultDepth.ToString("F1") + " м";
+            }
 
             string name = PartCatalog.DisplayName(preset.Kind, EngineSpecFor(preset));
             if (preset.Kind == PartKind.FuelTank && IsCone(m))
@@ -1448,7 +1462,6 @@ namespace Galilego.Building
             {
                 return;                              // their own HUDs already own the spot
             }
-
             if (hudTitle == null)
             {
                 hudTitle = new GUIStyle(BuilderSkin.NameText)
@@ -1485,7 +1498,16 @@ namespace Galilego.Building
 
             string status;
             Color statusColor;
-            if (aim.Connected)
+            if (kind == PartKind.Shelf)
+            {
+                status = aim.Valid
+                    ? "● ПОЛКА · " + (aim.TargetName ?? "стенка кольца")
+                    : "● НЕЛЬЗЯ · " + aim.Reason;
+                statusColor = aim.Valid
+                    ? new Color(0.55f, 0.95f, 0.68f, 1f)
+                    : new Color(1f, 0.52f, 0.45f, 1f);
+            }
+            else if (aim.Connected)
             {
                 status = "● СТЫКОВКА · " + aim.TargetName;
                 statusColor = aim.Valid
@@ -2038,7 +2060,8 @@ namespace Galilego.Building
                 case 1: return kind == PartKind.Engine || kind == PartKind.RcsBlock;
                 case 2: return kind == PartKind.FuelTank;
                 case 3: return kind == PartKind.Separator || kind == PartKind.Capsule
-                    || kind == PartKind.Fairing || PartCatalog.IsHullRing(kind);
+                    || kind == PartKind.Fairing || PartCatalog.IsHullRing(kind)
+                    || kind == PartKind.Shelf;
                 default: return true;
             }
         }
@@ -2465,6 +2488,11 @@ namespace Galilego.Building
                         + p.SizeB.ToString("F2") + " м" + (p.Sealed ? " · запаян" : string.Empty)
                         + " · стекло";
 
+                case PartKind.Shelf:
+                    return "дуга " + p.ShelfArc.ToString("F2") + " м ("
+                        + Mathf.RoundToInt(p.ShelfArc / Mathf.Max(0.05f, p.Metrics.Radius) * Mathf.Rad2Deg)
+                        + "°) · от стены " + p.ShelfDepth.ToString("F2") + " м";
+
                 case PartKind.RcsBlock:
                     return "блок РСУ";
 
@@ -2566,14 +2594,17 @@ namespace Galilego.Building
             bool capsule = kind == PartKind.Capsule;
             bool rcs = kind == PartKind.RcsBlock || kind == PartKind.Fairing;
             bool hullRing = PartCatalog.IsHullRing(kind);
+            bool shelf = kind == PartKind.Shelf;
 
             // Stats rows: an engine has mass, propellant, thrust, Isp, flow,
             // expansion ratio, joint strength. A capsule has mass, diameter,
             // height and joint strength; it has no sizes.
             int rows = engine ? 7
                 : (kind == PartKind.FuelTank ? 7
-                    : (capsule ? 4 : (rcs ? 4 : (hullRing ? 6 : 3))));
-            int editors = engine || capsule ? 0 : (tank ? (IsCone(m) ? 3 : 2) : (hullRing ? 2 : 1));
+                    : (capsule ? 4 : (rcs ? 4 : (hullRing ? 6 : (shelf ? 5 : 3)))));
+            int editors = engine || capsule || shelf
+                ? 0
+                : (tank ? (IsCone(m) ? 3 : 2) : (hullRing ? 2 : 1));
 
             // Editors (shape, load, sizes): heading + label/button rows. A size
             // editor takes a label + a button row (EditorHeight). A tank adds
@@ -2695,7 +2726,15 @@ namespace Galilego.Building
                     AddStat(x, ref y, w, "Высота", m.Height.ToString("F2") + " м");
                     AddStat(x, ref y, w, "Стена", "138 мм = 16 / 106 / 16");
                     AddStat(x, ref y, w, "Окна", "2 × 54° · стекло 10 мм");
-                    break;                case PartKind.RcsBlock:
+                    break;
+                case PartKind.Shelf:
+                    AddStat(x, ref y, w, "Установка", "внутренняя стенка кольца");
+                    AddStat(x, ref y, w, "Дуга", PartCatalog.ShelfDefaultArc.ToString("F1")
+                        + " м по умолчанию · до полного круга");
+                    AddStat(x, ref y, w, "Глубина", PartCatalog.ShelfDefaultDepth.ToString("F1")
+                        + " м от стены · дыра до Ø 1,0 м");
+                    break;
+                case PartKind.RcsBlock:
                 {
                     int ring = RcsBlockPlacement.ClampCount(layout.Preset.Count);
                     AddStat(x, ref y, w, "Блоков в кольце", ring + " шт.");
@@ -2714,11 +2753,12 @@ namespace Galilego.Building
                 layout.Description, BuilderSkin.DescText);
             y = descBox.yMax + 10f;
 
-            if (kind == PartKind.Engine || kind == PartKind.Capsule)
+            if (kind == PartKind.Engine || kind == PartKind.Capsule || kind == PartKind.Shelf)
             {
                 // An engine has no sizes: the model is chosen by the inventory
                 // card (each engine has its own card). Capsule sizes are fixed
-                // by the Orion model.
+                // by the Orion model. The shelf takes the host ring's bore and
+                // is sized live during the RMB installation drag.
                 return;
             }
 
@@ -3113,6 +3153,10 @@ namespace Galilego.Building
                 case PartKind.Capsule:
                     return "Экипажный модуль Orion. Габариты и масса определяются моделью."
                         + "\n<b>Размеры фиксированные.</b>";
+                case PartKind.Shelf:
+                    return "Полка M-06: процедурная дуга на внутренней стенке кольца корпуса. Ставится только внутрь уже установленного кольца M-05/M-05W — прицельтесь в стенку изнутри и нажмите ПКМ."
+                        + "\n<b>Короткое нажатие — дуга 2 м, глубина 1 м. С зажатой ПКМ: ←/→ — длина дуги (до полного круга), ↑/↓ — глубина от стены; отпустите — поставить.</b>"
+                        + "\n<b>Глубина ограничена так, чтобы в центре осталась дыра не меньше Ø 1 м. Кольцо снимается вместе с полками.</b>";
                 default:
                     return "Блок системы ориентации (РСУ) с пятью соплами. Ставится радиально по кольцу вокруг бака."
                         + "\n<b>Блоков в кольце: клавиши X / Z.</b>";
@@ -3737,6 +3781,7 @@ namespace Galilego.Building
                 case PartKind.Fairing: return "Обтекатель · процедурный";
                 case PartKind.HullRing: return "Кольцо корпуса M-05 · двойная стенка";
                 case PartKind.HullRingWindow: return "Кольцо корпуса M-05W · остекление";
+                case PartKind.Shelf: return "Полка корпуса M-06 · дуговая";
                 default: return "Разделение ступеней";
             }
         }

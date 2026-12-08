@@ -45,6 +45,9 @@ namespace Galilego.Building
             public int Group;
             public bool Sealed;
             public float WindowShare;
+            public float ShelfArc;
+            public float ShelfDepth;
+            public float ShelfAngle;
             public bool TopOccupied;
             public bool BottomOccupied;
             public string EngineId;
@@ -77,6 +80,12 @@ namespace Galilego.Building
             if (hullRingAim != null)
             {
                 CancelHullRingAim();
+                return;
+            }
+
+            if (shelfAim != null)
+            {
+                CancelShelfAim();
                 return;
             }
 
@@ -186,6 +195,9 @@ namespace Galilego.Building
                     Group = p.Group,
                     Sealed = p.Sealed,
                     WindowShare = p.WindowShare,
+                    ShelfArc = p.ShelfArc,
+                    ShelfDepth = p.ShelfDepth,
+                    ShelfAngle = p.ShelfAngle,
                     TopOccupied = p.TopOccupied,
                     BottomOccupied = p.BottomOccupied,
                     EngineId = p.EngineSpec != null ? p.EngineSpec.Id : null,
@@ -213,6 +225,7 @@ namespace Galilego.Building
                 ClearSelection();
                 HideGhost();
                 CancelHullRingAim();
+                CancelShelfAim();
                 fairingBuild = null;
                 fairingContinueTarget = -1;
                 HideFairingSectionGhost();
@@ -235,7 +248,7 @@ namespace Galilego.Building
                     PlacedPart part = AddPart(
                         s.Kind, s.Metrics, s.Pivot, s.ParentIndex, s.ParentOnTop,
                         EngineFor(s.EngineId), s.Rotation, s.Radial, s.Group, s.Sealed,
-                        s.WindowShare);
+                        s.WindowShare, s.ShelfArc, s.ShelfDepth, s.ShelfAngle);
                     if (part == null)
                     {
                         continue;
@@ -294,6 +307,9 @@ namespace Galilego.Building
                 hash = (hash * 31) + (p.BottomOccupied ? 8 : 0);
                 hash = (hash * 31) + (p.Sealed ? 16 : 0);
                 hash = (hash * 31) + Mathf.RoundToInt(p.WindowShare * 1000f);
+                hash = (hash * 31) + Mathf.RoundToInt(p.ShelfArc * 1000f);
+                hash = (hash * 31) + Mathf.RoundToInt(p.ShelfDepth * 1000f);
+                hash = (hash * 31) + Mathf.RoundToInt(p.ShelfAngle * 10000f);
                 hash = (hash * 31) + p.Group;
                 hash = (hash * 31) + (p.EngineSpec != null ? p.EngineSpec.Id.GetHashCode() : 0);
                 if (p.Fairing != null)

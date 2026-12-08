@@ -86,6 +86,9 @@ namespace Galilego.Building
                     Group = p.Group,
                     Sealed = p.Sealed,
                     WindowShare = p.WindowShare,
+                    ShelfArc = p.ShelfArc,
+                    ShelfDepth = p.ShelfDepth,
+                    ShelfAngle = p.ShelfAngle,
                     TopOccupied = p.TopOccupied,
                     BottomOccupied = p.BottomOccupied,
                     EngineId = p.EngineSpec != null ? p.EngineSpec.Id : null,
@@ -156,10 +159,14 @@ namespace Galilego.Building
                 float windowShare = kind == PartKind.HullRingWindow
                     ? Mathf.Clamp(d.WindowShare, PartCatalog.HullRingWindowShareMin, PartCatalog.HullRingWindowShareMax)
                     : 0f;
+                float shelfArc = kind == PartKind.Shelf ? Mathf.Max(0f, d.ShelfArc) : 0f;
+                float shelfDepth = kind == PartKind.Shelf ? Mathf.Max(0f, d.ShelfDepth) : 0f;
+                float shelfAngle = kind == PartKind.Shelf ? d.ShelfAngle : 0f;
 
                 PlacedPart part = AddPart(
                     kind, metrics, new Vector3(d.Px, d.Py, d.Pz), parent, d.ParentOnTop,
-                    engine, rotation, d.Radial, Mathf.Max(0, d.Group), d.Sealed, windowShare);
+                    engine, rotation, d.Radial, Mathf.Max(0, d.Group), d.Sealed, windowShare,
+                    shelfArc, shelfDepth, shelfAngle);
 
                 if (part == null)
                 {
@@ -230,7 +237,7 @@ namespace Galilego.Building
                 return false;
             }
 
-            if (d.Kind < (int)PartKind.Engine || d.Kind > (int)PartKind.HullRingWindow)
+            if (d.Kind < (int)PartKind.Engine || d.Kind > (int)PartKind.Shelf)
             {
                 return false;
             }

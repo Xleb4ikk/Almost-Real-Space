@@ -26,7 +26,15 @@ namespace Galilego.Building
         /// M-05W glazed hull ring: the same stack segment as HullRing, with two
         /// 54° window apertures cut through the outer skin (glass or blank panels).
         /// </summary>
-        HullRingWindow = 7
+        HullRingWindow = 7,
+
+        /// <summary>
+        /// M-06 arc shelf: a procedural annular sector mounted on the inner wall
+        /// of an installed hull ring. Not a stack node; it takes the host ring's
+        /// bore radius and can span from a short work ledge to a complete deck
+        /// ring with a central service hole.
+        /// </summary>
+        Shelf = 8
     }
 
     /// <summary>
@@ -232,6 +240,22 @@ namespace Galilego.Building
         /// installed ring with the empty-hand RMB drag. 0 on a plain ring.
         /// </summary>
         public float WindowShare;
+
+        /// <summary>
+        /// Shelf only: arc length measured along the host ring's inner wall, m.
+        /// 2π × Metrics.Radius is the complete ring.
+        /// </summary>
+        public float ShelfArc;
+
+        /// <summary>Shelf only: radial depth from the wall toward the axis, m.</summary>
+        public float ShelfDepth;
+
+        /// <summary>
+        /// Shelf only: centre angle of the arc in the site frame, radians
+        /// (atan2(z, x) around the host ring's axis). The part rotation carries
+        /// the same angle; this field is what saves/history use.
+        /// </summary>
+        public float ShelfAngle;
 
         /// <summary>Something already sits on the top node.</summary>
         public bool TopOccupied;

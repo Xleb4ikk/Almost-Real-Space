@@ -48,6 +48,40 @@ namespace Galilego.Building
         public const float HullRingWindowShareStep = 0.10f;
         public const float HullRingWindowShareDefault = 0.30f;
 
+        // M-06 arc shelf. Radius is the host ring's BORE radius (the shelf's outer
+        // edge); depth is radial, arc length is measured along that wall.
+        public const float ShelfDefaultArc = ShelfMesh.DefaultArc;
+        public const float ShelfDefaultDepth = ShelfMesh.DefaultDepth;
+        public const float ShelfThickness = ShelfMesh.Thickness;
+        public const float ShelfMinArc = ShelfMesh.MinArc;
+        public const float ShelfDefaultRadius = 1.37f;      // inside a 3 m M-05
+        public const double ShelfJointNewtons = 8.0e7d;
+
+        /// <summary>Smallest central-hole radius allowed for a given bore, m.</summary>
+        public static float ShelfMinHoleRadius(float innerRadius)
+        {
+            return Mathf.Min(ShelfMesh.MinHoleRadius, Mathf.Max(0.02f, innerRadius) * 0.80f);
+        }
+
+        /// <summary>Deepest shelf that still leaves the service hole, m.</summary>
+        public static float ShelfMaxDepth(float innerRadius)
+        {
+            innerRadius = Mathf.Max(0.05f, innerRadius);
+            return Mathf.Max(0.02f, innerRadius - ShelfMinHoleRadius(innerRadius));
+        }
+
+        /// <summary>Shallowest useful shelf, m (small rings cannot use 0.2 m).</summary>
+        public static float ShelfMinDepth(float innerRadius)
+        {
+            return Mathf.Min(ShelfMesh.MinDepth, ShelfMaxDepth(innerRadius));
+        }
+
+        /// <summary>Longest arc that fits the wall, m (the complete circle).</summary>
+        public static float ShelfMaxArc(float innerRadius)
+        {
+            return 2f * Mathf.PI * Mathf.Max(0.05f, innerRadius);
+        }
+
         // Physics placeholders
         private const double SeparatorSteelDensity = 7850d;
 
@@ -82,6 +116,7 @@ namespace Galilego.Building
                 case PartKind.Fairing: return "Обтекатель";
                 case PartKind.HullRing: return "Кольцо корпуса M-05";
                 case PartKind.HullRingWindow: return "Кольцо корпуса M-05W · остекление";
+                case PartKind.Shelf: return "Полка корпуса M-06";
                 default: return "Отделитель";
             }
         }
@@ -124,6 +159,10 @@ namespace Galilego.Building
                 case PartKind.HullRingWindow:
                     radius = Mathf.Clamp(radius, HullRingMinRadius, HullRingMaxRadius);
                     height = Mathf.Clamp(height, HullRingMinHeight, HullRingMaxHeight);
+                    break;
+                case PartKind.Shelf:
+                    radius = Mathf.Clamp(radius, HullRingMinRadius, HullRingMaxRadius);
+                    height = ShelfThickness;
                     break;
                 case PartKind.Capsule:
                     // Capsule sizes are fixed by the model — leave them alone.
@@ -204,6 +243,9 @@ namespace Galilego.Building
                 case PartKind.HullRingWindow:
                     return MeasureHullRingWindow(bottomRadius, height, false);
 
+                case PartKind.Shelf:
+                    return MeasureShelf(bottomRadius, ShelfDefaultArc, ShelfDefaultDepth);
+
                 case PartKind.Capsule:
                     // Dimensions come from the model (CapsuleTemplate); input numbers are irrelevant.
                     return Capsule != null ? Capsule.Metrics : default;
@@ -283,6 +325,52 @@ namespace Galilego.Building
             return kind == PartKind.HullRingWindow
                 ? MeasureHullRingWindow(radius, height, sealedRing, windowShare)
                 : MeasureHullRing(radius, height, sealedRing);
+        }
+
+        /// <summary>
+        /// M-06 arc shelf metrics. innerRadius is the host ring's BORE radius
+        /// (the shelf's outer edge); nothing here is a stack node. The pivot is
+        /// the ring centre at deck height, so the body hangs down by one deck
+        /// thickness and the mass centre sits at the sector's centroid. The
+        /// radial centroid is carried separately as PhysicsCenterLocal.
+        /// </summary>
+        public static PartMetrics MeasureShelf(float innerRadius, float arcLength, float depth)
+        {
+            innerRadius = Mathf.Clamp(innerRadius, HullRingMinRadius, HullRingMaxRadius);
+            float maxDepth = ShelfMaxDepth(innerRadius);
+            depth = Mathf.Clamp(depth, ShelfMinDepth(innerRadius), maxDepth);
+            arcLength = Mathf.Clamp(arcLength, ShelfMinArc, ShelfMaxArc(innerRadius));
+            double mass = ShelfMesh.EstimateMassKg(innerRadius, depth, arcLength);
+            float t = ShelfThickness;
+            return new PartMetrics(innerRadius, innerRadius, t, -t * 0.5f, -t, 0f,
+                mass, ShelfJointNewtons, 1e12d);
+        }
+
+        /// <summary>
+        /// Radial offset of the shelf sector's mass centre from the ring axis, m.
+        /// The centroid of an annular sector, not the mid-radius: a full deck ring
+        /// balances on the axis (0), a short arc sits close to its radial middle.
+        /// </summary>
+        public static float ShelfMeshCenterRadius(float innerRadius, float depth, float arcLength)
+        {
+            float outer = Mathf.Max(0.05f, innerRadius);
+            float inner = Mathf.Max(0.02f, outer - Mathf.Clamp(depth, 0.01f, outer - 0.01f));
+            float angle = Mathf.Clamp(arcLength / outer, 1e-4f, 2f * Mathf.PI);
+            if (angle >= (2f * Mathf.PI) - 1e-3f)
+            {
+                return 0f;
+            }
+
+            float half = angle * 0.5f;
+            float denominator = (outer * outer) - (inner * inner);
+            if (denominator < 1e-6f)
+            {
+                return outer;
+            }
+
+            float factor = (2f * Mathf.Sin(half)) / (3f * half);
+            float centroid = factor * (((outer * outer * outer) - (inner * inner * inner)) / denominator);
+            return Mathf.Clamp(centroid, inner, outer);
         }
 
         /// <summary>Hull-ring materials (registered by the builder).</summary>
@@ -402,6 +490,115 @@ namespace Galilego.Building
                 "HullRingWindowStencil", new Color(0.045f, 0.047f, 0.052f), 0f, 0.45f);
             RegisterHullRingWindowMaterials(glass, gasket, bracket, recess, stencil);
             HullRingWindowGlassOutlineMaterial = CreateHullRingGlassOutline();
+        }
+
+        // ─── M-06 shelf materials ───────────────────────────────────────────
+
+        public static Material ShelfDeckMaterial { get; private set; }
+
+        public static Material ShelfFrameMaterial { get; private set; }
+
+        public static Material ShelfBoltMaterial { get; private set; }
+
+        private static Texture2D shelfDeckTexture;
+
+        /// <summary>
+        /// Satin aluminium deck with a diamond tread pattern. The texture is a
+        /// 0.5 m tile, so the mesh UVs stay metric and the tread keeps its
+        /// physical size on a 2 m ledge and on a full 10 m deck ring.
+        /// </summary>
+        private static Texture2D CreateShelfDeckTexture()
+        {
+            if (shelfDeckTexture != null)
+            {
+                return shelfDeckTexture;
+            }
+
+            const int size = 256;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, true, false)
+            {
+                name = "ShelfDeckTread",
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Bilinear,
+                anisoLevel = 4,
+                hideFlags = HideFlags.DontSave,
+            };
+
+            var pixels = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                float v = (y + 0.5f) / size;
+                for (int x = 0; x < size; x++)
+                {
+                    float u = (x + 0.5f) / size;
+
+                    // Brushed aluminium base: fine streaks plus a slow rolling tone.
+                    float streak = Mathf.Sin((u * 127f) + (v * 13f)) * 0.008f
+                        + Mathf.Sin((u * 311f) - (v * 41f)) * 0.005f;
+                    float tone = 0.012f * Mathf.Sin((u + (v * 0.35f)) * Mathf.PI * 6f);
+                    float baseCol = 0.585f + streak + tone;
+
+                    // Staggered diamond tread, 8 x 8 per 0.5 m tile (~62 mm).
+                    float du = Mathf.Repeat(u * 8f, 1f) - 0.5f;
+                    float dv = Mathf.Repeat(v * 8f, 1f) - 0.5f;
+                    if ((Mathf.FloorToInt(v * 8f) & 1) == 1)
+                    {
+                        du = Mathf.Repeat((u * 8f) + 0.5f, 1f) - 0.5f;
+                    }
+
+                    // Diamond: |du| + |dv| rotated 45 degrees, softened at the rim.
+                    float diamond = 1f - Mathf.Clamp01((Mathf.Abs(du) + Mathf.Abs(dv)) * 2.1f);
+                    float ridge = diamond * diamond * (3f - (2f * diamond));
+                    float sheen = Mathf.Clamp01((du * 0.5f) - (dv * 0.5f) + 0.5f);
+                    baseCol += ridge * (0.050f + (0.060f * sheen));
+
+                    baseCol = Mathf.Clamp01(baseCol);
+                    pixels[(y * size) + x] = new Color32(
+                        (byte)Mathf.RoundToInt(baseCol * 255f),
+                        (byte)Mathf.RoundToInt(baseCol * 255f),
+                        (byte)Mathf.RoundToInt((baseCol * 1.015f) * 255f),
+                        255);
+                }
+            }
+
+            tex.SetPixels32(pixels);
+            tex.Apply(true, true);
+            shelfDeckTexture = tex;
+            return tex;
+        }
+
+        /// <summary>Create the shelf's three materials on demand (builder, icons, tests).</summary>
+        public static void EnsureShelfMaterials()
+        {
+            if (ShelfDeckMaterial != null)
+            {
+                return;
+            }
+
+            Material deck = CreateHullRingMaterial("ShelfDeck", Color.white, 0.62f, 0.50f);
+            if (deck != null)
+            {
+                deck.SetTexture("_BaseColorMap", CreateShelfDeckTexture());
+                deck.SetColor("_BaseColor", Color.white);
+            }
+
+            Material frame = CreateHullRingMaterial(
+                "ShelfFrame", new Color(0.145f, 0.155f, 0.165f), 0.86f, 0.44f);
+            Material bolt = CreateHullRingMaterial(
+                "ShelfBolt", new Color(0.66f, 0.67f, 0.69f), 1f, 0.68f);
+
+            ShelfDeckMaterial = deck;
+            ShelfFrameMaterial = frame;
+            ShelfBoltMaterial = bolt ?? frame;
+        }
+
+        /// <summary>Give a shelf every material of the shared M-06 set.</summary>
+        public static void ApplyShelfMaterials(ProceduralShelf shelf, Material fallbackDeck, Material fallbackFrame)
+        {
+            EnsureShelfMaterials();
+            shelf.DeckMaterial = ShelfDeckMaterial != null ? ShelfDeckMaterial : fallbackDeck;
+            shelf.FrameMaterial = ShelfFrameMaterial != null ? ShelfFrameMaterial : fallbackFrame;
+            shelf.BoltMaterial = ShelfBoltMaterial != null ? ShelfBoltMaterial : shelf.FrameMaterial;
         }
 
         /// <summary>
@@ -885,6 +1082,36 @@ namespace Galilego.Building
         }
 
         /// <summary>
+        /// Player collision of the M-06 shelf: chord boxes across the arc. The
+        /// boxes are flat on top (y = 0) and leave the central hole empty, so the
+        /// crew can stand on the ledge and still drop through the service hole.
+        /// </summary>
+        private static void BuildShelfColliders(Transform root, ProceduralShelf shelf)
+        {
+            float outer = Mathf.Max(0.1f, shelf.Radius);
+            float inner = Mathf.Max(0.05f, shelf.InnerRadius);
+            float depth = Mathf.Max(0.02f, outer - inner);
+            float angle = Mathf.Clamp(shelf.ArcLength / outer, 0.01f, Mathf.PI * 2f);
+            float rMid = (outer + inner) * 0.5f;
+            int count = Mathf.Clamp(Mathf.CeilToInt((angle * rMid) / 0.55f), 1, 128);
+            float step = angle / count;
+            float chord = (2f * rMid * Mathf.Sin(step * 0.5f)) * 1.03f;
+
+            for (int i = 0; i < count; i++)
+            {
+                float a = -angle * 0.5f + ((i + 0.5f) * step);
+                var go = new GameObject("ShelfDeck " + (i + 1));
+                go.transform.SetParent(root, false);
+                go.transform.localPosition = new Vector3(
+                    rMid * Mathf.Cos(a), -shelf.Thickness * 0.5f, rMid * Mathf.Sin(a));
+                go.transform.localRotation = Quaternion.Euler(0f, -a * Mathf.Rad2Deg, 0f);
+
+                var box = go.AddComponent<BoxCollider>();
+                box.size = new Vector3(depth, shelf.Thickness, chord);
+            }
+        }
+
+        /// <summary>
         /// Build the part visual for ready metrics. Original materials are
         /// captured; the ghost overlay is painted separately (SetMaterial).
         /// withCollider: placed parts get a collider marked with VesselPartCollider
@@ -896,7 +1123,8 @@ namespace Galilego.Building
             PartKind kind, PartMetrics metrics, EngineTemplate engine,
             Material tankSide, Material tankCap, Material separatorMaterial, Transform parent,
             bool withCollider = true, bool hullRingSealed = false,
-            float hullRingWindowShare = HullRingWindowShareDefault)
+            float hullRingWindowShare = HullRingWindowShareDefault,
+            float shelfArc = 0f, float shelfDepth = 0f)
         {
             var root = new GameObject(DisplayName(kind, engine != null ? engine.Spec : null));
             root.transform.SetParent(parent, false);
@@ -954,6 +1182,22 @@ namespace Galilego.Building
                     ring.Sealed = hullRingSealed;
                     ApplyHullRingMaterials(ring, tankSide, tankCap);
                     ring.Rebuild();
+                    break;
+                }
+
+                case PartKind.Shelf:
+                {
+                    EnsureShelfMaterials();
+                    float wall = Mathf.Clamp(metrics.Radius, HullRingMinRadius, HullRingMaxRadius);
+                    float arc = shelfArc > 0f ? shelfArc : ShelfDefaultArc;
+                    float depth = shelfDepth > 0f ? shelfDepth : ShelfDefaultDepth;
+                    var shelf = root.AddComponent<ProceduralShelf>();
+                    shelf.Radius = wall;
+                    shelf.ArcLength = Mathf.Clamp(arc, ShelfMinArc, ShelfMaxArc(wall));
+                    shelf.Depth = Mathf.Clamp(depth, ShelfMinDepth(wall), ShelfMaxDepth(wall));
+                    shelf.Thickness = metrics.Height > 0.005f ? metrics.Height : ShelfThickness;
+                    ApplyShelfMaterials(shelf, tankCap != null ? tankCap : tankSide, tankSide);
+                    shelf.Rebuild();
                     break;
                 }
 
@@ -1037,7 +1281,18 @@ namespace Galilego.Building
 
             if (withCollider && metrics.Radius > 0.01f && kind != PartKind.RcsBlock)
             {
-                if (kind == PartKind.Capsule)
+                if (kind == PartKind.Shelf)
+                {
+                    ProceduralShelf shelf = root.GetComponent<ProceduralShelf>();
+                    if (shelf != null)
+                    {
+                        // The deck is an annular sector: one convex box per chord
+                        // segment gives the player an exact flat walking surface
+                        // and leaves the central hole open.
+                        BuildShelfColliders(root.transform, shelf);
+                    }
+                }
+                else if (kind == PartKind.Capsule)
                 {
                     // Capsule: colliders from the model meshes (OrionCollisionBuilder):
                     // convex shell wedges, fine mesh around the hatch (the opening stays

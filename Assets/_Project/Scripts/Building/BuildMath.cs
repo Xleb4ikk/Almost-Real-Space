@@ -465,8 +465,72 @@ namespace Galilego.Building
                     part.Metrics.Radius, inner, part.Metrics.Height, out distance);
             }
 
+            if (part.Kind == PartKind.Shelf)
+            {
+                return RayShelf(part, rayOrigin, rayDirection, out distance);
+            }
+
             return RayFrustum(rayOrigin, rayDirection, baseCenter,
                 part.Metrics.Radius, part.Metrics.TopRadius, part.Metrics.Height, out distance);
+        }
+
+        /// <summary>
+        /// Ray against the M-06 deck: the top or bottom plane, limited to the
+        /// annular sector. Without this a shelf would be picked as a solid disc
+        /// of its bore radius and would block the aim at everything inside the ring.
+        /// </summary>
+        private static bool RayShelf(PlacedPart part, Vector3 rayOrigin, Vector3 rayDirection, out float distance)
+        {
+            distance = 0f;
+            if (part.ShelfArc <= 0.001f || part.Metrics.Radius <= 0.05f)
+            {
+                return false;
+            }
+
+            float top = part.Pivot.y;
+            float bottom = top - part.Metrics.Height;
+            float outer = part.Metrics.Radius;
+            float inner = Mathf.Max(0.02f, outer - part.ShelfDepth);
+            float half = Mathf.Clamp(part.ShelfArc / (2f * outer), 0f, Mathf.PI);
+            float best = float.MaxValue;
+
+            for (int plane = 0; plane < 2; plane++)
+            {
+                float y = plane == 0 ? top : bottom;
+                if (Mathf.Abs(rayDirection.y) < 1e-6f)
+                {
+                    continue;
+                }
+
+                float t = (y - rayOrigin.y) / rayDirection.y;
+                if (t < 1e-4f || t >= best)
+                {
+                    continue;
+                }
+
+                Vector3 p = rayOrigin + (rayDirection * t);
+                float dx = p.x - part.Pivot.x;
+                float dz = p.z - part.Pivot.z;
+                float r = Mathf.Sqrt((dx * dx) + (dz * dz));
+                if (r < inner || r > outer)
+                {
+                    continue;
+                }
+
+                float a = Mathf.Atan2(dz, dx) * Mathf.Rad2Deg;
+                if (Mathf.Abs(Mathf.DeltaAngle(a, part.ShelfAngle * Mathf.Rad2Deg)) <= half * Mathf.Rad2Deg)
+                {
+                    best = t;
+                }
+            }
+
+            if (best == float.MaxValue)
+            {
+                return false;
+            }
+
+            distance = best;
+            return true;
         }
 
         /// <summary>
@@ -759,13 +823,49 @@ namespace Galilego.Building
             for (int i = 0; i < parts.Count; i++)
             {
                 PlacedPart p = parts[i];
+                bool shelf = p.Kind == PartKind.Shelf;
                 bool box = p.Kind == PartKind.RcsBlock;
                 Vector3 center = p.Pivot + p.Rotation
                     * (new Vector3(0f, p.Metrics.Center, 0f) + p.PhysicsCenterLocal);
                 float centerY = center.y - bottom.y;
                 float bottomY = p.Pivot.y + p.Metrics.Bottom - bottom.y;
-                bool frustum = !box && p.Metrics.TopRadius > 0.01f
+                bool frustum = !box && !shelf && p.Metrics.TopRadius > 0.01f
                     && Mathf.Abs(p.Metrics.TopRadius - p.Metrics.Radius) > 1e-3f;
+
+                PartShape shape;
+                Vector3 dimensions;
+                if (shelf)
+                {
+                    // The deck is a flat sector. Its inertia is carried by a box
+                    // of the sector's bounds (a cylinder for a complete ring); the
+                    // contact zone builds no collider for it — the exact chord
+                    // boxes on the visual are the player's floor. InertiaOnly.
+                    float radius = Mathf.Max(0.1f, p.Metrics.Radius);
+                    float angle = Mathf.Clamp(p.ShelfArc / radius, 0.02f, Mathf.PI * 2f);
+                    if (angle >= (Mathf.PI * 2f) - 1e-3f)
+                    {
+                        shape = PartShape.Cylinder;
+                        dimensions = new Vector3(radius, p.Metrics.Height, 0f);
+                    }
+                    else
+                    {
+                        shape = PartShape.Box;
+                        dimensions = new Vector3(
+                            Mathf.Max(0.05f, p.ShelfDepth),
+                            p.Metrics.Height,
+                            Mathf.Max(0.05f, 2f * radius * Mathf.Sin(angle * 0.5f)));
+                    }
+                }
+                else
+                {
+                    shape = box ? PartShape.Box : (frustum ? PartShape.Frustum : PartShape.Cylinder);
+                    dimensions = box
+                        ? RcsBlockPlacement.BodySize
+                        : (frustum
+                            ? new Vector3(p.Metrics.Radius, p.Metrics.Height, p.Metrics.TopRadius)
+                            : new Vector3(p.Metrics.Radius, p.Metrics.Height, 0f));
+                }
+
                 defs[i] = new PartDefinition
                 {
                     Name = PartCatalog.DisplayName(p.Kind, p.EngineSpec),
@@ -773,19 +873,16 @@ namespace Galilego.Building
                     JointStrengthNewtons = p.Metrics.JointStrengthNewtons,
                     BreakTorqueNm = p.Metrics.BreakTorqueNm,
                     Offset = new Vector3(center.x - bottom.x, centerY, center.z - bottom.z),
-                    Shape = box ? PartShape.Box : (frustum ? PartShape.Frustum : PartShape.Cylinder),
-                    Dimensions = box
-                        ? RcsBlockPlacement.BodySize
-                        : (frustum
-                            ? new Vector3(p.Metrics.Radius, p.Metrics.Height, p.Metrics.TopRadius)
-                            : new Vector3(p.Metrics.Radius, p.Metrics.Height, 0f)),
+                    Shape = shape,
+                    Dimensions = dimensions,
                     Orientation = new Vector4(
                         p.Rotation.x, p.Rotation.y, p.Rotation.z, p.Rotation.w),
                     ParentIndex = p.ParentIndex,
                     JointAnchor = new Vector3(0f, bottomY - centerY, 0f),
                     EngineOffset = new Vector3(0f, bottomY - centerY, 0f),
-                    PlayerPassthrough = p.Kind == PartKind.Capsule || PartCatalog.IsHullRing(p.Kind),
+                    PlayerPassthrough = p.Kind == PartKind.Capsule || PartCatalog.IsHullRing(p.Kind) || shelf,
                     IsCrewCapsule = p.Kind == PartKind.Capsule,
+                    InertiaOnly = shelf,
                 };
             }
 

@@ -492,7 +492,8 @@ namespace Galilego.Building
 
                 PartCatalog.PartVisual visual = PartCatalog.CreateVisual(
                     kind, metrics, engine, tankSide, tankCap, separator, shipRoot,
-                    withCollider: false, hullRingSealed: d.Sealed, hullRingWindowShare: share);
+                    withCollider: false, hullRingSealed: d.Sealed, hullRingWindowShare: share,
+                    shelfArc: d.ShelfArc, shelfDepth: d.ShelfDepth);
                 if (visual == null || visual.Root == null)
                 {
                     continue;

@@ -217,6 +217,13 @@ namespace Galilego.Building
             AddIconJob(PartKind.HullRingWindow, null,
                 PartCatalog.MeasureHullRingWindow(
                     PartCatalog.HullRingDefaultRadius, PartCatalog.HullRingDefaultHeight, false), null);
+
+            // M-06 shelf: a short default arc; the installed size is chosen live
+            // from the host ring, so the card shows the 2 m / 1 m demo sector.
+            AddIconJob(PartKind.Shelf, null,
+                PartCatalog.MeasureShelf(
+                    PartCatalog.ShelfDefaultRadius, PartCatalog.ShelfDefaultArc,
+                    PartCatalog.ShelfDefaultDepth), null);
         }
 
         /// <summary>
@@ -304,7 +311,8 @@ namespace Galilego.Building
             float previousFar = camera.farClipPlane;
             Vector3 previousFloor = floor != null ? floor.transform.localScale : Vector3.one;
 
-            Frame(iconHeight, iconRadius, ViewDirection(kind), IconMargin, onGrid);
+            float iconMargin = kind == PartKind.Shelf ? IconMargin * 1.16f : IconMargin;
+            Frame(iconHeight, iconRadius, ViewDirection(kind), iconMargin, onGrid);
 
             // The icon is shot in the same studio as the live frame: without its own
             // lights it would be lit by the sun alone and read as a dark silhouette.
@@ -745,6 +753,12 @@ namespace Galilego.Building
             {
                 direction = (direction + (Vector3.up * 0.45f)).normalized;
             }
+            else if (kind == PartKind.Shelf)
+            {
+                // A flat interior deck: look down on it so the arc and the hole read,
+                // but keep a 3/4 side so the trim and the brackets show.
+                direction = (direction + (Vector3.up * 0.65f)).normalized;
+            }
 
             return direction;
         }
@@ -946,7 +960,8 @@ namespace Galilego.Building
             spinner.localRotation = Quaternion.identity;
             StandOnGrid(visual.Root, true, out frameHeight, out frameRadius);
 
-            Frame(frameHeight, frameRadius, ViewDirection(kind), FrameMargin);
+            float previewMargin = kind == PartKind.Shelf ? FrameMargin * 1.10f : FrameMargin;
+            Frame(frameHeight, frameRadius, ViewDirection(kind), previewMargin);
             BuildStudioLights(Mathf.Max(frameHeight, frameRadius * 2f), kind);
 
             // A rebuilt part is a new photograph: render it now, not at the next tick.

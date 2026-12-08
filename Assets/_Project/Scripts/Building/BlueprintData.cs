@@ -51,6 +51,9 @@ namespace Galilego.Building
         public int Group;
         public bool Sealed;
         public float WindowShare;
+        public float ShelfArc;
+        public float ShelfDepth;
+        public float ShelfAngle;
         public bool TopOccupied;
         public bool BottomOccupied;
         public string EngineId;

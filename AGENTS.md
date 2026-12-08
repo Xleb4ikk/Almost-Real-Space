@@ -244,6 +244,23 @@ and is **one undo step**. Full write-up: **[`Docs/Blueprints.md`](Docs/Blueprint
   space instead of rig space (`worldTarget = rig.position + target`), not that HDRP
   failed to render.
 
+## M-06 arc shelf — interior furniture that is still a real part
+
+From the inventory, aim at the **inner wall** of an installed hull ring and press RMB:
+a click places a 2 m × 1 m arc, holding RMB drags ←/→ for the arc length (up to the
+full ring) and ↑/↓ for the depth from the wall. Depth is capped so the central hole
+never gets narrower than Ø 1 m. `PartKind.Shelf` is `Radial = true` (not a stack
+node); its `PartMetrics.Radius` is the **bore radius**, the mass centre is carried by
+`PhysicsCenterLocal` (the annular-sector centroid), and `PartDefinition.InertiaOnly`
+keeps the contact-zone proxy from closing the bore. The visual's chord boxes are the
+player's floor. Removing the host ring removes its shelves; blueprints and history store
+`ShelfArc`, `ShelfDepth`, `ShelfAngle`.
+
+`VesselMirror` now subtracts **both** `Metrics.Center` and `PhysicsCenterLocal` from
+the proxy body to recover the visual pivot — before this, every radial part (RCS
+blocks too) shifted outward when the contact zone took over. Full write-up:
+**[`Docs/Shelf.md`](Docs/Shelf.md)**.
+
 ## Debugging rendering at altitude
 
 * **A cabin that disappears in orbit is the near plane, not the hull.** The camera near

@@ -729,6 +729,16 @@ namespace Galilego.Simulation.ContactZone
 
         private void AddShapeCollider(GameObject go, PartDefinition d)
         {
+            if (d.InertiaOnly)
+            {
+                // Mass + inertia only: the exact colliders on the visual are the
+                // player's floor. A 3 cm sphere keeps the body valid in PhysX
+                // without walling off the part's real volume.
+                var tiny = go.AddComponent<SphereCollider>();
+                tiny.radius = 0.03f;
+                return;
+            }
+
             switch (d.Shape)
             {
                 case PartShape.Box:

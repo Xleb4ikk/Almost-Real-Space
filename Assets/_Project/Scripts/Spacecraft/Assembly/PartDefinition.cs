@@ -60,5 +60,13 @@ namespace Galilego.Spacecraft
         /// parts (the hull ring), so the capsule cannot be found by that flag alone.
         /// </summary>
         public bool IsCrewCapsule;
+
+        /// <summary>
+        /// The shape only feeds the inertia tensor; no representative collider is
+        /// built in the contact zone. Used by thin interior structures (the M-06
+        /// shelf) whose exact colliders already live on the visual: a convex box
+        /// of the sector's full bounds would wall off the whole bore.
+        /// </summary>
+        public bool InertiaOnly;
     }
 }
