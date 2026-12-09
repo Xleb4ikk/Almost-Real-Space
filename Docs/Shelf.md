@@ -2,6 +2,8 @@
 
 `PartKind.Shelf` is the M-06 arc shelf: a procedural annular sector mounted on the
 **inner wall** of an installed hull ring (`PartKind.HullRing` / `HullRingWindow`).
+The full-disc sibling with a keyhole hatch is the M-07 floor:
+[Floor.md](Floor.md).
 
 ## Player flow
 
