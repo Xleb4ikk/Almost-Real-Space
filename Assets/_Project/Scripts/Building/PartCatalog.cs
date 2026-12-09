@@ -57,6 +57,22 @@ namespace Galilego.Building
         public const float ShelfDefaultRadius = 1.37f;      // inside a 3 m M-05
         public const double ShelfJointNewtons = 8.0e7d;
 
+        // M-07 floor plate. Radius is the host ring's BORE radius (the plate's
+        // outer edge); the hatch is a keyhole at the wall whose round head is
+        // sized live and whose angle around the ring is chosen live.
+        public const float FloorDefaultRadius = 1.372f;     // inside a 3 m M-05
+        public const float FloorDefaultHole = FloorMesh.DefaultHoleRadius;
+        public const float FloorThickness = FloorMesh.Thickness;
+        public const double FloorJointNewtons = 9.0e7d;
+
+        /// <summary>Clamp the hatch radius for a given bore, m.</summary>
+        public static float ClampFloorHole(float innerRadius, float holeRadius)
+        {
+            innerRadius = Mathf.Max(0.15f, innerRadius);
+            return Mathf.Clamp(holeRadius, FloorMesh.MinHoleRadius(innerRadius),
+                FloorMesh.MaxHoleRadius(innerRadius));
+        }
+
         /// <summary>Smallest central-hole radius allowed for a given bore, m.</summary>
         public static float ShelfMinHoleRadius(float innerRadius)
         {
@@ -117,6 +133,7 @@ namespace Galilego.Building
                 case PartKind.HullRing: return "Кольцо корпуса M-05";
                 case PartKind.HullRingWindow: return "Кольцо корпуса M-05W · остекление";
                 case PartKind.Shelf: return "Полка корпуса M-06";
+                case PartKind.Floor: return "Пол корпуса M-07";
                 default: return "Отделитель";
             }
         }
@@ -163,6 +180,10 @@ namespace Galilego.Building
                 case PartKind.Shelf:
                     radius = Mathf.Clamp(radius, HullRingMinRadius, HullRingMaxRadius);
                     height = ShelfThickness;
+                    break;
+                case PartKind.Floor:
+                    radius = Mathf.Clamp(radius, HullRingMinRadius, HullRingMaxRadius);
+                    height = FloorThickness;
                     break;
                 case PartKind.Capsule:
                     // Capsule sizes are fixed by the model — leave them alone.
@@ -245,6 +266,9 @@ namespace Galilego.Building
 
                 case PartKind.Shelf:
                     return MeasureShelf(bottomRadius, ShelfDefaultArc, ShelfDefaultDepth);
+
+                case PartKind.Floor:
+                    return MeasureFloor(bottomRadius, FloorDefaultHole);
 
                 case PartKind.Capsule:
                     // Dimensions come from the model (CapsuleTemplate); input numbers are irrelevant.
@@ -371,6 +395,39 @@ namespace Galilego.Building
             float factor = (2f * Mathf.Sin(half)) / (3f * half);
             float centroid = factor * (((outer * outer * outer) - (inner * inner * inner)) / denominator);
             return Mathf.Clamp(centroid, inner, outer);
+        }
+
+        /// <summary>
+        /// M-07 floor plate metrics. innerRadius is the host ring's BORE radius
+        /// (the plate's outer edge); the hatches are cut from that disc. The pivot
+        /// is the ring centre at deck height, so the plate hangs down by one deck
+        /// thickness. The mass centre is carried separately as PhysicsCenterLocal.
+        /// </summary>
+        public static PartMetrics MeasureFloor(float innerRadius, float holeRadius)
+        {
+            innerRadius = Mathf.Clamp(innerRadius, 0.15f, HullRingMaxRadius);
+            if (holeRadius <= 0f)
+            {
+                holeRadius = FloorDefaultHole;
+            }
+
+            holeRadius = ClampFloorHole(innerRadius, holeRadius);
+            double mass = FloorMesh.EstimateMassKg(innerRadius, holeRadius);
+            float t = FloorThickness;
+            return new PartMetrics(innerRadius, innerRadius, t, -t * 0.5f, -t, 0f,
+                mass, FloorJointNewtons, 1e12d);
+        }
+
+        /// <summary>
+        /// Radial offset of the floor plate's mass centre from the ring axis, m.
+        /// The hatch is at the part's local +X, so the centre sits at -X; a plate
+        /// with a negligible hatch balances on the axis.
+        /// </summary>
+        public static float FloorMeshCenterRadius(float innerRadius, float holeRadius)
+        {
+            return FloorMesh.CenterRadius(
+                Mathf.Clamp(innerRadius, 0.15f, HullRingMaxRadius),
+                ClampFloorHole(innerRadius, holeRadius));
         }
 
         /// <summary>Hull-ring materials (registered by the builder).</summary>
@@ -599,6 +656,203 @@ namespace Galilego.Building
             shelf.DeckMaterial = ShelfDeckMaterial != null ? ShelfDeckMaterial : fallbackDeck;
             shelf.FrameMaterial = ShelfFrameMaterial != null ? ShelfFrameMaterial : fallbackFrame;
             shelf.BoltMaterial = ShelfBoltMaterial != null ? ShelfBoltMaterial : shelf.FrameMaterial;
+        }
+
+        // ─── M-07 floor materials ───────────────────────────────────────────
+
+        public static Material FloorDeckMaterial { get; private set; }
+
+        public static Material FloorFrameMaterial { get; private set; }
+
+        public static Material FloorSafetyMaterial { get; private set; }
+
+        public static Material FloorBoltMaterial { get; private set; }
+
+        private static Texture2D floorDeckTexture;
+        private static Texture2D floorDeckNormal;
+
+        /// <summary>
+        /// Satin aluminium with a fine coin-grip pattern: a staggered field of
+        /// shallow round pressed discs, not the shelf's large diamond tread. The
+        /// tile is 0.55 m and the UVs are planar, so the pattern keeps its real
+        /// size on a 3 m and on a 10 m deck and never stretches around the hatch.
+        /// </summary>
+        private static Texture2D CreateFloorDeckTexture()
+        {
+            if (floorDeckTexture != null)
+            {
+                return floorDeckTexture;
+            }
+
+            const int size = 512;
+            const float cells = 10f;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, true, false)
+            {
+                name = "FloorDeckCoinGrip",
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Trilinear,
+                anisoLevel = 8,
+                hideFlags = HideFlags.DontSave,
+            };
+
+            var pixels = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                float v = (y + 0.5f) / size;
+                for (int x = 0; x < size; x++)
+                {
+                    float u = (x + 0.5f) / size;
+
+                    // Brushed base: two fine directional streaks and a slow tone.
+                    float streak = (Mathf.Sin((u * 641f) + (v * 37f)) * 0.0055f)
+                        + (Mathf.Sin((u * 233f) - (v * 719f)) * 0.0035f);
+                    float tone = 0.007f * Mathf.Sin((u + (v * 0.55f)) * Mathf.PI * 6f);
+                    float value = 0.44f + streak + tone;
+
+                    // Staggered coin grip: 10 x 10 per tile (~55 mm pitch).
+                    float row = v * cells;
+                    int rowIndex = Mathf.FloorToInt(row);
+                    float du = Mathf.Repeat((u * cells) + (((rowIndex & 1) == 1) ? 0.5f : 0f), 1f) - 0.5f;
+                    float dv = Mathf.Repeat(row, 1f) - 0.5f;
+                    float d = Mathf.Sqrt((du * du) + (dv * dv));
+                    float dome = 1f - Mathf.SmoothStep(0.16f, 0.31f, d);
+                    float rim = Mathf.Exp(-Mathf.Pow((d - 0.30f) / 0.045f, 2f));
+                    float side = Mathf.Clamp01(0.5f + (du * 0.6f) - (dv * 0.6f));
+                    value += (dome * 0.050f) + (rim * (0.016f - (0.038f * side)));
+
+                    // Sparse handling scratches, deterministic and tiny.
+                    float scratch = Mathf.Repeat(
+                        Mathf.Sin((x * 12.9898f) + (y * 78.233f)) * 43758.5453f, 1f);
+                    if (scratch > 0.9982f)
+                    {
+                        value += 0.075f;
+                    }
+
+                    value = Mathf.Clamp01(value);
+                    pixels[(y * size) + x] = new Color32(
+                        (byte)Mathf.RoundToInt(value * 254f),
+                        (byte)Mathf.RoundToInt(value * 255f),
+                        (byte)Mathf.RoundToInt(Mathf.Clamp01(value * 1.018f) * 255f),
+                        255);
+                }
+            }
+
+            tex.SetPixels32(pixels);
+            tex.Apply(true, true);
+            floorDeckTexture = tex;
+            return tex;
+        }
+
+        /// <summary>
+        /// Tangent-space normal map of the same coin grip: a shallow raised coin
+        /// with a pressed groove around it. The albedo alone is too quiet on a dark
+        /// deck; the normal makes each coin catch the sun as a real pressed disc.
+        /// </summary>
+        private static Texture2D CreateFloorDeckNormal()
+        {
+            if (floorDeckNormal != null)
+            {
+                return floorDeckNormal;
+            }
+
+            const int size = 512;
+            const float strength = 6.0f;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, true, true)
+            {
+                name = "FloorDeckCoinGripNormal",
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Trilinear,
+                anisoLevel = 8,
+                hideFlags = HideFlags.DontSave,
+            };
+
+            var pixels = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                float v = (y + 0.5f) / size;
+                for (int x = 0; x < size; x++)
+                {
+                    float u = (x + 0.5f) / size;
+                    float hL = CoinGripHeight(Mathf.Repeat(u - (1f / size), 1f), v);
+                    float hR = CoinGripHeight(Mathf.Repeat(u + (1f / size), 1f), v);
+                    float hD = CoinGripHeight(u, Mathf.Repeat(v - (1f / size), 1f));
+                    float hU = CoinGripHeight(u, Mathf.Repeat(v + (1f / size), 1f));
+                    float nx = (hL - hR) * strength;
+                    float ny = (hD - hU) * strength;
+                    Vector3 normal = new Vector3(nx, ny, 1f).normalized;
+                    pixels[(y * size) + x] = new Color32(
+                        (byte)Mathf.RoundToInt(((normal.x * 0.5f) + 0.5f) * 255f),
+                        (byte)Mathf.RoundToInt(((normal.y * 0.5f) + 0.5f) * 255f),
+                        (byte)Mathf.RoundToInt(((normal.z * 0.5f) + 0.5f) * 255f),
+                        255);
+                }
+            }
+
+            tex.SetPixels32(pixels);
+            tex.Apply(true, true);
+            floorDeckNormal = tex;
+            return tex;
+        }
+
+        /// <summary>Height of the coin-grip pattern at tile coordinates (0…1).</summary>
+        private static float CoinGripHeight(float u, float v)
+        {
+            const float cells = 10f;
+            float row = v * cells;
+            int rowIndex = Mathf.FloorToInt(row);
+            float du = Mathf.Repeat((u * cells) + (((rowIndex & 1) == 1) ? 0.5f : 0f), 1f) - 0.5f;
+            float dv = Mathf.Repeat(row, 1f) - 0.5f;
+            float d = Mathf.Sqrt((du * du) + (dv * dv));
+            float dome = 1f - Mathf.SmoothStep(0.16f, 0.31f, d);
+            float rim = Mathf.Exp(-Mathf.Pow((d - 0.30f) / 0.045f, 2f));
+            return dome - (0.45f * rim);
+        }
+
+        /// <summary>Create the floor's materials on demand (builder, icons, tests).</summary>
+        public static void EnsureFloorMaterials()
+        {
+            if (FloorDeckMaterial != null)
+            {
+                return;
+            }
+
+            EnsureShelfMaterials();
+
+            Material deck = CreateHullRingMaterial(
+                "FloorDeck", new Color(0.68f, 0.69f, 0.71f), 0.18f, 0.35f);
+            if (deck != null)
+            {
+                deck.SetTexture("_BaseColorMap", CreateFloorDeckTexture());
+                deck.SetColor("_BaseColor", new Color(0.68f, 0.69f, 0.71f));
+                Texture2D normal = CreateFloorDeckNormal();
+                if (normal != null)
+                {
+                    deck.SetTexture("_NormalMap", normal);
+                    deck.SetFloat("_NormalScale", 0.75f);
+                    deck.EnableKeyword("_NORMALMAP");
+                }
+            }
+
+            Material frame = CreateHullRingMaterial(
+                "FloorFrame", new Color(0.100f, 0.110f, 0.122f), 0.88f, 0.42f);
+            Material safety = CreateHullRingMaterial(
+                "FloorSafety", new Color(0.66f, 0.35f, 0.030f), 0f, 0.22f);
+
+            FloorDeckMaterial = deck;
+            FloorFrameMaterial = frame;
+            FloorSafetyMaterial = safety;
+            FloorBoltMaterial = ShelfBoltMaterial != null ? ShelfBoltMaterial : frame;
+        }
+
+        /// <summary>Give a floor every material of the shared M-07 set.</summary>
+        public static void ApplyFloorMaterials(ProceduralFloor floor, Material fallbackDeck,
+            Material fallbackFrame)
+        {
+            EnsureFloorMaterials();
+            floor.DeckMaterial = FloorDeckMaterial != null ? FloorDeckMaterial : fallbackDeck;
+            floor.FrameMaterial = FloorFrameMaterial != null ? FloorFrameMaterial : fallbackFrame;
+            floor.SafetyMaterial = FloorSafetyMaterial != null ? FloorSafetyMaterial : floor.FrameMaterial;
+            floor.BoltMaterial = FloorBoltMaterial != null ? FloorBoltMaterial : floor.FrameMaterial;
         }
 
         /// <summary>
@@ -1044,6 +1298,227 @@ namespace Galilego.Building
         }
 
         /// <summary>
+        /// Player collision of the M-07 floor. Two layers:
+        ///  * a gap-free polar grid of flat boxes. Each box is sized at its ring's
+        ///    OUTER radius, so neighbours overlap instead of opening radial
+        ///    cracks (mid-radius chords left 7–10 cm slits at the rim);
+        ///  * a tight lip along the keyhole, one box per ~0.10 m of the cut,
+        ///    whose inner face sits under the raised 50 mm hatch trim. A grid
+        ///    cell that would intrude into the cut is subdivided until it is
+        ///    either clear of the trim or fully under the lip, so the hatch edge
+        ///    has no invisible step.
+        /// The hatch stays walk-through; the deck is flat at y = 0.
+        /// </summary>
+        private static void BuildFloorColliders(Transform root, ProceduralFloor floor)
+        {
+            float outer = Mathf.Max(0.1f, floor.Radius);
+            float h = Mathf.Clamp(floor.HoleRadius,
+                FloorMesh.MinHoleRadius(outer), FloorMesh.MaxHoleRadius(outer));
+            float c = Mathf.Max(0.02f, outer - (FloorMesh.SlotReach * h));
+            float thickness = Mathf.Max(0.02f, floor.Thickness);
+
+            // The trim is TrimWidth wide and 22 mm proud: a collider edge under
+            // it is physically blocked, so the cell step is never a visible ledge.
+            float trimCover = Mathf.Max(0.01f, FloorMesh.TrimWidth - 0.001f);
+            float lipWidth = 0.20f;
+            float lipOuter = trimCover + lipWidth;
+
+            var collision = new GameObject("FloorCollision");
+            collision.transform.SetParent(root, false);
+
+            int angular = Mathf.Clamp(Mathf.CeilToInt((2f * Mathf.PI * outer) / 0.55f), 16, 96);
+            int radial = Mathf.Clamp(Mathf.RoundToInt(outer / 0.45f), 2, 12);
+            float step = (2f * Mathf.PI) / angular;
+            float dr = outer / radial;
+
+            for (int ring = 0; ring < radial; ring++)
+            {
+                float rMid = (ring + 0.5f) * dr;
+                float r1 = (ring + 1) * dr;
+                float halfChord = r1 * Mathf.Sin(step * 0.5f) * 1.03f;
+                for (int i = 0; i < angular; i++)
+                {
+                    float angle = (i + 0.5f) * step;
+                    AddFloorCell(collision.transform, "FloorDeck " + (ring + 1) + "-" + (i + 1),
+                        rMid, 0f, angle, dr * 0.51f, halfChord, thickness,
+                        c, h, trimCover, lipOuter, 0);
+                }
+            }
+
+            BuildFloorHatchLip(collision.transform, c, h, outer, thickness, trimCover, lipWidth);
+        }
+
+        /// <summary>One grid rectangle, subdivided only where it meets the hatch.</summary>
+        private static void AddFloorCell(Transform parent, string name, float rCenter, float tangent,
+            float angle, float halfRadial, float halfChord, float thickness,
+            float cutCenter, float cutHole, float trimCover, float lipOuter, int depth)
+        {
+            SampleFloorBox(rCenter, tangent, angle, halfRadial, halfChord, cutCenter, cutHole,
+                out float min, out float max);
+            if (min >= trimCover)
+            {
+                CreateFloorBox(parent, name, rCenter, tangent, angle, halfRadial, halfChord, thickness);
+                return;
+            }
+
+            if (max <= lipOuter)
+            {
+                // Wholly inside the lip band: the cut lip already covers it.
+                return;
+            }
+
+            if (depth >= 5 || (halfRadial < 0.02f && halfChord < 0.02f))
+            {
+                return;
+            }
+
+            // Split in the cell's own radial/tangential frame: the four children
+            // tile the parent rectangle exactly, so no new gap appears.
+            float hx = halfRadial * 0.5f;
+            float hz = halfChord * 0.5f;
+            for (int ix = -1; ix <= 1; ix += 2)
+            {
+                for (int iz = -1; iz <= 1; iz += 2)
+                {
+                    AddFloorCell(parent, name + (ix > 0 ? "o" : "i") + (iz > 0 ? "p" : "m"),
+                        rCenter + (ix * hx), tangent + (iz * hz), angle, hx, hz, thickness,
+                        cutCenter, cutHole, trimCover, lipOuter, depth + 1);
+                }
+            }
+        }
+
+        private static void CreateFloorBox(Transform parent, string name, float rCenter, float tangent,
+            float angle, float halfRadial, float halfChord, float thickness)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            float ca = Mathf.Cos(angle);
+            float sa = Mathf.Sin(angle);
+            go.transform.localPosition = new Vector3(
+                (rCenter * ca) - (tangent * sa),
+                -thickness * 0.5f,
+                (rCenter * sa) + (tangent * ca));
+            go.transform.localRotation = Quaternion.Euler(0f, -angle * Mathf.Rad2Deg, 0f);
+
+            var box = go.AddComponent<BoxCollider>();
+            box.size = new Vector3(halfRadial * 2f, thickness, halfChord * 2f);
+        }
+
+        /// <summary>Min/max signed distance from a grid rectangle to the hatch cut.</summary>
+        private static void SampleFloorBox(float rCenter, float tangent, float angle,
+            float halfRadial, float halfChord, float c, float h, out float min, out float max)
+        {
+            float ca = Mathf.Cos(angle);
+            float sa = Mathf.Sin(angle);
+            min = float.MaxValue;
+            max = float.MinValue;
+            const int n = 4;
+            for (int iu = 0; iu <= n; iu++)
+            {
+                float u = Mathf.Lerp(-halfRadial, halfRadial, iu / (float)n);
+                float r = rCenter + u;
+                for (int iv = 0; iv <= n; iv++)
+                {
+                    float v = tangent + Mathf.Lerp(-halfChord, halfChord, iv / (float)n);
+                    float x = (r * ca) - (v * sa);
+                    float z = (r * sa) + (v * ca);
+                    float d = FloorCutDistance(x, z, c, h);
+                    if (d < min)
+                    {
+                        min = d;
+                    }
+
+                    if (d > max)
+                    {
+                        max = d;
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// One flat box per hatch-cut segment, its inner face under the trim.
+        /// The path is the lower slot side, the head's far half and the upper
+        /// slot side — the exact boundary of the keyhole.
+        /// </summary>
+        private static void BuildFloorHatchLip(Transform parent, float c, float h, float outer,
+            float thickness, float trimCover, float lipWidth)
+        {
+            float mouthX = Mathf.Sqrt(Mathf.Max(0.0001f, (outer * outer) - (h * h)));
+            float slotLength = Mathf.Max(0.01f, outer - c);
+            int slotSeg = Mathf.Clamp(Mathf.CeilToInt(slotLength / 0.10f), 2, 20);
+            int headSeg = Mathf.Clamp(Mathf.CeilToInt((Mathf.PI * h) / 0.10f), 8, 40);
+
+            var points = new List<Vector2>(slotSeg * 2 + headSeg + 2);
+            var inward = new List<Vector2>(points.Capacity);
+
+            for (int i = 0; i <= slotSeg; i++)
+            {
+                points.Add(new Vector2(Mathf.Lerp(mouthX, c, i / (float)slotSeg), -h));
+                inward.Add(new Vector2(0f, 1f));
+            }
+
+            for (int i = 1; i <= headSeg; i++)
+            {
+                float a = (-0.5f * Mathf.PI) - (Mathf.PI * (i / (float)headSeg));
+                float ca = Mathf.Cos(a);
+                float sa = Mathf.Sin(a);
+                points.Add(new Vector2(c + (ca * h), sa * h));
+                inward.Add(new Vector2(-ca, -sa));
+            }
+
+            for (int i = 1; i <= slotSeg; i++)
+            {
+                points.Add(new Vector2(Mathf.Lerp(c, mouthX, i / (float)slotSeg), h));
+                inward.Add(new Vector2(0f, -1f));
+            }
+
+            var lip = new GameObject("FloorHatchLip");
+            lip.transform.SetParent(parent, false);
+
+            for (int i = 0; i < points.Count - 1; i++)
+            {
+                Vector2 p0 = points[i];
+                Vector2 p1 = points[i + 1];
+                Vector2 segment = p1 - p0;
+                float length = segment.magnitude;
+                if (length < 1e-5f)
+                {
+                    continue;
+                }
+
+                Vector2 tangent = segment / length;
+                Vector2 outward = -(inward[i] + inward[i + 1]).normalized;
+                Vector2 mid = (p0 + p1) * 0.5f;
+                Vector2 offset = mid + (outward * (trimCover + (lipWidth * 0.5f)));
+
+                var go = new GameObject("FloorLip");
+                go.transform.SetParent(lip.transform, false);
+                go.transform.localPosition = new Vector3(offset.x, -thickness * 0.5f, offset.y);
+                go.transform.localRotation = Quaternion.LookRotation(
+                    new Vector3(-tangent.x, 0f, -tangent.y), Vector3.up);
+
+                var box = go.AddComponent<BoxCollider>();
+                // 17 mm over each end: adjacent lip boxes meet on a chord, and
+                // without the overlap their outer corners leave a ~2 cm radial
+                // sliver at every seam.
+                box.size = new Vector3(lipWidth, thickness, length + 0.034f);
+            }
+        }
+
+        /// <summary>
+        /// Signed distance from a point to the keyhole cut: positive on the deck,
+        /// negative inside the opening (local +X is the hatch).
+        /// </summary>
+        private static float FloorCutDistance(float x, float z, float center, float hole)
+        {
+            float dx = x - center;
+            float head = Mathf.Sqrt((dx * dx) + (z * z)) - hole;
+            float slot = Mathf.Max(center - x, Mathf.Abs(z) - hole);
+            return Mathf.Min(head, slot);
+        }
+
+        /// <summary>
         /// Build the part visual for ready metrics. Original materials are
         /// captured; the ghost overlay is painted separately (SetMaterial).
         /// withCollider: placed parts get a collider marked with VesselPartCollider
@@ -1056,7 +1531,7 @@ namespace Galilego.Building
             Material tankSide, Material tankCap, Material separatorMaterial, Transform parent,
             bool withCollider = true, bool hullRingSealed = false,
             float hullRingWindowShare = HullRingWindowShareDefault,
-            float shelfArc = 0f, float shelfDepth = 0f)
+            float shelfArc = 0f, float shelfDepth = 0f, float floorHole = 0f)
         {
             var root = new GameObject(DisplayName(kind, engine != null ? engine.Spec : null));
             root.transform.SetParent(parent, false);
@@ -1130,6 +1605,20 @@ namespace Galilego.Building
                     shelf.Thickness = metrics.Height > 0.005f ? metrics.Height : ShelfThickness;
                     ApplyShelfMaterials(shelf, tankCap != null ? tankCap : tankSide, tankSide);
                     shelf.Rebuild();
+                    break;
+                }
+
+                case PartKind.Floor:
+                {
+                    EnsureFloorMaterials();
+                    float wall = Mathf.Clamp(metrics.Radius, 0.15f, HullRingMaxRadius);
+                    float hole = floorHole > 0f ? floorHole : FloorDefaultHole;
+                    var floor = root.AddComponent<ProceduralFloor>();
+                    floor.Radius = wall;
+                    floor.HoleRadius = ClampFloorHole(wall, hole);
+                    floor.Thickness = metrics.Height > 0.005f ? metrics.Height : FloorThickness;
+                    ApplyFloorMaterials(floor, tankCap != null ? tankCap : tankSide, tankSide);
+                    floor.Rebuild();
                     break;
                 }
 
@@ -1222,6 +1711,16 @@ namespace Galilego.Building
                         // segment gives the player an exact flat walking surface
                         // and leaves the central hole open.
                         BuildShelfColliders(root.transform, shelf);
+                    }
+                }
+                else if (kind == PartKind.Floor)
+                {
+                    ProceduralFloor floor = root.GetComponent<ProceduralFloor>();
+                    if (floor != null)
+                    {
+                        // Polar cells, each a flat box; cells touching the keyhole
+                        // are omitted so the hatch stays walk-through.
+                        BuildFloorColliders(root.transform, floor);
                     }
                 }
                 else if (kind == PartKind.Capsule)

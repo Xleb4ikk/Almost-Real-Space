@@ -470,6 +470,11 @@ namespace Galilego.Building
                 return RayShelf(part, rayOrigin, rayDirection, out distance);
             }
 
+            if (part.Kind == PartKind.Floor)
+            {
+                return RayFloor(part, rayOrigin, rayDirection, out distance);
+            }
+
             return RayFrustum(rayOrigin, rayDirection, baseCenter,
                 part.Metrics.Radius, part.Metrics.TopRadius, part.Metrics.Height, out distance);
         }
@@ -522,6 +527,69 @@ namespace Galilego.Building
                 {
                     best = t;
                 }
+            }
+
+            if (best == float.MaxValue)
+            {
+                return false;
+            }
+
+            distance = best;
+            return true;
+        }
+
+        /// <summary>
+        /// Ray against the M-07 floor: the top or bottom plane of the disc, with
+        /// the keyhole hatch removed. Without the cut test a floor would be a
+        /// solid lid and would hide everything below it from the aim.
+        /// </summary>
+        private static bool RayFloor(PlacedPart part, Vector3 rayOrigin, Vector3 rayDirection,
+            out float distance)
+        {
+            distance = 0f;
+            if (part.Metrics.Radius <= 0.05f)
+            {
+                return false;
+            }
+
+            float top = part.Pivot.y;
+            float bottom = top - part.Metrics.Height;
+            float radius = part.Metrics.Radius;
+            float hole = Mathf.Max(0.01f, part.FloorHole);
+            float center = Mathf.Max(0.02f, radius - (FloorMesh.SlotReach * hole));
+            float best = float.MaxValue;
+
+            for (int plane = 0; plane < 2; plane++)
+            {
+                float y = plane == 0 ? top : bottom;
+                if (Mathf.Abs(rayDirection.y) < 1e-6f)
+                {
+                    continue;
+                }
+
+                float t = (y - rayOrigin.y) / rayDirection.y;
+                if (t < 1e-4f || t >= best)
+                {
+                    continue;
+                }
+
+                Vector3 p = rayOrigin + (rayDirection * t);
+                Vector3 local = Quaternion.Inverse(part.Rotation) * (p - part.Pivot);
+                float r = Mathf.Sqrt((local.x * local.x) + (local.z * local.z));
+                if (r > radius)
+                {
+                    continue;
+                }
+
+                bool inSlot = local.x >= center && Mathf.Abs(local.z) <= hole;
+                float dx = local.x - center;
+                bool inHead = ((dx * dx) + (local.z * local.z)) <= (hole * hole);
+                if (inSlot || inHead)
+                {
+                    continue;
+                }
+
+                best = t;
             }
 
             if (best == float.MaxValue)
@@ -824,17 +892,28 @@ namespace Galilego.Building
             {
                 PlacedPart p = parts[i];
                 bool shelf = p.Kind == PartKind.Shelf;
+                bool floor = p.Kind == PartKind.Floor;
+                bool flat = shelf || floor;
                 bool box = p.Kind == PartKind.RcsBlock;
                 Vector3 center = p.Pivot + p.Rotation
                     * (new Vector3(0f, p.Metrics.Center, 0f) + p.PhysicsCenterLocal);
                 float centerY = center.y - bottom.y;
                 float bottomY = p.Pivot.y + p.Metrics.Bottom - bottom.y;
-                bool frustum = !box && !shelf && p.Metrics.TopRadius > 0.01f
+                bool frustum = !box && !flat && p.Metrics.TopRadius > 0.01f
                     && Mathf.Abs(p.Metrics.TopRadius - p.Metrics.Radius) > 1e-3f;
 
                 PartShape shape;
                 Vector3 dimensions;
-                if (shelf)
+                if (floor)
+                {
+                    // A full disc with a hatch: the inertia is a cylinder of the
+                    // bore radius. The contact zone builds no collider (InertiaOnly),
+                    // because a solid disc would seal the hatch and the bore.
+                    shape = PartShape.Cylinder;
+                    dimensions = new Vector3(Mathf.Max(0.1f, p.Metrics.Radius),
+                        p.Metrics.Height, 0f);
+                }
+                else if (shelf)
                 {
                     // The deck is a flat sector. Its inertia is carried by a box
                     // of the sector's bounds (a cylinder for a complete ring); the
@@ -880,9 +959,9 @@ namespace Galilego.Building
                     ParentIndex = p.ParentIndex,
                     JointAnchor = new Vector3(0f, bottomY - centerY, 0f),
                     EngineOffset = new Vector3(0f, bottomY - centerY, 0f),
-                    PlayerPassthrough = p.Kind == PartKind.Capsule || PartCatalog.IsHullRing(p.Kind) || shelf,
+                    PlayerPassthrough = p.Kind == PartKind.Capsule || PartCatalog.IsHullRing(p.Kind) || flat,
                     IsCrewCapsule = p.Kind == PartKind.Capsule,
-                    InertiaOnly = shelf,
+                    InertiaOnly = flat,
                 };
             }
 

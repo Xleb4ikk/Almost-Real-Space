@@ -34,7 +34,14 @@ namespace Galilego.Building
         /// bore radius and can span from a short work ledge to a complete deck
         /// ring with a central service hole.
         /// </summary>
-        Shelf = 8
+        Shelf = 8,
+
+        /// <summary>
+        /// M-07 floor plate: a circular deck that fills the hull ring's bore, with
+        /// a keyhole hatch at the wall. The hatch rotates around the ring (where
+        /// the player aims) and its round head is sized by the vertical drag.
+        /// </summary>
+        Floor = 9
     }
 
     /// <summary>
@@ -256,6 +263,15 @@ namespace Galilego.Building
         /// the same angle; this field is what saves/history use.
         /// </summary>
         public float ShelfAngle;
+
+        /// <summary>Floor only: radius of the round head of the keyhole hatch, m.</summary>
+        public float FloorHole;
+
+        /// <summary>
+        /// Floor only: angle of the hatch centre in the site frame, radians. The
+        /// part rotation carries the same angle; this field is what saves/history use.
+        /// </summary>
+        public float FloorAngle;
 
         /// <summary>Something already sits on the top node.</summary>
         public bool TopOccupied;
