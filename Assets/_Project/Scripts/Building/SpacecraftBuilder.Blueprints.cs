@@ -89,6 +89,8 @@ namespace Galilego.Building
                     ShelfArc = p.ShelfArc,
                     ShelfDepth = p.ShelfDepth,
                     ShelfAngle = p.ShelfAngle,
+                    FloorHole = p.FloorHole,
+                    FloorAngle = p.FloorAngle,
                     TopOccupied = p.TopOccupied,
                     BottomOccupied = p.BottomOccupied,
                     EngineId = p.EngineSpec != null ? p.EngineSpec.Id : null,
@@ -162,11 +164,13 @@ namespace Galilego.Building
                 float shelfArc = kind == PartKind.Shelf ? Mathf.Max(0f, d.ShelfArc) : 0f;
                 float shelfDepth = kind == PartKind.Shelf ? Mathf.Max(0f, d.ShelfDepth) : 0f;
                 float shelfAngle = kind == PartKind.Shelf ? d.ShelfAngle : 0f;
+                float floorHole = kind == PartKind.Floor ? d.FloorHole : 0f;
+                float floorAngle = kind == PartKind.Floor ? d.FloorAngle : 0f;
 
                 PlacedPart part = AddPart(
                     kind, metrics, new Vector3(d.Px, d.Py, d.Pz), parent, d.ParentOnTop,
                     engine, rotation, d.Radial, Mathf.Max(0, d.Group), d.Sealed, windowShare,
-                    shelfArc, shelfDepth, shelfAngle);
+                    shelfArc, shelfDepth, shelfAngle, floorHole, floorAngle);
 
                 if (part == null)
                 {
@@ -237,7 +241,7 @@ namespace Galilego.Building
                 return false;
             }
 
-            if (d.Kind < (int)PartKind.Engine || d.Kind > (int)PartKind.Shelf)
+            if (d.Kind < (int)PartKind.Engine || d.Kind > (int)PartKind.Floor)
             {
                 return false;
             }
@@ -250,6 +254,7 @@ namespace Galilego.Building
                 && IsFinite(d.Center) && IsFinite(d.Bottom) && IsFinite(d.Top)
                 && IsFinite(d.MassKg) && IsFinite(d.JointStrengthN) && IsFinite(d.BreakTorqueNm)
                 && IsFinite(d.DryMassKg) && IsFinite(d.PropellantMassKg) && IsFinite(d.VolumeM3)
+                && IsFinite(d.FloorHole) && IsFinite(d.FloorAngle)
                 && d.Radius >= MinPartExtent && d.Radius <= MaxPartExtent
                 && d.Height >= MinPartExtent && d.Height <= MaxPartExtent
                 && d.TopRadius >= 0f && d.TopRadius <= MaxPartExtent
