@@ -230,7 +230,8 @@ namespace Galilego.Building
             for (int i = 0; i < parts.Count; i++)
             {
                 PlacedPart p = parts[i];
-                if (i == best || p.Radial || PartCatalog.IsHullRing(p.Kind) || p.Kind == PartKind.Shelf)
+                if (i == best || p.Radial || PartCatalog.IsHullRing(p.Kind)
+                    || p.Kind == PartKind.Shelf || p.Kind == PartKind.Floor)
                 {
                     continue;
                 }
@@ -395,14 +396,28 @@ namespace Galilego.Building
 
         // ─── Validation ─────────────────────────────────────────────────────
 
-        /// <summary>No other shelf on the same ring overlaps this sector at this height.</summary>
+        /// <summary>
+        /// No other shelf on the same ring overlaps this sector at this height,
+        /// and no floor plate already seals this level.
+        /// </summary>
         private bool ShelfSpotFree(ShelfMount mount, float arc, float depth)
         {
             float half = Mathf.Clamp(arc / (2f * Mathf.Max(0.05f, mount.InnerRadius)), 0f, Mathf.PI);
             for (int i = 0; i < parts.Count; i++)
             {
                 PlacedPart p = parts[i];
-                if (p.Kind != PartKind.Shelf || p.ParentIndex != mount.RingIndex)
+                if (p.ParentIndex != mount.RingIndex)
+                {
+                    continue;
+                }
+
+                if (p.Kind == PartKind.Floor
+                    && Mathf.Abs(p.Pivot.y - mount.Pivot.y) < 0.30f)
+                {
+                    return false;
+                }
+
+                if (p.Kind != PartKind.Shelf)
                 {
                     continue;
                 }

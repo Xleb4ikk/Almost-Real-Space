@@ -440,7 +440,8 @@ namespace Galilego.Building
         /// </summary>
         private void SyncDragLook()
         {
-            bool dragging = hullRingAim != null || hullRingGlassAim != null || shelfAim != null;
+            bool dragging = hullRingAim != null || hullRingGlassAim != null
+                || shelfAim != null || floorAim != null;
             FirstPersonCamera.SetLookHold(ref lookHeld, dragging, "SpacecraftBuilder");
         }
 
@@ -483,6 +484,7 @@ namespace Galilego.Building
             if (PhysicsOn)
             {
                 CancelShelfAim();
+                CancelFloorAim();
                 CancelHullRingAim();
                 UpdateStaging();
                 UpdateFairingJettison();
@@ -492,8 +494,10 @@ namespace Galilego.Building
             if (UiOpen)
             {
                 CancelShelfAim();
+                CancelFloorAim();
                 CancelHullRingAim();
                 HideShelfGhost();
+                HideFloorGhost();
                 feedback.Hide();
             }
 
@@ -506,6 +510,7 @@ namespace Galilego.Building
             {
                 CancelHullRingAim();
                 CancelShelfAim();
+                CancelFloorAim();
                 if (fairingBuild != null)
                 {
                     // Editing a shell: Alt is "remove the last section", the red part
@@ -528,7 +533,7 @@ namespace Galilego.Building
                 // aiming straight into the glazing turns the pane into a slider.
                 if (!UiOpen && !HasSelection
                     && fairingBuild == null && hullRingAim == null && hullRingGlassAim == null
-                    && shelfAim == null)
+                    && shelfAim == null && floorAim == null)
                 {
                     hullRingSealTarget = FindAimedHullRingIndex(out hullRingAimOnGlass);
                 }
@@ -540,7 +545,12 @@ namespace Galilego.Building
                 // the stars and the atmosphere behind it. The ring height aim is a
                 // drag in progress: it keeps following the aim even if the player
                 // drifts away from the pad.
-                if (shelfAim != null)
+                if (floorAim != null)
+                {
+                    SetHullRingGlassHighlight(-1);
+                    UpdateFloorAim();
+                }
+                else if (shelfAim != null)
                 {
                     SetHullRingGlassHighlight(-1);
                     UpdateShelfAim();
@@ -605,7 +615,8 @@ namespace Galilego.Building
                         }
                     }
                 }
-                else if (ghostVisible && (ghostValid || SelectedPreset.Kind == PartKind.Shelf)
+                else if (ghostVisible && (ghostValid || SelectedPreset.Kind == PartKind.Shelf
+                    || SelectedPreset.Kind == PartKind.Floor)
                     && PlayerInput.Down(GameAction.BuildPlace))
                 {
                     PlaceGhostedPart();
@@ -1680,6 +1691,15 @@ namespace Galilego.Building
                         Radius = PartCatalog.ShelfDefaultRadius,
                         Height = PartCatalog.ShelfThickness,
                     };
+                case PartKind.Floor:
+                    // The host ring supplies the bore radius; the aim supplies the
+                    // hatch angle and height. The hatch radius is adjusted live.
+                    return new PartPreset
+                    {
+                        Kind = kind,
+                        Radius = PartCatalog.FloorDefaultRadius,
+                        Height = PartCatalog.FloorThickness,
+                    };
                 default:
                     PartCatalog.EngineTemplate engine = DefaultEngine;
                     return new PartPreset
@@ -1724,6 +1744,14 @@ namespace Galilego.Building
                     PartCatalog.ShelfDefaultDepth);
             }
 
+            if (preset.Kind == PartKind.Floor)
+            {
+                // The floor takes its radius from the aimed ring. Until it is
+                // aimed, the card/preview shows the default full disc.
+                return PartCatalog.MeasureFloor(
+                    PartCatalog.FloorDefaultRadius, PartCatalog.FloorDefaultHole);
+            }
+
             return PartCatalog.Measure(preset.Kind, preset.Radius, 0f, DefaultEngine);
         }
 
@@ -1745,7 +1773,8 @@ namespace Galilego.Building
             Quaternion rotation = default, bool radial = false, int group = 0,
             bool hullRingSealed = false,
             float hullRingWindowShare = PartCatalog.HullRingWindowShareDefault,
-            float shelfArc = 0f, float shelfDepth = 0f, float shelfAngle = 0f)
+            float shelfArc = 0f, float shelfDepth = 0f, float shelfAngle = 0f,
+            float floorHole = 0f, float floorAngle = 0f)
         {
             PartCatalog.EngineTemplate visualEngine = kind == PartKind.Engine
                 ? (engineTemplate != null ? engineTemplate : DefaultEngine)
@@ -1767,6 +1796,19 @@ namespace Galilego.Building
                 shelfDepth = Mathf.Clamp(shelfDepth, PartCatalog.ShelfMinDepth(metrics.Radius),
                     PartCatalog.ShelfMaxDepth(metrics.Radius));
             }
+            else if (kind == PartKind.Floor)
+            {
+                // The floor's local +X is the keyhole: the disc itself is rotation
+                // symmetric, so the live wheel drag turns the whole part. The mesh
+                // is rebuilt only when the hatch radius changes.
+                if (floorHole <= 0f)
+                {
+                    floorHole = PartCatalog.FloorDefaultHole;
+                }
+
+                floorHole = PartCatalog.ClampFloorHole(metrics.Radius, floorHole);
+                rotation = Quaternion.Euler(0f, -floorAngle * Mathf.Rad2Deg, 0f);
+            }
 
             var part = new PlacedPart
             {
@@ -1782,24 +1824,29 @@ namespace Galilego.Building
                 Rotation = rotation,
                 Radial = radial,
                 Group = group,
-                PhysicsCenterLocal = kind == PartKind.Shelf
+                PhysicsCenterLocal = kind == PartKind.Floor
                     ? new Vector3(
-                        PartCatalog.ShelfMeshCenterRadius(metrics.Radius, shelfDepth, shelfArc), 0f, 0f)
-                    : radial
-                        ? new Vector3(0f, 0f, RcsBlockPlacement.BodyCenterOutward)
-                        : Vector3.zero,
+                        PartCatalog.FloorMeshCenterRadius(metrics.Radius, floorHole), 0f, 0f)
+                    : kind == PartKind.Shelf
+                        ? new Vector3(
+                            PartCatalog.ShelfMeshCenterRadius(metrics.Radius, shelfDepth, shelfArc), 0f, 0f)
+                        : radial
+                            ? new Vector3(0f, 0f, RcsBlockPlacement.BodyCenterOutward)
+                            : Vector3.zero,
                 EngineSpec = visualEngine != null ? visualEngine.Spec : null,
                 Sealed = PartCatalog.IsHullRing(kind) && hullRingSealed,
                 WindowShare = kind == PartKind.HullRingWindow ? hullRingWindowShare : 0f,
                 ShelfArc = kind == PartKind.Shelf ? shelfArc : 0f,
                 ShelfDepth = kind == PartKind.Shelf ? shelfDepth : 0f,
                 ShelfAngle = kind == PartKind.Shelf ? shelfAngle : 0f,
+                FloorHole = kind == PartKind.Floor ? floorHole : 0f,
+                FloorAngle = kind == PartKind.Floor ? floorAngle : 0f,
             };
 
             part.Visual = PartCatalog.CreateVisual(
                 kind, metrics, visualEngine, TankSideMaterial, TankCapMaterial, SeparatorMaterial,
                 ShipTransform, hullRingSealed: part.Sealed, hullRingWindowShare: part.WindowShare,
-                shelfArc: part.ShelfArc, shelfDepth: part.ShelfDepth);
+                shelfArc: part.ShelfArc, shelfDepth: part.ShelfDepth, floorHole: part.FloorHole);
 
             parts.Add(part);
 
@@ -1847,6 +1894,13 @@ namespace Galilego.Building
                 return;
             }
 
+            if (floorAim != null)
+            {
+                // Ctrl+Z during the floor drag cancels the drag, not the floor.
+                CancelFloorAim();
+                return;
+            }
+
             if (parts.Count == 0)
             {
                 return;
@@ -1887,14 +1941,15 @@ namespace Galilego.Building
 
             PlacedPart part = parts[index];
 
-            // Interior shelves belong to their ring: removing the ring removes
-            // them too. Removing the ring alone would leave a floating ledge in
-            // the air (children become roots).
+            // Interior shelves and floors belong to their ring: removing the ring
+            // removes them too. Removing the ring alone would leave a floating
+            // ledge or a sealed deck in the air (children become roots).
             if (PartCatalog.IsHullRing(part.Kind))
             {
                 for (int i = parts.Count - 1; i >= 0; i--)
                 {
-                    if (i != index && parts[i].ParentIndex == index && parts[i].Kind == PartKind.Shelf)
+                    if (i != index && parts[i].ParentIndex == index
+                        && (parts[i].Kind == PartKind.Shelf || parts[i].Kind == PartKind.Floor))
                     {
                         RemoveAt(i);
                         if (i < index)
@@ -1917,6 +1972,11 @@ namespace Galilego.Building
             if (shelfAim != null && (shelfAim.HostIndex == index || shelfAim.HostIndex >= parts.Count))
             {
                 CancelShelfAim();
+            }
+
+            if (floorAim != null && (floorAim.HostIndex == index || floorAim.HostIndex >= parts.Count))
+            {
+                CancelFloorAim();
             }
 
             if (hullRingAim != null && hullRingAim.HostIndex == index)
@@ -1947,7 +2007,10 @@ namespace Galilego.Building
                 parts[i] = child;
             }
 
-            if (part.ParentIndex >= 0 && part.ParentIndex < parts.Count)
+            // A radial part (shelf, floor, RCS block) is not a stack node: it marked
+            // its own nodes occupied, but it never took the host's top/bottom node.
+            // Clearing the host here would free a node that another stack part owns.
+            if (!part.Radial && part.ParentIndex >= 0 && part.ParentIndex < parts.Count)
             {
                 PlacedPart parent = parts[part.ParentIndex];
                 if (part.BottomOccupied)
@@ -2105,6 +2168,7 @@ namespace Galilego.Building
             HideFairingSectionGhost();
             CancelHullRingAim();
             CancelShelfAim();
+            CancelFloorAim();
         }
 
         /// <summary>
@@ -2159,6 +2223,7 @@ namespace Galilego.Building
                     marker.VisualCovered = !enabled
                         && part.Kind != PartKind.Capsule
                         && part.Kind != PartKind.Shelf
+                        && part.Kind != PartKind.Floor
                         && !PartCatalog.IsHullRing(part.Kind);
                 }
 
@@ -2229,6 +2294,11 @@ namespace Galilego.Building
                 HideShelfGhost();
             }
 
+            if (SelectedPreset.Kind != PartKind.Floor)
+            {
+                HideFloorGhost();
+            }
+
             if (!HasSelection)
             {
                 // Empty hand: RMB on a fairing still continues it.
@@ -2251,6 +2321,12 @@ namespace Galilego.Building
             if (SelectedPreset.Kind == PartKind.Shelf)
             {
                 UpdateShelfPlacement();
+                return;
+            }
+
+            if (SelectedPreset.Kind == PartKind.Floor)
+            {
+                UpdateFloorPlacement();
                 return;
             }
 
@@ -2918,6 +2994,12 @@ namespace Galilego.Building
             if (SelectedPreset.Kind == PartKind.Shelf)
             {
                 BeginShelfAim();
+                return;
+            }
+
+            if (SelectedPreset.Kind == PartKind.Floor)
+            {
+                BeginFloorAim();
                 return;
             }
 
