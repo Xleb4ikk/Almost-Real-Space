@@ -20,6 +20,7 @@ namespace Galilego.Building
         private static Texture2D hullRing;
         private static Texture2D hullRingWindow;
         private static Texture2D shelf;
+        private static Texture2D floor;
 
         private static readonly System.Collections.Generic.Dictionary<string, Texture2D> overrides =
             new System.Collections.Generic.Dictionary<string, Texture2D>();
@@ -81,6 +82,13 @@ namespace Galilego.Building
                     }
 
                     return shelf;
+                case PartKind.Floor:
+                    if (floor == null)
+                    {
+                        floor = DrawFloor();
+                    }
+
+                    return floor;
                 default:
                     if (tank == null)
                     {
@@ -293,6 +301,129 @@ namespace Galilego.Building
                 int hx = cx + Mathf.RoundToInt(Mathf.Cos(a) * inner);
                 int hy = cy + Mathf.RoundToInt(Mathf.Sin(a) * inner);
                 Set(pixels, hx, hy, new Color(0.11f, 0.12f, 0.14f, 0.85f));
+            }
+
+            return Finish(pixels);
+        }
+
+        // ─── M-07 floor: a circular deck with a keyhole hatch at the top ─────
+
+        private static Texture2D DrawFloor()
+        {
+            var pixels = NewCanvas(new Color(0f, 0f, 0f, 0f));
+            const int cx = Size / 2;
+            const int cy = Size / 2;
+            const float outer = 38f;
+            const float hole = 8f;
+            const float center = outer - (1.15f * hole);
+            const int bolts = 10;
+
+            for (int y = 0; y < Size; y++)
+            {
+                for (int x = 0; x < Size; x++)
+                {
+                    float dx = x - cx;
+                    float dy = y - cy;
+                    float r = Mathf.Sqrt((dx * dx) + (dy * dy));
+                    if (r > outer)
+                    {
+                        continue;
+                    }
+
+                    // Local hatch coordinates: +u points at the wall (up).
+                    float u = -dy;
+                    float v = dx;
+                    float hx = u - center;
+                    bool inSlot = u >= center && Mathf.Abs(v) <= hole;
+                    bool inHead = ((hx * hx) + (v * v)) <= (hole * hole);
+                    if (inSlot || inHead)
+                    {
+                        continue;
+                    }
+
+                    bool nearCut = false;
+                    float hm = hole + 1.8f;
+                    float cm = center - 1.0f;
+                    if (u >= cm && Mathf.Abs(v) <= hm)
+                    {
+                        nearCut = true;
+                    }
+
+                    float hxm = u - center;
+                    if (((hxm * hxm) + (v * v)) <= (hm * hm))
+                    {
+                        nearCut = true;
+                    }
+
+                    // Satin deck, a little brighter toward the rim.
+                    float t = r / outer;
+                    float shade = 0.56f + (0.16f * t);
+                    var color = new Color(0.70f * shade, 0.71f * shade, 0.72f * shade);
+
+                    // Fine coin grip: staggered dots, low contrast.
+                    float rowF = (dy + 48f) * 0.42f;
+                    int row = Mathf.FloorToInt(rowF);
+                    float du = Mathf.Repeat(((dx + 48f) * 0.42f) + (((row & 1) == 1) ? 0.5f : 0f), 1f) - 0.5f;
+                    float dv = Mathf.Repeat(rowF, 1f) - 0.5f;
+                    float dot = 1f - Mathf.Clamp01(Mathf.Sqrt((du * du) + (dv * dv)) * 4.2f);
+                    color += new Color(0.025f, 0.026f, 0.027f) * (dot * dot);
+
+                    // Dark trim at the rim, with bright bolt heads.
+                    if (r > outer - 3.4f)
+                    {
+                        color = new Color(0.17f, 0.18f, 0.20f);
+                    }
+                    else if (r > outer - 4.4f)
+                    {
+                        color = new Color(0.82f, 0.84f, 0.87f);
+                    }
+
+                    // Painted band outside the hatch trim.
+                    if (nearCut)
+                    {
+                        color = new Color(0.74f, 0.42f, 0.055f);
+                    }
+
+                    for (int b = 0; b < bolts; b++)
+                    {
+                        float a = (Mathf.PI * 2f * b / bolts) + 0.16f;
+                        float bx = cx + (Mathf.Cos(a) * (outer - 4.6f));
+                        float by = cy + (Mathf.Sin(a) * (outer - 4.6f));
+                        float bd = Mathf.Sqrt(((x - bx) * (x - bx)) + ((y - by) * (y - by)));
+                        if (bd < 1.7f)
+                        {
+                            color = new Color(0.88f, 0.89f, 0.91f);
+                        }
+                    }
+
+                    Set(pixels, x, y, color);
+                }
+            }
+
+            // Dark edge around the whole plate, then a bright top-left highlight.
+            for (int angle = 0; angle < 360; angle++)
+            {
+                float a = angle * Mathf.Deg2Rad;
+                int ox = cx + Mathf.RoundToInt(Mathf.Cos(a) * outer);
+                int oy = cy + Mathf.RoundToInt(Mathf.Sin(a) * outer);
+                Set(pixels, ox, oy, new Color(0.12f, 0.13f, 0.15f));
+            }
+
+            // The hatch edge itself: a dark cut line so the keyhole reads.
+            for (int angle = -90; angle <= 270; angle++)
+            {
+                float a = angle * Mathf.Deg2Rad;
+                int hx = cx + Mathf.RoundToInt(Mathf.Cos(a) * hole);
+                int hy = cy - Mathf.RoundToInt((center + (Mathf.Sin(a) * hole)));
+                Set(pixels, hx, hy, new Color(0.10f, 0.11f, 0.13f));
+            }
+
+            int mouth = Mathf.RoundToInt(Mathf.Sqrt((outer * outer) - (hole * hole)));
+            for (int i = 0; i <= Mathf.RoundToInt(mouth - center); i++)
+            {
+                int y = cy - Mathf.RoundToInt(center + i);
+                Set(pixels, cx - Mathf.RoundToInt(hole), y, new Color(0.10f, 0.11f, 0.13f));
+                Set(pixels, cx + Mathf.RoundToInt(hole), y, new Color(0.10f, 0.11f, 0.13f));
             }
 
             return Finish(pixels);

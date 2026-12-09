@@ -64,6 +64,8 @@ namespace Galilego.Building
         private float spin;
         private float nextRender;
         private Light keyLight;
+        private Material maskMaterial;
+        private Color32[] pxMask;
         private VolumeProfile previewProfile;
         private bool iconsReady;
         private Texture2D floorTexture;
@@ -140,7 +142,7 @@ namespace Galilego.Building
             if (visual != null && visual.Root != null && Time.unscaledTime >= nextRender)
             {
                 nextRender = Time.unscaledTime + RenderInterval;
-                RenderKeyed(ref live, "PartPreview");
+                RenderKeyed(ref live, "PartPreview", true, visual.Root);
             }
         }
 
@@ -224,6 +226,11 @@ namespace Galilego.Building
                 PartCatalog.MeasureShelf(
                     PartCatalog.ShelfDefaultRadius, PartCatalog.ShelfDefaultArc,
                     PartCatalog.ShelfDefaultDepth), null);
+
+            // M-07 floor: the default full disc with a Ø 0.72 m keyhole hatch.
+            AddIconJob(PartKind.Floor, null,
+                PartCatalog.MeasureFloor(
+                    PartCatalog.FloorDefaultRadius, PartCatalog.FloorDefaultHole), null);
         }
 
         /// <summary>
@@ -311,7 +318,8 @@ namespace Galilego.Building
             float previousFar = camera.farClipPlane;
             Vector3 previousFloor = floor != null ? floor.transform.localScale : Vector3.one;
 
-            float iconMargin = kind == PartKind.Shelf ? IconMargin * 1.16f : IconMargin;
+            float iconMargin = kind == PartKind.Shelf ? IconMargin * 1.16f
+                : kind == PartKind.Floor ? IconMargin * 1.20f : IconMargin;
             Frame(iconHeight, iconRadius, ViewDirection(kind), iconMargin, onGrid);
 
             // The icon is shot in the same studio as the live frame: without its own
@@ -319,7 +327,7 @@ namespace Galilego.Building
             BuildStudioLights(Mathf.Max(iconHeight, iconRadius * 2f), kind);
 
             Texture2D texture = null;
-            RenderKeyed(ref texture, "PartIcon_" + kind, onGrid);
+            RenderKeyed(ref texture, "PartIcon_" + kind, onGrid, probe.Root);
             if (texture != null)
             {
                 texture.name = "PartIcon_" + kind;
@@ -369,6 +377,13 @@ namespace Galilego.Building
             spinner = null;
             camera = null;
             keyLight = null;
+            pxMask = null;
+            if (maskMaterial != null)
+            {
+                Object.Destroy(maskMaterial);
+                maskMaterial = null;
+            }
+
             studioLights.Clear();
 
             if (target != null)
@@ -491,6 +506,7 @@ namespace Galilego.Building
             BuildStudioProbe();
 
             keyLight = FindKeyLight();
+            maskMaterial = CreateMaskMaterial();
             KeepHidden();
 
             // Warm the pipeline before anyone can capture: HDRP builds the filtered
@@ -498,6 +514,98 @@ namespace Galilego.Building
             // before that falls back to the scene sky (dark or blown, by the hour).
             camera.Render();
             camera.Render();
+        }
+
+        /// <summary>
+        /// The silhouette material: one unlit white surface for every submesh. The
+        /// coverage pass renders the part alone with it, so a white or light deck
+        /// still gives a full silhouette; the shaded colour pass cannot be used for
+        /// that (there a bright part is almost as white as the backdrop).
+        /// </summary>
+        private static Material CreateMaskMaterial()
+        {
+            Shader shader = Shader.Find("HDRP/Unlit");
+            if (shader == null)
+            {
+                return null;
+            }
+
+            var material = new Material(shader)
+            {
+                name = "PartPreviewMask",
+                hideFlags = HideFlags.HideAndDontSave,
+                renderQueue = 2000,
+            };
+            material.SetColor("_UnlitColor", Color.white);
+            if (material.HasProperty("_EmissiveColor"))
+            {
+                material.SetColor("_EmissiveColor", Color.white);
+            }
+
+            if (material.HasProperty("_CullMode"))
+            {
+                material.SetFloat("_CullMode", 0f);
+            }
+
+            if (material.HasProperty("_CullModeForward"))
+            {
+                material.SetFloat("_CullModeForward", 0f);
+            }
+
+            material.SetFloat("_DoubleSidedEnable", 1f);
+            material.EnableKeyword("_DOUBLESIDED_ON");
+            material.SetShaderPassEnabled("ShadowCaster", false);
+            material.SetShaderPassEnabled("DepthOnly", false);
+            material.SetShaderPassEnabled("MOTIONVECTORS", false);
+            return material;
+        }
+
+        /// <summary>Render one view over a solid backdrop into the cached pixels.</summary>
+        private void RenderPass(ref Color32[] cache, Color background, bool showFloor)
+        {
+            if (floor != null)
+            {
+                floor.SetActive(showFloor);
+            }
+
+            SetBackdrop(background);
+            camera.Render();
+            ReadTarget(ref cache);
+        }
+
+        /// <summary>
+        /// The true silhouette of the part: every renderer is swapped to the unlit
+        /// white mask for one view (the floor is hidden). Materials are restored in
+        /// the same call, so the live preview never sees the mask.
+        /// </summary>
+        private void RenderMask(GameObject root)
+        {
+            if (root == null || maskMaterial == null)
+            {
+                pxMask = null;
+                return;
+            }
+
+            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
+            var previous = new Material[renderers.Length][];
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                previous[i] = renderers[i].sharedMaterials;
+                var slots = new Material[previous[i].Length];
+                for (int s = 0; s < slots.Length; s++)
+                {
+                    slots[s] = maskMaterial;
+                }
+
+                renderers[i].sharedMaterials = slots;
+            }
+
+            RenderPass(ref pxMask, Color.black, false);
+
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                renderers[i].sharedMaterials = previous[i];
+            }
         }
 
         /// <summary>Fixed exposure, a neutral highlight roll-off and no bloom: a stable studio frame at any time of day.</summary>
@@ -753,11 +861,11 @@ namespace Galilego.Building
             {
                 direction = (direction + (Vector3.up * 0.45f)).normalized;
             }
-            else if (kind == PartKind.Shelf)
+            else if (kind == PartKind.Shelf || kind == PartKind.Floor)
             {
-                // A flat interior deck: look down on it so the arc and the hole read,
+                // A flat interior deck: look down on it so the arc/hatch read,
                 // but keep a 3/4 side so the trim and the brackets show.
-                direction = (direction + (Vector3.up * 0.65f)).normalized;
+                direction = (direction + (Vector3.up * (kind == PartKind.Floor ? 0.85f : 0.65f))).normalized;
             }
 
             return direction;
@@ -806,7 +914,8 @@ namespace Galilego.Building
         /// grid, and the part itself stays opaque — no dark rectangle, no washed-out hotbar
         /// icon.
         /// </summary>
-        private void RenderKeyed(ref Texture2D dest, string name, bool withFloor = true)
+        private void RenderKeyed(ref Texture2D dest, string name, bool withFloor = true,
+            GameObject subject = null)
         {
             if (camera == null || target == null)
             {
@@ -853,32 +962,28 @@ namespace Galilego.Building
             // exposure land, and every pass read below is the real studio frame.
             camera.Render();
 
-            // Coverage pass: the part alone over white.
-            if (floor != null)
+            // Coverage: a true unlit silhouette when a subject root is known;
+            // otherwise the old white-background pass as the fallback. The mask
+            // replaces that pass, so the live preview keeps its three renders.
+            bool useMask = subject != null && maskMaterial != null;
+            if (useMask)
             {
-                floor.SetActive(false);
+                RenderMask(subject);
             }
-
-            SetBackdrop(Color.white);
-            camera.Render();
-            ReadTarget(ref pxWhite);
+            else
+            {
+                RenderPass(ref pxWhite, Color.white, false);
+            }
 
             // Colour pass: the frame as the card shows it.
-            if (floor != null)
-            {
-                floor.SetActive(withFloor);
-            }
-
-            SetBackdrop(Color.black);
-            camera.Render();
-            ReadTarget(ref pxFull);
+            RenderPass(ref pxFull, Color.black, withFloor);
 
             if (floor != null)
             {
                 floor.SetActive(true);
             }
 
-            PreviewStudio.Key(pxFull, pxWhite, ref pxOut);
+            PreviewStudio.Key(pxFull, useMask ? null : pxWhite, pxMask, ref pxOut);
 
             dest.SetPixelData(pxOut, 0);
             dest.Apply(false, false);
@@ -960,7 +1065,8 @@ namespace Galilego.Building
             spinner.localRotation = Quaternion.identity;
             StandOnGrid(visual.Root, true, out frameHeight, out frameRadius);
 
-            float previewMargin = kind == PartKind.Shelf ? FrameMargin * 1.10f : FrameMargin;
+            float previewMargin = kind == PartKind.Shelf ? FrameMargin * 1.10f
+                : kind == PartKind.Floor ? FrameMargin * 1.14f : FrameMargin;
             Frame(frameHeight, frameRadius, ViewDirection(kind), previewMargin);
             BuildStudioLights(Mathf.Max(frameHeight, frameRadius * 2f), kind);
 

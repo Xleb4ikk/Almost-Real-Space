@@ -99,10 +99,24 @@ namespace Galilego.Building
         /// </summary>
         internal static void Key(Color32[] full, Color32[] white, ref Color32[] output)
         {
+            Key(full, white, null, ref output);
+        }
+
+        /// <summary>
+        /// Key with an explicit silhouette. <paramref name="mask"/> is the unlit
+        /// white coverage of the subject over black: 255 inside, 0 outside, partial
+        /// on antialiased edges. It replaces the white-pass difference, which
+        /// under-reads a light or white subject and then the unpremultiply turns it
+        /// into a flat white blob.
+        /// </summary>
+        internal static void Key(Color32[] full, Color32[] white, Color32[] mask, ref Color32[] output)
+        {
             if (output == null || output.Length != full.Length)
             {
                 output = new Color32[full.Length];
             }
+
+            bool hasMask = mask != null && mask.Length == full.Length;
 
             // Brightness of the empty white backdrop as the camera really outputs it.
             float whiteRef = 0f;
@@ -119,7 +133,12 @@ namespace Galilego.Building
                 Color32 c = full[i];
                 float lum = Mathf.Max(c.r, Mathf.Max(c.g, c.b)) / 255f;
                 float cover = 0f;
-                if (matte)
+                if (hasMask)
+                {
+                    Color32 m = mask[i];
+                    cover = Mathf.Max(m.r, Mathf.Max(m.g, m.b)) / 255f;
+                }
+                else if (matte)
                 {
                     Color32 w = white[i];
                     float diff = ((w.r + w.g + w.b) - (c.r + c.g + c.b)) / 765f;
