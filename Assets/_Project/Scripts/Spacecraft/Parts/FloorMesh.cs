@@ -946,8 +946,16 @@ namespace Galilego.Spacecraft
                 }
 
                 Vector2 q = p + (left * 0.028f);
-                b.RoundHead(SubBolt, new Vector3(q.x, TrimHeight + 0.0012f, q.y), Vector3.up,
-                    0.0085f, 0.0042f);
+                // Countersunk, not a button head. Seen along the deck, a 3.3 mm
+                // proud head hides ~37 mm of the 50 mm crown behind it, so the rim
+                // reads as a dashed line that shimmers as the camera moves. A head
+                // 0.4 mm proud keeps the row visible from above and leaves the
+                // silhouette clean.
+                const float headHeight = 0.0016f;
+                const float headProud = 0.0004f;
+                b.RoundHead(SubBolt,
+                    new Vector3(q.x, TrimHeight - (headHeight * 0.5f) + headProud, q.y),
+                    Vector3.up, 0.0085f, headHeight);
             }
 
             // Coaming bolts: hex heads on the coaming's underside, along the cut.
