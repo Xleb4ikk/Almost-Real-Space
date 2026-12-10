@@ -670,12 +670,78 @@ namespace Galilego.Building
 
         private static Texture2D floorDeckTexture;
         private static Texture2D floorDeckNormal;
+        private static float[] floorTreadHeights;
+
+        /// <summary>Texture size of the deck tread (pixels per 0.55 m tile).</summary>
+        private const int FloorTreadSize = 1024;
+
+        /// <summary>Lugs per tile along one axis: 12 over 0.55 m is a 46 mm pitch, like a real tread plate.</summary>
+        private const int FloorTreadCells = 12;
 
         /// <summary>
-        /// Satin aluminium with a fine coin-grip pattern: a staggered field of
-        /// shallow round pressed discs, not the shelf's large diamond tread. The
-        /// tile is 0.55 m and the UVs are planar, so the pattern keeps its real
-        /// size on a 3 m and on a 10 m deck and never stretches around the hatch.
+        /// Height of one tread-plate lug field at tile coordinates (0…1), 0…1.
+        /// A square grid of raised elliptical lugs; neighbouring lugs run at
+        /// +45° and −45° (a checkerboard), the classic «ромб» aluminium sheet.
+        /// Every term is periodic over the tile, so the sheet repeats without a seam.
+        /// </summary>
+        private static float TreadLugHeight(float u, float v)
+        {
+            float x = u * FloorTreadCells;
+            float y = v * FloorTreadCells;
+            int ix = Mathf.FloorToInt(x);
+            int iy = Mathf.FloorToInt(y);
+            float fx = (x - ix) - 0.5f;
+            float fy = (y - iy) - 0.5f;
+
+            // ±45°: the axis of the lug is the cell diagonal.
+            const float c = 0.70710678f;
+            float sign = (((ix + iy) & 1) == 0) ? 1f : -1f;
+            float along = (fx * c) + (fy * c * sign);
+            float across = (-fx * c * sign) + (fy * c);
+
+            const float halfLength = 0.40f;
+            const float halfWidth = 0.115f;
+            float e = ((along * along) / (halfLength * halfLength))
+                + ((across * across) / (halfWidth * halfWidth));
+            return 1f - Mathf.SmoothStep(0.50f, 1.00f, e);
+        }
+
+        /// <summary>Lug heights for the whole tile, computed once and shared by albedo and normal.</summary>
+        private static float[] GetFloorTreadHeights()
+        {
+            if (floorTreadHeights != null)
+            {
+                return floorTreadHeights;
+            }
+
+            int size = FloorTreadSize;
+            var heights = new float[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                float v = (y + 0.5f) / size;
+                for (int x = 0; x < size; x++)
+                {
+                    heights[(y * size) + x] = TreadLugHeight((x + 0.5f) / size, v);
+                }
+            }
+
+            floorTreadHeights = heights;
+            return heights;
+        }
+
+        /// <summary>Cheap tileable hash noise in 0…1 (fine grain of rolled aluminium).</summary>
+        private static float TileHash(int x, int y)
+        {
+            float n = Mathf.Sin((x * 12.9898f) + (y * 78.233f)) * 43758.5453f;
+            return n - Mathf.Floor(n);
+        }
+
+        /// <summary>
+        /// Satin rolled aluminium with a diamond tread. The lugs are slightly
+        /// brighter on top with a darker root around them, over a very fine
+        /// brushed grain and a slow, tileable tone drift (so a big deck is not a
+        /// flat copy-paste of one tile). The tile is 0.55 m and the UVs are planar:
+        /// the pattern keeps its real size on a 3 m and on a 10 m deck.
         /// </summary>
         private static Texture2D CreateFloorDeckTexture()
         {
@@ -684,11 +750,11 @@ namespace Galilego.Building
                 return floorDeckTexture;
             }
 
-            const int size = 512;
-            const float cells = 10f;
+            int size = FloorTreadSize;
+            float[] heights = GetFloorTreadHeights();
             var tex = new Texture2D(size, size, TextureFormat.RGBA32, true, false)
             {
-                name = "FloorDeckCoinGrip",
+                name = "FloorDeckDiamondTread",
                 wrapMode = TextureWrapMode.Repeat,
                 filterMode = FilterMode.Trilinear,
                 anisoLevel = 8,
@@ -702,37 +768,28 @@ namespace Galilego.Building
                 for (int x = 0; x < size; x++)
                 {
                     float u = (x + 0.5f) / size;
+                    float lug = heights[(y * size) + x];
 
-                    // Brushed base: two fine directional streaks and a slow tone.
-                    float streak = (Mathf.Sin((u * 641f) + (v * 37f)) * 0.0055f)
-                        + (Mathf.Sin((u * 233f) - (v * 719f)) * 0.0035f);
-                    float tone = 0.007f * Mathf.Sin((u + (v * 0.55f)) * Mathf.PI * 6f);
-                    float value = 0.44f + streak + tone;
+                    // Neighbour height: a dark root hugs the lug, a lit rim crowns it.
+                    float up = heights[(((y + 1) % size) * size) + x];
+                    float right = heights[(y * size) + ((x + 1) % size)];
+                    float edge = Mathf.Clamp01(Mathf.Abs(lug - up) + Mathf.Abs(lug - right));
 
-                    // Staggered coin grip: 10 x 10 per tile (~55 mm pitch).
-                    float row = v * cells;
-                    int rowIndex = Mathf.FloorToInt(row);
-                    float du = Mathf.Repeat((u * cells) + (((rowIndex & 1) == 1) ? 0.5f : 0f), 1f) - 0.5f;
-                    float dv = Mathf.Repeat(row, 1f) - 0.5f;
-                    float d = Mathf.Sqrt((du * du) + (dv * dv));
-                    float dome = 1f - Mathf.SmoothStep(0.16f, 0.31f, d);
-                    float rim = Mathf.Exp(-Mathf.Pow((d - 0.30f) / 0.045f, 2f));
-                    float side = Mathf.Clamp01(0.5f + (du * 0.6f) - (dv * 0.6f));
-                    value += (dome * 0.050f) + (rim * (0.016f - (0.038f * side)));
+                    float value = 0.56f + (0.07f * lug) - (0.05f * edge * (1f - lug));
 
-                    // Sparse handling scratches, deterministic and tiny.
-                    float scratch = Mathf.Repeat(
-                        Mathf.Sin((x * 12.9898f) + (y * 78.233f)) * 43758.5453f, 1f);
-                    if (scratch > 0.9982f)
-                    {
-                        value += 0.075f;
-                    }
+                    // Slow tone drift, periodic over the tile.
+                    value += 0.012f * Mathf.Sin(((u * 2f) + (v * 1f)) * Mathf.PI * 2f);
+                    value += 0.008f * Mathf.Sin(((u * 3f) - (v * 4f)) * Mathf.PI * 2f);
+
+                    // Fine rolling streaks along one axis and a little grain.
+                    value += 0.006f * Mathf.Sin(v * Mathf.PI * 2f * 64f);
+                    value += (TileHash(x, y) - 0.5f) * 0.016f;
 
                     value = Mathf.Clamp01(value);
                     pixels[(y * size) + x] = new Color32(
-                        (byte)Mathf.RoundToInt(value * 254f),
+                        (byte)Mathf.RoundToInt(value * 252f),
                         (byte)Mathf.RoundToInt(value * 255f),
-                        (byte)Mathf.RoundToInt(Mathf.Clamp01(value * 1.018f) * 255f),
+                        (byte)Mathf.RoundToInt(Mathf.Clamp01(value * 1.02f) * 255f),
                         255);
                 }
             }
@@ -744,9 +801,8 @@ namespace Galilego.Building
         }
 
         /// <summary>
-        /// Tangent-space normal map of the same coin grip: a shallow raised coin
-        /// with a pressed groove around it. The albedo alone is too quiet on a dark
-        /// deck; the normal makes each coin catch the sun as a real pressed disc.
+        /// Tangent-space normal map of the same lugs, from the shared height field:
+        /// each lug is a low rounded ridge that catches the sun on one side.
         /// </summary>
         private static Texture2D CreateFloorDeckNormal()
         {
@@ -755,11 +811,12 @@ namespace Galilego.Building
                 return floorDeckNormal;
             }
 
-            const int size = 512;
-            const float strength = 6.0f;
+            int size = FloorTreadSize;
+            const float strength = 5.0f;
+            float[] heights = GetFloorTreadHeights();
             var tex = new Texture2D(size, size, TextureFormat.RGBA32, true, true)
             {
-                name = "FloorDeckCoinGripNormal",
+                name = "FloorDeckDiamondTreadNormal",
                 wrapMode = TextureWrapMode.Repeat,
                 filterMode = FilterMode.Trilinear,
                 anisoLevel = 8,
@@ -769,17 +826,17 @@ namespace Galilego.Building
             var pixels = new Color32[size * size];
             for (int y = 0; y < size; y++)
             {
-                float v = (y + 0.5f) / size;
+                int yd = (y - 1 + size) % size;
+                int yu = (y + 1) % size;
                 for (int x = 0; x < size; x++)
                 {
-                    float u = (x + 0.5f) / size;
-                    float hL = CoinGripHeight(Mathf.Repeat(u - (1f / size), 1f), v);
-                    float hR = CoinGripHeight(Mathf.Repeat(u + (1f / size), 1f), v);
-                    float hD = CoinGripHeight(u, Mathf.Repeat(v - (1f / size), 1f));
-                    float hU = CoinGripHeight(u, Mathf.Repeat(v + (1f / size), 1f));
-                    float nx = (hL - hR) * strength;
-                    float ny = (hD - hU) * strength;
-                    Vector3 normal = new Vector3(nx, ny, 1f).normalized;
+                    int xl = (x - 1 + size) % size;
+                    int xr = (x + 1) % size;
+                    float hL = heights[(y * size) + xl];
+                    float hR = heights[(y * size) + xr];
+                    float hD = heights[(yd * size) + x];
+                    float hU = heights[(yu * size) + x];
+                    Vector3 normal = new Vector3((hL - hR) * strength, (hD - hU) * strength, 1f).normalized;
                     pixels[(y * size) + x] = new Color32(
                         (byte)Mathf.RoundToInt(((normal.x * 0.5f) + 0.5f) * 255f),
                         (byte)Mathf.RoundToInt(((normal.y * 0.5f) + 0.5f) * 255f),
@@ -794,20 +851,6 @@ namespace Galilego.Building
             return tex;
         }
 
-        /// <summary>Height of the coin-grip pattern at tile coordinates (0…1).</summary>
-        private static float CoinGripHeight(float u, float v)
-        {
-            const float cells = 10f;
-            float row = v * cells;
-            int rowIndex = Mathf.FloorToInt(row);
-            float du = Mathf.Repeat((u * cells) + (((rowIndex & 1) == 1) ? 0.5f : 0f), 1f) - 0.5f;
-            float dv = Mathf.Repeat(row, 1f) - 0.5f;
-            float d = Mathf.Sqrt((du * du) + (dv * dv));
-            float dome = 1f - Mathf.SmoothStep(0.16f, 0.31f, d);
-            float rim = Mathf.Exp(-Mathf.Pow((d - 0.30f) / 0.045f, 2f));
-            return dome - (0.45f * rim);
-        }
-
         /// <summary>Create the floor's materials on demand (builder, icons, tests).</summary>
         public static void EnsureFloorMaterials()
         {
@@ -819,16 +862,16 @@ namespace Galilego.Building
             EnsureShelfMaterials();
 
             Material deck = CreateHullRingMaterial(
-                "FloorDeck", new Color(0.68f, 0.69f, 0.71f), 0.18f, 0.35f);
+                "FloorDeck", new Color(0.86f, 0.87f, 0.89f), 0.30f, 0.38f);
             if (deck != null)
             {
                 deck.SetTexture("_BaseColorMap", CreateFloorDeckTexture());
-                deck.SetColor("_BaseColor", new Color(0.68f, 0.69f, 0.71f));
+                deck.SetColor("_BaseColor", new Color(0.86f, 0.87f, 0.89f));
                 Texture2D normal = CreateFloorDeckNormal();
                 if (normal != null)
                 {
                     deck.SetTexture("_NormalMap", normal);
-                    deck.SetFloat("_NormalScale", 0.75f);
+                    deck.SetFloat("_NormalScale", 0.85f);
                     deck.EnableKeyword("_NORMALMAP");
                 }
             }

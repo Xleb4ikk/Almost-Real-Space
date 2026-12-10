@@ -28,7 +28,7 @@ namespace Galilego.Spacecraft
             Thickness = Mathf.Clamp(thickness, 0.03f, 0.16f);
             Segments = segments > 0
                 ? Mathf.Clamp(segments, 24, 320)
-                : Mathf.Clamp(Mathf.CeilToInt((2f * Mathf.PI * Radius) / 0.075f), 48, 256);
+                : Mathf.Clamp(Mathf.CeilToInt((2f * Mathf.PI * Radius) / 0.05f), 64, 320);
         }
 
         /// <summary>Deck edge: a hair inside the ring liner so it cannot z-fight.</summary>
@@ -73,12 +73,20 @@ namespace Galilego.Spacecraft
     }
 
     /// <summary>
-    /// Procedural M-07 circular floor plate. One welded aluminium tray with:
-    ///  * a continuous satin deck and underside with a coin-grip texture;
-    ///  * a rounded trim swept along the outer rim and around the keyhole hatch;
-    ///  * ochre safety paint on the hatch walls and a painted band on the deck;
-    ///  * a rolled under-rim, a T-section ring girder, I-beam radials, a bolted
-    ///    hub cover, a hatch under-flange, gussets, a conduit and bolts.
+    /// Procedural M-07 circular floor plate. One welded aluminium tray:
+    ///  * a flat satin diamond-tread deck (top and underside share the sheet);
+    ///  * ONE continuous rounded trim swept around the whole deck outline
+    ///    (rim, slot sides and hatch head) with mitred corners, so nothing in
+    ///    the trim starts or ends in mid-air;
+    ///  * ochre safety paint on the hatch walls and a painted band beside the
+    ///    hatch trim, stopped cleanly at the rim trim;
+    ///  * a T-section ring girder, a cast hub drum, I-beam radials that run from
+    ///    the hub drum into the girder web, two cross-ties that carry the
+    ///    L-section hatch coaming into the nearest radials (T-joints, square
+    ///    on both ends), web stiffeners and one cable run hub → girder.
+    ///
+    /// Every understructure piece ends INSIDE another solid piece (hub wall,
+    /// girder web, coaming lip, beam web), never in open air.
     ///
     /// Local axes: Y is the ring axis, the walking surface is y = 0, and the
     /// hatch faces local +X. The part pivot is the ring centre at deck height.
@@ -107,24 +115,37 @@ namespace Galilego.Spacecraft
         public const float SafetyInner = TrimWidth;
         public const float SafetyOuter = 0.105f;
 
-        /// <summary>Keep the painted stripe off the wall/glass at the hatch mouth.</summary>
-        public const float SafetyEndMargin = 0.10f;
+        /// <summary>Kept for compatibility: the band now runs the full cut and stops at the rim trim.</summary>
+        public const float SafetyEndMargin = 0.0f;
 
-        /// <summary>Bottom rim bevel and the rolled under-lip it hands over to.</summary>
-        private const float RimChamferRun = 0.028f;
-        private const float RimChamferRise = 0.020f;
-        private const float RimLipWidth = 0.038f;
-        private const float RimLipThickness = 0.007f;
+        // ─── Understructure dimensions ──────────────────────────────────────
 
-        /// <summary>Under-deck coaming return around the hatch (the from-below lip).</summary>
-        private const float HatchFlangeWidth = 0.062f;
-        private const float HatchFlangeThickness = 0.012f;
+        /// <summary>Every understructure top sits this far below the deck underside (no coplanar flicker).</summary>
+        private const float UnderGap = 0.0015f;
 
-        /// <summary>Secondary I-beams under the tray.</summary>
+        /// <summary>Radial I-beams under the tray.</summary>
         private const float BeamWebWidth = 0.046f;
         private const float BeamWebDepth = 0.080f;
         private const float BeamFlangeWidth = 0.092f;
         private const float BeamFlangeThickness = 0.016f;
+
+        /// <summary>Lighter cross-ties from the hatch coaming into the radials.</summary>
+        private const float TieWebWidth = 0.040f;
+        private const float TieWebDepth = 0.066f;
+        private const float TieFlangeWidth = 0.080f;
+        private const float TieFlangeThickness = 0.014f;
+
+        /// <summary>Ring girder (full-size values; scaled down for small floors).</summary>
+        private const float GirderWebIn = 0.105f;
+        private const float GirderWebOut = 0.058f;
+        private const float GirderWebDepth = 0.108f;
+        private const float GirderFlangeIn = 0.185f;
+        private const float GirderFlangeOut = 0.012f;
+
+        /// <summary>L-section hatch coaming: lateral width, its vertical lip and plate thickness.</summary>
+        private const float CoamingWidth = 0.075f;
+        private const float CoamingPlate = 0.012f;
+        private const float CoamingLipDepth = 0.085f;
 
         private const float TextureTile = 0.55f;
         private const float TrimInset = 0.004f;
@@ -160,20 +181,19 @@ namespace Galilego.Spacecraft
             }
 
             var b = new Builder();
+            Layout layout = Layout.Compute(shape);
             List<Vector2> boundary = BuildBoundary(shape);
             List<Vector2> cutPath = BuildCutPath(shape, out List<Vector2> cutNormals);
-            List<Vector2> outerPath = BuildOuterPath(shape, TrimInset);
             List<Vector2> outerWall = BuildOuterPath(shape, 0f);
+            List<Vector2> trimLoop = BuildTrimLoop(shape);
 
             BuildDeck(b, shape, boundary);
-            BuildDeckDetails(b, shape);
+            BuildDeckDetails(b, shape, layout);
             BuildWalls(b, shape, cutPath, cutNormals, outerWall);
-            BuildOuterRim(b, shape);
-            BuildTrim(b, shape, cutPath, outerPath);
-            BuildHatchFlange(b, shape, cutPath);
-            BuildSafetyBand(b, cutPath, cutNormals);
-            BuildFrame(b, shape);
-            BuildBolts(b, shape, cutPath, cutNormals, outerPath);
+            BuildTrim(b, trimLoop);
+            BuildSafetyBand(b, shape, cutPath);
+            BuildFrame(b, shape, layout, cutPath);
+            BuildBolts(b, shape, layout, cutPath, trimLoop);
 
             target.Clear();
             target.name = "Floor_M07_" + shape.Radius.ToString("F2") + "_H" + shape.HoleRadius.ToString("F2");
@@ -189,6 +209,142 @@ namespace Galilego.Spacecraft
 
             target.RecalculateTangents();
             target.RecalculateBounds();
+        }
+
+        // ─── Layout: where the structure goes (shared by mesh and mass) ─────
+
+        /// <summary>
+        /// Which radial beams exist, where the girder stops at the hatch mouth and
+        /// where the two cross-ties run. Computed once from the shape so the beams,
+        /// the top seams, the ties and the mass estimate always agree.
+        /// </summary>
+        private sealed class Layout
+        {
+            public float Outer;
+            public float Scale;
+            public float HubOuter;
+            public float HubInner;
+            public float WebIn;
+            public float WebOut;
+            public float FlangeIn;
+            public float FlangeOut;
+            public float GirderStart;
+            public bool Compact;
+            public int BeamSlots;
+            public readonly List<float> BeamAngles = new List<float>();
+            public readonly List<Vector2[]> Ties = new List<Vector2[]>();
+
+            public static Layout Compute(FloorShape s)
+            {
+                var l = new Layout();
+                float outer = s.OuterRadius;
+                float h = s.HoleRadius;
+                float c = s.HoleCenterRadius;
+                l.Outer = outer;
+                l.Compact = outer < 0.9f;
+                l.Scale = Mathf.Clamp(outer / 0.9f, 0.45f, 1f);
+                l.BeamSlots = 4 * Mathf.Clamp(Mathf.CeilToInt(outer / 0.7f), 2, 5);
+                float hubForBeams = (BeamFlangeWidth * l.BeamSlots * 1.12f) / (2f * Mathf.PI);
+                l.HubOuter = Mathf.Min(Mathf.Max(0.175f, hubForBeams), outer * 0.35f);
+                l.HubOuter = Mathf.Min(l.HubOuter, Mathf.Max(0.05f, outer * 0.35f));
+                if (outer < 0.9f)
+                {
+                    l.HubOuter = Mathf.Min(0.175f, outer * 0.20f);
+                }
+
+                l.HubInner = l.HubOuter * 0.57f;
+                l.WebIn = GirderWebIn * l.Scale;
+                l.WebOut = GirderWebOut * l.Scale;
+                l.FlangeIn = GirderFlangeIn * l.Scale;
+                l.FlangeOut = GirderFlangeOut * l.Scale;
+
+                // The girder stops where its inner flange edge clears the coaming
+                // lip by 12 mm, so the two never overlap and never leave a wedge.
+                float rIn = Mathf.Max(0.05f, outer - l.FlangeIn);
+                float need = h + CoamingWidth + 0.012f;
+                l.GirderStart = Mathf.Max(Mathf.Asin(Mathf.Clamp(need / rIn, 0f, 0.98f)),
+                    s.MouthHalfAngle + 0.05f);
+
+                float clear = (BeamFlangeWidth * 0.5f) + CoamingWidth + 0.02f;
+                float rEnd = outer - l.WebIn + 0.005f;
+                for (int i = 0; i < l.BeamSlots; i++)
+                {
+                    float angle = (2f * Mathf.PI * i) / l.BeamSlots;
+                    if (angle > Mathf.PI + 0.001f)
+                    {
+                        angle -= 2f * Mathf.PI;
+                    }
+
+                    bool ok = rEnd > l.HubOuter + 0.12f;
+                    for (float r = l.HubOuter; ok && r <= rEnd; r += 0.08f)
+                    {
+                        Vector2 p = new Vector2(r * Mathf.Cos(angle), r * Mathf.Sin(angle));
+                        if (DistanceToCut(s, p) < clear)
+                        {
+                            ok = false;
+                        }
+                    }
+
+                    if (ok)
+                    {
+                        l.BeamAngles.Add(angle);
+                    }
+                }
+
+                // Cross-ties: from the coaming's outer face, radially away from the
+                // head centre, to the centre line of the nearest radial beam on that
+                // side. Perpendicular to both the coaming and the beam: square T-joints.
+                if (!l.Compact)
+                {
+                    for (int sign = -1; sign <= 1; sign += 2)
+                    {
+                        float best = float.MaxValue;
+                        for (int i = 0; i < l.BeamAngles.Count; i++)
+                        {
+                            float a = l.BeamAngles[i];
+                            if ((a * sign) > 0.01f && Mathf.Abs(a) < best)
+                            {
+                                best = Mathf.Abs(a);
+                            }
+                        }
+
+                        if (best > 1.7f)
+                        {
+                            continue;
+                        }
+
+                        float theta = best * sign;
+                        float foot = c * Mathf.Cos(theta);
+                        if (foot < l.HubOuter + 0.25f || foot > rEnd - 0.12f)
+                        {
+                            continue;
+                        }
+
+                        Vector2 head = new Vector2(c, 0f);
+                        Vector2 f = new Vector2(foot * Mathf.Cos(theta), foot * Mathf.Sin(theta));
+                        Vector2 d = f - head;
+                        float dist = d.magnitude;
+                        float coaming = h + CoamingWidth;
+                        if (dist - coaming < 0.14f)
+                        {
+                            continue;
+                        }
+
+                        Vector2 u = d / dist;
+                        l.Ties.Add(new[] { head + (u * (coaming - 0.004f)), f });
+                    }
+                }
+
+                return l;
+            }
+        }
+
+        /// <summary>Distance from a point to the removed hatch region (round head plus the slot to the rim).</summary>
+        private static float DistanceToCut(FloorShape s, Vector2 p)
+        {
+            float x = Mathf.Max(p.x, s.HoleCenterRadius);
+            float dx = p.x - x;
+            return Mathf.Sqrt((dx * dx) + (p.y * p.y)) - s.HoleRadius;
         }
 
         // ─── Boundary and hatch path ───────────────────────────────────────
@@ -209,7 +365,6 @@ namespace Galilego.Spacecraft
 
             var points = new List<Vector2>(seg + 48);
 
-            // Outer circle, going the long way around from +alpha to 2pi-alpha.
             int arcSeg = Mathf.Max(24, Mathf.CeilToInt(seg * (1f - (alpha / Mathf.PI))));
             float sweep = (2f * Mathf.PI) - (2f * alpha);
             for (int i = 0; i <= arcSeg; i++)
@@ -218,7 +373,6 @@ namespace Galilego.Spacecraft
                 points.Add(new Vector2(Mathf.Cos(a) * outer, Mathf.Sin(a) * outer));
             }
 
-            // Lower slot side: from the rim inward to the head tangent point.
             int slotSeg = Mathf.Clamp(Mathf.CeilToInt(s.SlotLength / 0.08f), 2, 12);
             for (int i = 1; i <= slotSeg; i++)
             {
@@ -226,7 +380,6 @@ namespace Galilego.Spacecraft
                 points.Add(new Vector2(x, -h));
             }
 
-            // Round head: from the lower tangent point around the far side to the upper one.
             int headSeg = Mathf.Clamp(Mathf.CeilToInt((Mathf.PI * h) / 0.045f), 16, 64);
             for (int i = 1; i <= headSeg; i++)
             {
@@ -234,8 +387,6 @@ namespace Galilego.Spacecraft
                 points.Add(new Vector2(c + (Mathf.Cos(a) * h), Mathf.Sin(a) * h));
             }
 
-            // Upper slot side back to the mouth; the last point would duplicate the
-            // first boundary point, so stop one short.
             for (int i = 1; i < slotSeg; i++)
             {
                 float x = Mathf.Lerp(c, mouthX, i / (float)slotSeg);
@@ -284,9 +435,83 @@ namespace Galilego.Spacecraft
         }
 
         /// <summary>
-        /// The outer circle only, from the upper mouth corner around the back.
-        /// inset 0 is the deck edge (the outer wall); a small inset is the trim path.
+        /// The deck edge, as ONE closed CCW loop pulled TrimInset into the deck:
+        /// outer arc, lower slot side, hatch head, upper slot side. The trim is
+        /// swept along it, so its left side (the lateral direction) is always the
+        /// deck and the rim, slot and head trims are a single continuous bar.
         /// </summary>
+        private static List<Vector2> BuildTrimLoop(FloorShape s)
+        {
+            float ro = s.OuterRadius - TrimInset;
+            float hh = s.HoleRadius + TrimInset;
+            float c = s.HoleCenterRadius;
+            float al = Mathf.Asin(Mathf.Clamp(hh / ro, 0f, 0.95f));
+            float mx = Mathf.Sqrt(Mathf.Max(1e-4f, (ro * ro) - (hh * hh)));
+            var pts = new List<Vector2>();
+
+            int arcSeg = Mathf.Max(24, Mathf.CeilToInt(s.Segments * (1f - (al / Mathf.PI))));
+            float sweep = (2f * Mathf.PI) - (2f * al);
+            for (int i = 0; i <= arcSeg; i++)
+            {
+                float a = al + (sweep * (i / (float)arcSeg));
+                pts.Add(new Vector2(Mathf.Cos(a) * ro, Mathf.Sin(a) * ro));
+            }
+
+            int slotSeg = Mathf.Clamp(Mathf.CeilToInt(Mathf.Max(0.01f, mx - c) / 0.07f), 2, 14);
+            for (int i = 1; i <= slotSeg; i++)
+            {
+                pts.Add(new Vector2(Mathf.Lerp(mx, c, i / (float)slotSeg), -hh));
+            }
+
+            int headSeg = Mathf.Clamp(Mathf.CeilToInt((Mathf.PI * hh) / 0.04f), 18, 72);
+            for (int i = 1; i <= headSeg; i++)
+            {
+                float a = -0.5f * Mathf.PI - (Mathf.PI * (i / (float)headSeg));
+                pts.Add(new Vector2(c + (Mathf.Cos(a) * hh), Mathf.Sin(a) * hh));
+            }
+
+            // The last point would repeat the first (the upper mouth corner): stop short.
+            for (int i = 1; i < slotSeg; i++)
+            {
+                pts.Add(new Vector2(Mathf.Lerp(c, mx, i / (float)slotSeg), hh));
+            }
+
+            return ClearMouthCorners(pts, arcSeg);
+        }
+
+        /// <summary>
+        /// A mitred corner needs room: the inner edge of the trim folds back over its
+        /// neighbours when path vertices sit closer to the corner than the mitre is
+        /// long. Drop the vertices within 8 cm of the two mouth corners; the chord
+        /// that replaces them deviates from the arc by under half a millimetre.
+        /// </summary>
+        private static List<Vector2> ClearMouthCorners(List<Vector2> pts, int lowerCornerIndex)
+        {
+            const float clearance = 0.08f;
+            int n = pts.Count;
+            var along = new float[n];
+            for (int i = 1; i < n; i++)
+            {
+                along[i] = along[i - 1] + Vector2.Distance(pts[i - 1], pts[i]);
+            }
+
+            float total = along[n - 1] + Vector2.Distance(pts[n - 1], pts[0]);
+            var result = new List<Vector2>(n);
+            for (int i = 0; i < n; i++)
+            {
+                bool corner = i == 0 || i == lowerCornerIndex;
+                float nearUpper = Mathf.Min(along[i], total - along[i]);
+                float nearLower = Mathf.Abs(along[i] - along[lowerCornerIndex]);
+                if (corner || (nearUpper >= clearance && nearLower >= clearance))
+                {
+                    result.Add(pts[i]);
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>The outer circle only, from the upper mouth corner around the back.</summary>
         private static List<Vector2> BuildOuterPath(FloorShape s, float inset)
         {
             float outer = s.OuterRadius - inset;
@@ -319,79 +544,82 @@ namespace Galilego.Spacecraft
             }
         }
 
-        /// <summary>Inward normal of the outer arc at a point (toward the ring axis).</summary>
-        private static Vector2 ArcInward(Vector2 point)
-        {
-            float r = point.magnitude;
-            return r > 1e-6f ? -point / r : new Vector2(0f, -1f);
-        }
-
         // ─── Deck, walls ───────────────────────────────────────────────────
 
         private static void BuildDeck(Builder b, FloorShape s, List<Vector2> boundary)
         {
             b.Polygon(SubDeck, boundary, 0f, true, TextureTile);
-            // The underside is the same satin sheet, not a black painted back:
-            // the dark I-beams then read against a lit tray from below.
+            // The underside is the same satin sheet: the dark structure then reads
+            // against a lit tray from below.
             b.Polygon(SubDeck, boundary, -s.Thickness, false, TextureTile);
         }
 
         /// <summary>
-        /// Panel joints and the central access cover. The joints are real
-        /// geometry (thin dark strips), not painted lines: they catch the light
-        /// and break the big flat disc without turning the deck into a texture.
+        /// Panel joints over the radial beams (the deck is bolted to them) and the
+        /// access cover at the hub. Each joint runs from the cover's frame to the
+        /// rim trim and carries a row of flush screws, so no line ends in the open.
         /// </summary>
-        private static void BuildDeckDetails(Builder b, FloorShape s)
+        private static void BuildDeckDetails(Builder b, FloorShape s, Layout L)
         {
             float outer = s.OuterRadius;
-            float r0 = Mathf.Max(0.10f, outer * 0.10f);
-            float r1 = outer - 0.09f;
-            if (r1 > r0 + 0.06f)
+            float cover = Mathf.Min(0.14f, outer * 0.18f);
+            float trimIn = outer - TrimInset - TrimWidth;
+
+            if (cover >= 0.035f)
             {
-                const float halfWidth = 0.0035f;
-                for (int i = 1; i <= 5; i++)
+                // Dark frame ring + a satin cover plate, 3 mm proud: not a black puck.
+                b.SectorSolid(SubFrame, cover * 0.80f, cover, 0f, 2f * Mathf.PI,
+                    0.0010f, 0.0065f, 40, false);
+                b.SectorSolid(SubDeck, 0.001f, cover * 0.80f + 0.002f, 0f, 2f * Mathf.PI,
+                    0.0010f, 0.0042f, 40, false);
+                for (int i = 0; i < 6; i++)
                 {
                     float a = (2f * Mathf.PI * i) / 6f;
-                    float h0 = halfWidth / Mathf.Max(0.05f, r0);
-                    float h1 = halfWidth / Mathf.Max(0.05f, r1);
-                    Vector2 p0 = Polar2(r0, a - h0);
-                    Vector2 p1 = Polar2(r1, a - h1);
-                    Vector2 p2 = Polar2(r1, a + h1);
-                    Vector2 p3 = Polar2(r0, a + h0);
-                    b.FlatQuad(SubFrame, p0, p1, p2, p3, 0.0015f, true, TextureTile);
+                    Vector3 point = Polar(cover * 0.52f, a);
+                    b.RoundHead(SubBolt, point + (Vector3.up * 0.0037f), Vector3.up, 0.0068f, 0.0034f);
                 }
             }
 
-            float cover = Mathf.Min(0.14f, outer * 0.18f);
-            if (cover < 0.035f)
+            float r0 = cover + 0.012f;
+            float r1 = trimIn + 0.003f;
+            if (r1 <= r0 + 0.10f)
             {
                 return;
             }
 
-            b.SectorSolid(SubFrame, 0.001f, cover, 0f, 2f * Mathf.PI,
-                0.0015f, 0.006f, 32, false);
-            int coverBolts = 6;
-            for (int i = 0; i < coverBolts; i++)
+            const float halfWidth = 0.0030f;
+            for (int i = 0; i < L.BeamAngles.Count; i++)
             {
-                float a = (2f * Mathf.PI * i) / coverBolts;
-                Vector3 point = Polar(cover * 0.74f, a) + (Vector3.up * 0.006f);
-                b.Bolt(SubBolt, point, Vector3.up, 0.0075f, 0.0045f);
+                float a = L.BeamAngles[i];
+                float h0 = halfWidth / Mathf.Max(0.05f, r0);
+                float h1 = halfWidth / Mathf.Max(0.05f, r1);
+                b.FlatQuad(SubFrame, Polar2(r0, a - h0), Polar2(r1, a - h1),
+                    Polar2(r1, a + h1), Polar2(r0, a + h0), 0.0012f, true, TextureTile);
+
+                // Flush screws along the joint, evenly spaced and centred on it.
+                float length = r1 - r0;
+                int count = Mathf.Max(1, Mathf.FloorToInt((length - 0.12f) / 0.28f) + 1);
+                for (int k = 0; k < count; k++)
+                {
+                    float t = count == 1 ? 0.5f : k / (float)(count - 1);
+                    float r = Mathf.Lerp(r0 + 0.09f, r1 - 0.09f, t);
+                    b.RoundHead(SubBolt, Polar(r, a) + (Vector3.up * 0.0027f),
+                        Vector3.up, 0.0062f, 0.0030f);
+                }
             }
         }
 
         private static void BuildWalls(Builder b, FloorShape s, List<Vector2> cutPath,
             List<Vector2> cutNormals, List<Vector2> outerPath)
         {
-            // Outer wall: stops at the bottom bevel, hidden against the liner but
-            // visible from below.
-            float wallBottom = -(s.Thickness - RimChamferRise);
+            // Outer wall: the full tray edge, dark, hidden against the liner.
             for (int i = 0; i < outerPath.Count - 1; i++)
             {
                 Vector2 a = outerPath[i];
                 Vector2 c = outerPath[i + 1];
                 float mid = Mathf.Atan2(a.y + c.y, a.x + c.x);
                 var normal = new Vector3(Mathf.Cos(mid), 0f, Mathf.Sin(mid));
-                b.Wall(SubFrame, a, c, 0f, wallBottom, normal);
+                b.Wall(SubFrame, a, c, 0f, -s.Thickness, normal);
             }
 
             // Cut walls: ochre safety paint, normals point into the opening.
@@ -403,37 +631,15 @@ namespace Galilego.Spacecraft
             }
         }
 
-        /// <summary>
-        /// The tray's rolled edge: a bevel from the side wall to the bottom face
-        /// and a thin under-lip. From below this is the first thing that catches
-        /// a grazing light, instead of a razor-thin black sheet edge.
-        /// </summary>
-        private static void BuildOuterRim(Builder b, FloorShape s)
-        {
-            float outer = s.OuterRadius;
-            float yTop = -(s.Thickness - RimChamferRise);
-            float yBottom = -s.Thickness;
-
-            // The mouth is a cut through the rim: the bevel and the under-lip
-            // stop at its edges like the outer wall and the ring girder do.
-            float mouth = s.MouthHalfAngle + 0.10f;
-            float a0 = mouth;
-            float a1 = (2f * Mathf.PI) - mouth;
-            int seg = Mathf.Max(32, Mathf.CeilToInt(s.Segments * (1f - (mouth / Mathf.PI))));
-
-            b.RingBand(SubFrame, outer, yTop, outer - RimChamferRun, yBottom, a0, a1, seg);
-
-            // A thin flat flange under the rim: the rolled return of the tray.
-            b.SectorSolid(SubFrame, outer - RimLipWidth, outer - 0.002f, a0, a1,
-                yBottom - RimLipThickness, yBottom + 0.001f, seg, true);
-        }
-
         // ─── Rounded trim ──────────────────────────────────────────────────
 
-        private static void BuildTrim(Builder b, FloorShape s, List<Vector2> cutPath,
-            List<Vector2> outerPath)
+        /// <summary>
+        /// One rounded low-profile bar swept along the whole deck outline. The
+        /// loop is closed, so there are no caps and no free ends; the two sharp
+        /// corners at the hatch mouth are mitred.
+        /// </summary>
+        private static void BuildTrim(Builder b, List<Vector2> loop)
         {
-            // Rounded low-profile bar: flat foot sunk 6 mm into the deck.
             var profile = new[]
             {
                 new Vector2(-0.004f, -0.006f),
@@ -445,468 +651,395 @@ namespace Galilego.Spacecraft
                 new Vector2(TrimWidth, -0.006f),
             };
 
-            b.SweepOpen(SubFrame, outerPath, profile, true);
-            b.SweepOpen(SubFrame, cutPath, profile, true);
+            b.Sweep(SubFrame, loop, profile, true, false, 0f);
         }
 
         /// <summary>
-        /// The coaming's return flange under the deck. The ochre hatch wall is
-        /// 85 mm of bare edge; this 62 mm dark flange (with its own bolt row)
-        /// closes that edge into a real welded frame, so from below the hatch
-        /// reads as a framed opening rather than a cut hole.
+        /// Ochre painted stripe on the deck beside the dark trim, along the whole
+        /// hatch edge. Both ends are clamped to the rim trim's inner edge, so the
+        /// stripe runs into the trim instead of stopping short or hanging out.
         /// </summary>
-        private static void BuildHatchFlange(Builder b, FloorShape s, List<Vector2> cutPath)
+        private static void BuildSafetyBand(Builder b, FloorShape s, List<Vector2> path)
         {
-            var profile = new[]
-            {
-                new Vector2(-0.006f, -s.Thickness - HatchFlangeThickness),
-                new Vector2(HatchFlangeWidth, -s.Thickness - HatchFlangeThickness),
-                new Vector2(HatchFlangeWidth, -s.Thickness + 0.001f),
-                new Vector2(-0.006f, -s.Thickness + 0.001f),
-            };
-
-            b.SweepOpen(SubFrame, cutPath, profile, true);
-        }
-
-        /// <summary>
-        /// Ochre painted stripe on the deck immediately outside the dark trim.
-        /// The cut path's normals point INTO the opening, so the stripe is laid
-        /// on the opposite side: it starts exactly at the trim edge (no deck
-        /// sliver between them), sits almost flush (0.8 mm) and stops
-        /// 0.10 m short of the wall at the mouth. Laid on the opening side it
-        /// hung over the void — the yellow ribbon in mid-air.
-        /// </summary>
-        private static void BuildSafetyBand(Builder b, List<Vector2> path, List<Vector2> inward)
-        {
-            float total = 0f;
+            float clip = s.OuterRadius - TrimInset - TrimWidth;
             for (int i = 0; i < path.Count - 1; i++)
             {
-                total += Vector2.Distance(path[i], path[i + 1]);
-            }
-
-            float margin = Mathf.Min(SafetyEndMargin, total * 0.15f);
-            float walked = 0f;
-            for (int i = 0; i < path.Count - 1; i++)
-            {
-                float segment = Vector2.Distance(path[i], path[i + 1]);
-                float mid = walked + (segment * 0.5f);
-                if (mid > margin && mid < total - margin)
+                Vector2 t0 = LeftOf(path, i);
+                Vector2 t1 = LeftOf(path, i + 1);
+                Vector2 a = ClampRadius(path[i] + (t0 * SafetyInner), clip);
+                Vector2 c = ClampRadius(path[i + 1] + (t1 * SafetyInner), clip);
+                Vector2 d = ClampRadius(path[i + 1] + (t1 * SafetyOuter), clip);
+                Vector2 e = ClampRadius(path[i] + (t0 * SafetyOuter), clip);
+                if ((a - e).sqrMagnitude < 1e-8f && (c - d).sqrMagnitude < 1e-8f)
                 {
-                    Vector2 n0 = -inward[i];
-                    Vector2 n1 = -inward[i + 1];
-                    Vector2 a = path[i] + (n0 * SafetyInner);
-                    Vector2 c = path[i + 1] + (n1 * SafetyInner);
-                    Vector2 d = path[i + 1] + (n1 * SafetyOuter);
-                    Vector2 e = path[i] + (n0 * SafetyOuter);
-                    b.FlatQuad(SubSafety, a, c, d, e, 0.0008f, true, TextureTile);
+                    continue;
                 }
 
-                walked += segment;
+                b.FlatQuad(SubSafety, a, c, d, e, 0.0012f, true, TextureTile);
             }
+        }
+
+        /// <summary>Unit vector to the deck side of the path (left of travel) at a vertex.</summary>
+        private static Vector2 LeftOf(List<Vector2> path, int index)
+        {
+            Vector2 prev = path[Mathf.Max(0, index - 1)];
+            Vector2 next = path[Mathf.Min(path.Count - 1, index + 1)];
+            Vector2 t = (next - prev).normalized;
+            return new Vector2(-t.y, t.x);
+        }
+
+        private static Vector2 ClampRadius(Vector2 p, float maxRadius)
+        {
+            float r = p.magnitude;
+            return r > maxRadius && r > 1e-6f ? p * (maxRadius / r) : p;
         }
 
         // ─── Understructure ────────────────────────────────────────────────
 
         /// <summary>
-        /// The understructure. A tray this size is a real welded assembly from
-        /// below: a T-section ring girder at the wall, I-beam radials, a bolted
-        /// hub cover, short ribs flanking the hatch, wall gussets, one cable
-        /// conduit and its data plate. All of it is dark anodised steel against
-        /// the satin underside, so the structure reads in a single light.
+        /// The understructure. Build order follows the load path: ring girder and
+        /// its end caps, web stiffeners, hub drum, radial I-beams (hub drum →
+        /// girder web), hatch coaming with its two cross-ties, cable run.
         /// </summary>
-        private static void BuildFrame(Builder b, FloorShape s)
+        private static void BuildFrame(Builder b, FloorShape s, Layout L, List<Vector2> cutPath)
         {
-            float outer = s.OuterRadius;
+            float outer = L.Outer;
             float top = -s.Thickness;
+            float a0 = L.GirderStart;
+            float a1 = (2f * Mathf.PI) - a0;
+            int seg = Mathf.Max(48, Mathf.CeilToInt(s.Segments * (1f - (a0 / Mathf.PI))));
 
-            // Every understructure top sits 1.5 mm BELOW the deck underside: a
-            // coplanar (or poking-through) beam top flickers against the deck.
-            const float underGap = 0.0015f;
+            // Beam and girder heights: the beam bottom flange lands on the girder's
+            // bottom flange, which is what a player under the floor actually sees.
+            float beamBottom = top - UnderGap - BeamWebDepth - BeamFlangeThickness + 0.002f;
+            float flangeTop = beamBottom + 0.001f;
+            float flangeBottom = flangeTop - 0.018f;
 
-            // Ring girder: a T-section, not a solid block. The wide bottom flange
-            // is what a player under the floor actually sees. The mouth gap is
-            // wider than the slot (+0.10 rad): a girder end plate hugging the
-            // hatch looked like a cut-off wing from below.
-            float mouth = s.MouthHalfAngle + 0.10f;
-            float a0 = mouth;
-            float a1 = (2f * Mathf.PI) - mouth;
-            int seg = Mathf.Max(48, Mathf.CeilToInt(s.Segments * (1f - (mouth / Mathf.PI))));
-            b.SectorSolid(SubFrame, outer - 0.105f, outer - 0.058f, a0, a1,
-                top - 0.108f, top - underGap, seg, true);
-            b.SectorSolid(SubFrame, outer - 0.185f, outer - 0.012f, a0, a1,
-                top - 0.122f, top - 0.104f, seg, true);
+            // ── Ring girder: T-section ──
+            b.SectorSolid(SubFrame, outer - L.WebIn, outer - L.WebOut, a0, a1,
+                top - GirderWebDepth, top - UnderGap, seg, true);
+            b.SectorSolid(SubFrame, outer - L.FlangeIn, outer - L.FlangeOut, a0, a1,
+                flangeBottom, flangeTop, seg, true);
+            AddGirderEndCap(b, L, top, flangeTop, flangeBottom, a0);
+            AddGirderEndCap(b, L, top, flangeTop, flangeBottom, a1);
 
-            // Close the two open girder ends at the hatch mouth with bolted end
-            // plates: a raw T-section cut in mid-air was the worst-looking edge
-            // from below.
-            AddGirderEndCap(b, outer, top, a0, -1f);
-            AddGirderEndCap(b, outer, top, a1, 1f);
-
-            // Hub: an open collar with a light, recessed, bolted inspection cover
-            // and a small drain boss, so the centre is not a solid dark puck.
-            b.SectorSolid(SubFrame, 0.092f, 0.155f, 0f, 2f * Mathf.PI,
-                top - 0.078f, top - underGap, 32, false);
-            b.SectorSolid(SubDeck, 0.001f, 0.100f, 0f, 2f * Mathf.PI,
-                top - 0.072f, top - 0.060f, 32, false);
-            b.SectorSolid(SubFrame, 0.001f, 0.020f, 0f, 2f * Mathf.PI,
-                top - 0.087f, top - 0.071f, 16, false);
-
-            // Radial I-beams; the one under the hatch is omitted.
-            const int beamCount = 8;
-            float mouthDeg = s.MouthHalfAngle * Mathf.Rad2Deg + 6f;
-            for (int i = 0; i < beamCount; i++)
+            // ── Web stiffeners: evenly spaced, clear of beams and the cable run ──
+            float ductAngle = DuctAngle(L);
+            if (!L.Compact)
             {
-                float angle = (2f * Mathf.PI * i) / beamCount;
-                if (Mathf.Abs(Mathf.DeltaAngle(angle * Mathf.Rad2Deg, 0f)) < mouthDeg)
+                float rs = outer - L.WebIn - 0.035f;
+                float arcStep = 0.42f / Mathf.Max(0.3f, outer - L.WebIn);
+                float from = a0 + 0.14f;
+                float to = a1 - 0.14f;
+                int count = Mathf.Max(0, Mathf.FloorToInt((to - from) / arcStep));
+                float height = (top - UnderGap) - flangeTop;
+                for (int i = 0; i <= count; i++)
                 {
-                    continue;
-                }
-
-                AddFloorBeam(b, angle, 0.15f, outer - 0.12f, top,
-                    BeamWebWidth, BeamWebDepth, BeamFlangeWidth, BeamFlangeThickness);
-            }
-
-            // Two lighter ribs flank the hatch, between the head and the ring
-            // girder: the opening gets a load path instead of a bare crescent.
-            float braceAngle = s.MouthHalfAngle + 0.14f;
-            if (braceAngle < (Mathf.PI * 0.5f) - 0.10f)
-            {
-                float h = s.HoleRadius;
-                float c = s.HoleCenterRadius;
-                for (int sign = -1; sign <= 1; sign += 2)
-                {
-                    float ca = Mathf.Cos(braceAngle);
-                    float sa = Mathf.Sin(braceAngle);
-                    float disc = (h * h) - (c * c * sa * sa);
-                    float near = disc > 0f ? (c * ca) + Mathf.Sqrt(disc) : 0f;
-                    float start = Mathf.Max(near + 0.045f, 0.15f);
-                    float end = outer - 0.17f;
-                    if (end - start < 0.16f)
+                    float a = from + (i * ((to - from) / Mathf.Max(1, count)));
+                    if (NearAnyBeam(L, a, 0.045f) || Mathf.Abs(Mathf.DeltaAngle(a * Mathf.Rad2Deg,
+                        ductAngle * Mathf.Rad2Deg)) < 3.5f)
                     {
                         continue;
                     }
 
-                    AddFloorBeam(b, sign * braceAngle, start, end, top,
-                        0.040f, 0.070f, 0.080f, 0.014f);
-
-                    // The rib used to end in a sawn-off flat face 10 cm from the
-                    // hatch. A shoe now welds it to the hatch under-flange and
-                    // carries the connection bolts.
-                    if (near > 0.01f)
-                    {
-                        AddHatchRibShoe(b, sign * braceAngle, near, top);
-                    }
-                }
-            }
-
-            // Wall gussets under the ring flange; they touch the liner instead
-            // of hanging 55 mm inside it, and the hatch mouth stays clear.
-            for (int i = 0; i < beamCount; i++)
-            {
-                float angle = (2f * Mathf.PI * (i + 0.5f)) / beamCount;
-                if (Mathf.Abs(Mathf.DeltaAngle(angle * Mathf.Rad2Deg, 0f)) < mouthDeg + 8f)
-                {
-                    continue;
-                }
-
-                float radial = outer - 0.065f;
-                if (radial < 0.10f)
-                {
-                    continue;
-                }
-
-                b.TaperedBox(SubFrame,
-                    Polar(radial, angle) + (Vector3.up * (top - 0.168f)),
-                    Quaternion.Euler(0f, -angle * Mathf.Rad2Deg, 0f),
-                    new Vector3(0.130f, 0.090f, 0.080f), 0.45f, 0.65f);
-            }
-
-            if (outer < 0.80f)
-            {
-                return;
-            }
-
-            // Cable conduit in one bay, with three clamps and a light cover
-            // strip: the systems run under the deck, not on top of it.
-            float ductAngle = (0.75f * Mathf.PI) + (0.125f * Mathf.PI);
-            float ductIn = 0.22f;
-            float ductOut = outer - 0.22f;
-            if (ductOut - ductIn > 0.30f)
-            {
-                float ductMid = (ductIn + ductOut) * 0.5f;
-                float ductY = top - 0.019f;
-                Quaternion ductRotation = Quaternion.Euler(0f, -ductAngle * Mathf.Rad2Deg, 0f);
-                b.Box(SubFrame,
-                    Polar(ductMid, ductAngle) + (Vector3.up * ductY), ductRotation,
-                    new Vector3(ductOut - ductIn, 0.034f, 0.050f));
-                b.Box(SubDeck,
-                    Polar(ductMid, ductAngle) + (Vector3.up * (ductY - 0.0185f)), ductRotation,
-                    new Vector3(ductOut - ductIn, 0.003f, 0.038f));
-
-                for (int k = 0; k < 3; k++)
-                {
-                    float r = Mathf.Lerp(ductIn + 0.18f, ductOut - 0.18f, k / 2f);
                     b.Box(SubFrame,
-                        Polar(r, ductAngle) + (Vector3.up * (ductY - 0.022f)), ductRotation,
-                        new Vector3(0.032f, 0.014f, 0.080f));
-                    b.Bolt(SubBolt,
-                        Polar(r, ductAngle) + (Vector3.up * (ductY - 0.031f)),
-                        Vector3.down, 0.006f, 0.004f);
-                }
-
-                // End brackets: the raceway meets the deck at both ends instead
-                // of stopping in mid-air with a square cut.
-                for (int end = -1; end <= 1; end += 2)
-                {
-                    float r = end < 0 ? ductIn : ductOut;
-                    float bracketHeight = 0.0385f;
-                    float bracketY = top - 0.0015f - (bracketHeight * 0.5f);
-                    b.Box(SubFrame,
-                        Polar(r, ductAngle) + (Vector3.up * bracketY), ductRotation,
-                        new Vector3(0.012f, bracketHeight, 0.070f));
-                    Vector3 radial = new Vector3(Mathf.Cos(ductAngle), 0f, Mathf.Sin(ductAngle));
-                    b.Bolt(SubBolt,
-                        Polar(r + (end * 0.007f), ductAngle) + (Vector3.up * (top - 0.030f)),
-                        radial * end, 0.006f, 0.004f);
+                        Polar(rs, a) + (Vector3.up * (flangeTop + (height * 0.5f))),
+                        Quaternion.Euler(0f, -a * Mathf.Rad2Deg, 0f),
+                        new Vector3(0.070f, height, 0.012f));
                 }
             }
 
-            // A small data plate in the opposite bay, with two screws.
-            float plateAngle = Mathf.PI + (0.125f * Mathf.PI);
-            float plateRadius = Mathf.Min(0.33f, outer * 0.30f);
-            Quaternion plateRotation = Quaternion.Euler(0f, -plateAngle * Mathf.Rad2Deg, 0f);
-            Vector3 plateCenter = Polar(plateRadius, plateAngle) + (Vector3.up * (top - 0.0025f));
-            b.Box(SubFrame, plateCenter, plateRotation, new Vector3(0.160f, 0.006f, 0.100f));
-            for (int sign = -1; sign <= 1; sign += 2)
+            // ── Hub: a cast drum the beams run into, with a recessed bolted cover ──
+            float hubTop = top - UnderGap;
+            float hubBottom = beamBottom - 0.002f;
+            b.SectorSolid(SubFrame, L.HubInner, L.HubOuter, 0f, 2f * Mathf.PI,
+                hubBottom, hubTop, 40, false);
+            float coverY0 = hubBottom + 0.016f;
+            b.SectorSolid(SubDeck, 0.001f, L.HubInner - 0.003f, 0f, 2f * Mathf.PI,
+                coverY0, coverY0 + 0.014f, 32, false);
+            b.SectorSolid(SubFrame, 0.001f, 0.022f * (L.HubOuter / 0.175f), 0f, 2f * Mathf.PI,
+                coverY0 - 0.016f, coverY0 + 0.001f, 16, false);
+
+            // ── Radial I-beams: start inside the hub wall, end inside the girder web ──
+            float rStart = L.HubOuter - 0.025f;
+            float rEnd = outer - L.WebIn + 0.005f;
+            for (int i = 0; i < L.BeamAngles.Count; i++)
             {
-                Vector3 point = plateCenter + (plateRotation * new Vector3(sign * 0.060f, -0.004f, 0f));
-                b.Bolt(SubBolt, point, Vector3.down, 0.007f, 0.004f);
+                float a = L.BeamAngles[i];
+                AddIBeam(b, Polar2(rStart, a), Polar2(rEnd, a), top,
+                    BeamWebWidth, BeamWebDepth, BeamFlangeWidth, BeamFlangeThickness, 0.005f);
+            }
+
+            // ── Hatch coaming: L-section ring around the cut, flush with the rim ──
+            float t = s.Thickness;
+            var coaming = new[]
+            {
+                new Vector2(-0.004f, -t + 0.001f),
+                new Vector2(CoamingWidth, -t + 0.001f),
+                new Vector2(CoamingWidth, -t - CoamingLipDepth),
+                new Vector2(CoamingWidth - CoamingPlate, -t - CoamingLipDepth),
+                new Vector2(CoamingWidth - CoamingPlate, -t - CoamingPlate),
+                new Vector2(-0.004f, -t - CoamingPlate),
+            };
+            b.Sweep(SubFrame, cutPath, coaming, false, true, s.OuterRadius - 0.002f);
+
+            // ── Cross-ties: coaming lip → radial beam centre line (T-joints) ──
+            for (int i = 0; i < L.Ties.Count; i++)
+            {
+                AddIBeam(b, L.Ties[i][0], L.Ties[i][1], top,
+                    TieWebWidth, TieWebDepth, TieFlangeWidth, TieFlangeThickness, 0f);
+            }
+
+            if (!L.Compact)
+            {
+                AddCableRun(b, L, top, ductAngle);
             }
         }
 
-        /// <summary>One I-beam under the deck: a web with a bottom flange.</summary>
-        private static void AddFloorBeam(Builder b, float angle, float r0, float r1, float top,
-            float webWidth, float webDepth, float flangeWidth, float flangeThickness)
+        private static bool NearAnyBeam(Layout L, float angle, float tolerance)
         {
-            if (r1 <= r0 + 0.10f)
+            for (int i = 0; i < L.BeamAngles.Count; i++)
+            {
+                if (Mathf.Abs(Mathf.DeltaAngle(angle * Mathf.Rad2Deg,
+                    L.BeamAngles[i] * Mathf.Rad2Deg)) < tolerance * Mathf.Rad2Deg)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>Mid-angle of the bay nearest 157.5°: the cable run lives in a bay, never on a beam.</summary>
+        private static float DuctAngle(Layout L)
+        {
+            float step = (2f * Mathf.PI) / L.BeamSlots;
+            float k = Mathf.Round((0.875f * Mathf.PI / step) - 0.5f);
+            return (k + 0.5f) * step;
+        }
+
+        /// <summary>One I-beam under the deck: a web with a bottom flange, end to end in the plan.</summary>
+        private static void AddIBeam(Builder b, Vector2 from, Vector2 to, float top,
+            float webWidth, float webDepth, float flangeWidth, float flangeThickness,
+            float flangeEndInset)
+        {
+            Vector2 d = to - from;
+            float length = d.magnitude;
+            if (length < 0.10f)
             {
                 return;
             }
 
+            Vector2 u = d / length;
+            float angle = Mathf.Atan2(u.y, u.x);
+            Quaternion rotation = Quaternion.Euler(0f, -angle * Mathf.Rad2Deg, 0f);
+            Vector2 mid = (from + to) * 0.5f;
+
+            b.Box(SubFrame,
+                new Vector3(mid.x, top - UnderGap - (webDepth * 0.5f), mid.y),
+                rotation, new Vector3(length, webDepth, webWidth));
+
+            float flangeLength = Mathf.Max(0.05f, length - flangeEndInset);
+            Vector2 flangeMid = from + (u * (flangeLength * 0.5f));
+            float webBottom = top - UnderGap - webDepth;
+            b.Box(SubFrame,
+                new Vector3(flangeMid.x, webBottom - (flangeThickness * 0.5f) + 0.002f, flangeMid.y),
+                rotation, new Vector3(flangeLength, flangeThickness, flangeWidth));
+        }
+
+        /// <summary>
+        /// End plates closing the T-section ring girder at the hatch mouth: a web
+        /// plate and a bottom-flange plate, so the T ends capped and bolted.
+        /// </summary>
+        private static void AddGirderEndCap(Builder b, Layout L, float top, float flangeTop,
+            float flangeBottom, float angle)
+        {
+            float outer = L.Outer;
+            Quaternion rotation = Quaternion.Euler(0f, -angle * Mathf.Rad2Deg, 0f);
+
+            float webMid = outer - ((L.WebIn + L.WebOut) * 0.5f);
+            float webDepth = GirderWebDepth - UnderGap;
+            b.Box(SubFrame,
+                Polar(webMid, angle) + (Vector3.up * (top - UnderGap - (webDepth * 0.5f))),
+                rotation, new Vector3((L.WebIn - L.WebOut) + 0.003f, webDepth, 0.014f));
+
+            float flMid = outer - ((L.FlangeIn + L.FlangeOut) * 0.5f);
+            b.Box(SubFrame,
+                Polar(flMid, angle) + (Vector3.up * ((flangeTop + flangeBottom) * 0.5f)),
+                rotation,
+                new Vector3(L.FlangeIn - L.FlangeOut, (flangeTop - flangeBottom) + 0.002f, 0.014f));
+        }
+
+        /// <summary>
+        /// One round cable conduit from the hub drum to the girder web. Both ends
+        /// run into solid walls and carry a gland ring; hanger straps hold it to
+        /// the deck at an even pitch. Nothing floats.
+        /// </summary>
+        private static void AddCableRun(Builder b, Layout L, float top, float angle)
+        {
+            float outer = L.Outer;
+            float r0 = L.HubOuter - 0.012f;
+            float r1 = outer - L.WebIn + 0.012f;
+            if (r1 - r0 < 0.40f)
+            {
+                return;
+            }
+
+            const float radius = 0.018f;
+            float y = top - 0.052f;
+            Vector3 axis = new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
+            Quaternion rotation = Quaternion.Euler(0f, -angle * Mathf.Rad2Deg, 0f);
             float mid = (r0 + r1) * 0.5f;
-            float length = r1 - r0;
-            Quaternion rotation = Quaternion.Euler(0f, -angle * Mathf.Rad2Deg, 0f);
 
-            b.Box(SubFrame,
-                Polar(mid, angle) + (Vector3.up * (top - 0.0015f - (webDepth * 0.5f))),
-                rotation,
-                new Vector3(length, webDepth, webWidth));
+            b.Prism(SubFrame, Polar(mid, angle) + (Vector3.up * y), axis, radius, radius,
+                r1 - r0, 12, true);
 
-            float webBottom = top - 0.0015f - webDepth;
-            b.Box(SubFrame,
-                Polar(mid, angle)
-                + (Vector3.up * (webBottom - (flangeThickness * 0.5f) + 0.002f)),
-                rotation,
-                new Vector3(length, flangeThickness, flangeWidth));
-        }
+            // Gland rings where the conduit enters the hub and the girder.
+            b.Prism(SubFrame, Polar(L.HubOuter + 0.012f, angle) + (Vector3.up * y), axis,
+                radius + 0.006f, radius + 0.006f, 0.024f, 12, true);
+            b.Prism(SubFrame, Polar(outer - L.WebIn - 0.012f, angle) + (Vector3.up * y), axis,
+                radius + 0.006f, radius + 0.006f, 0.024f, 12, true);
 
-        /// <summary>
-        /// End plates closing the T-section ring girder at the hatch mouth. Two
-        /// plates follow the section (web + bottom flange), so the termination
-        /// reads as a capped T-end, not a blank rectangular wing.
-        /// </summary>
-        private static void AddGirderEndCap(Builder b, float outer, float top, float angle,
-            float side)
-        {
-            Quaternion rotation = Quaternion.Euler(0f, -angle * Mathf.Rad2Deg, 0f);
-
-            // Web end plate: 50 x 110 mm, 1.5 mm proud of the 47 x 108 web.
-            b.Box(SubFrame,
-                Polar(outer - 0.0815f, angle) + (Vector3.up * (top - 0.0565f)),
-                rotation, new Vector3(0.050f, 0.110f, 0.014f));
-
-            // Bottom-flange end plate: 175 x 20 mm.
-            b.Box(SubFrame,
-                Polar(outer - 0.0985f, angle) + (Vector3.up * (top - 0.113f)),
-                rotation, new Vector3(0.175f, 0.020f, 0.014f));
-
-            Vector3 tangent = new Vector3(-Mathf.Sin(angle), 0f, Mathf.Cos(angle)) * side;
-            for (int i = 0; i < 3; i++)
+            // Hanger straps: a sleeve round the conduit, a stem up to the deck.
+            float span = (outer - L.WebIn - 0.10f) - (L.HubOuter + 0.10f);
+            int count = Mathf.Max(2, Mathf.RoundToInt(span / 0.42f) + 1);
+            float stemTop = top - UnderGap;
+            float stemHeight = stemTop - (y + radius);
+            for (int i = 0; i < count; i++)
             {
-                float r = outer - 0.155f + (i * 0.060f);
-                Vector3 point = Polar(r, angle) + (Vector3.up * (top - 0.122f));
-                b.Bolt(SubBolt, point, Vector3.down, 0.009f, 0.006f);
-            }
-
-            // Two screws through the web end plate, facing the mouth.
-            for (int i = -1; i <= 1; i += 2)
-            {
-                Vector3 point = Polar(outer - 0.0815f, angle)
-                    + (Vector3.up * (top - 0.045f - (i * 0.030f))) + (tangent * 0.008f);
-                b.Bolt(SubBolt, point, tangent, 0.007f, 0.005f);
-            }
-        }
-
-        /// <summary>
-        /// Doubler end at the hatch end of a flank rib. It follows the rib's
-        /// I-section (a web cap and a bottom-flange cap), so the beam ends in a
-        /// thickened, bolted I-end against the hatch under-flange instead of a
-        /// sawn-off cross-section or a blank plate.
-        /// </summary>
-        private static void AddHatchRibShoe(Builder b, float angle, float cutRadius, float top)
-        {
-            Quaternion rotation = Quaternion.Euler(0f, -angle * Mathf.Rad2Deg, 0f);
-            const float capThickness = 0.020f;
-            float inner = cutRadius + 0.025f;
-            float capCenter = inner + (capThickness * 0.5f);
-
-            // Web cap: covers the 40 mm web, 4 mm proud on each side.
-            b.Box(SubFrame,
-                Polar(capCenter, angle) + (Vector3.up * (top - 0.0015f - 0.036f)),
-                rotation, new Vector3(capThickness, 0.072f, 0.044f));
-
-            // Bottom-flange cap: covers the 80 x 14 mm flange, 4 mm bigger.
-            b.Box(SubFrame,
-                Polar(capCenter, angle) + (Vector3.up * (top - 0.0695f - 0.009f)),
-                rotation, new Vector3(capThickness, 0.018f, 0.086f));
-
-            Vector3 tangent = new Vector3(-Mathf.Sin(angle), 0f, Mathf.Cos(angle));
-            for (int k = -1; k <= 1; k += 2)
-            {
-                Vector3 point = Polar(capCenter, angle)
-                    + (Vector3.up * (top - 0.0865f)) + (tangent * (0.026f * k));
-                b.Bolt(SubBolt, point, Vector3.down, 0.007f, 0.005f);
+                float r = Mathf.Lerp(L.HubOuter + 0.10f, outer - L.WebIn - 0.10f, i / (float)(count - 1));
+                b.Prism(SubFrame, Polar(r, angle) + (Vector3.up * y), axis,
+                    radius + 0.004f, radius + 0.004f, 0.026f, 12, true);
+                b.Box(SubFrame,
+                    Polar(r, angle) + (Vector3.up * (y + radius + (stemHeight * 0.5f))),
+                    rotation, new Vector3(0.026f, stemHeight + 0.004f, 0.012f));
             }
         }
 
         // ─── Bolts ─────────────────────────────────────────────────────────
 
-        private static void BuildBolts(Builder b, FloorShape s, List<Vector2> cutPath,
-            List<Vector2> cutNormals, List<Vector2> outerPath)
+        private static void BuildBolts(Builder b, FloorShape s, Layout L, List<Vector2> cutPath,
+            List<Vector2> trimLoop)
         {
-            // Perimeter trim screws (on the flat crown of the trim).
-            float outerLength = PathLength(outerPath);
-            int outerCount = Mathf.Clamp(Mathf.RoundToInt(outerLength / 0.42f), 8, 96);
-            for (int i = 0; i < outerCount; i++)
+            float outer = L.Outer;
+            float top = -s.Thickness;
+
+            // Trim screws: flush round heads on the flat crown, evenly spaced along the
+            // whole loop, kept clear of the two mitred corners at the hatch mouth.
+            var closed = new List<Vector2>(trimLoop) { trimLoop[0] };
+            float loopLength = PathLength(closed);
+            int count = Mathf.Clamp(Mathf.RoundToInt(loopLength / 0.30f), 12, 160);
+            float cornerKeep = 0.07f;
+            float lowerCorner = ArcLengthTo(closed, MouthCornerIndex(trimLoop, s));
+            for (int i = 0; i < count; i++)
             {
-                float t = (i + 0.5f) / outerCount;
-                if (!SampleByLength(outerPath, t * outerLength, out Vector2 p, out Vector2 inward))
+                float d = (i + 0.5f) * (loopLength / count);
+                if (d < cornerKeep || Mathf.Abs(d - lowerCorner) < cornerKeep
+                    || Mathf.Abs(d - loopLength) < cornerKeep)
                 {
                     continue;
                 }
 
-                Vector3 point = new Vector3(p.x, 0f, p.y) + new Vector3(inward.x, 0f, inward.y) * 0.028f;
-                point.y = TrimHeight - 0.001f;
-                b.Bolt(SubBolt, point, Vector3.up, 0.0095f, 0.0050f);
+                if (!SampleByLength(closed, d, out Vector2 p, out Vector2 left))
+                {
+                    continue;
+                }
+
+                Vector2 q = p + (left * 0.028f);
+                b.RoundHead(SubBolt, new Vector3(q.x, TrimHeight + 0.0012f, q.y), Vector3.up,
+                    0.0085f, 0.0042f);
             }
 
-            // Hatch coaming screws on the top trim.
+            // Coaming bolts: hex heads on the coaming's underside, along the cut.
             float cutLength = PathLength(cutPath);
-            int cutCount = Mathf.Clamp(Mathf.RoundToInt(cutLength / 0.30f), 6, 64);
-            for (int i = 0; i < cutCount; i++)
-            {
-                float t = (i + 0.5f) / cutCount;
-                if (!SampleByLength(cutPath, t * cutLength, out Vector2 p, out _))
-                {
-                    continue;
-                }
-
-                int nearest = NearestIndex(cutPath, p);
-                Vector2 inward = cutNormals[Mathf.Clamp(nearest, 0, cutNormals.Count - 1)];
-                if (t < 0.04f || t > 0.96f)
-                {
-                    continue;
-                }
-
-                Vector3 point = new Vector3(p.x, TrimHeight - 0.001f, p.y)
-                    + new Vector3(inward.x, 0f, inward.y) * 0.028f;
-                b.Bolt(SubBolt, point, Vector3.up, 0.0095f, 0.0050f);
-            }
-
-            // Under-deck coaming return bolts (heads down, visible from below).
-            float flangeY = -s.Thickness - HatchFlangeThickness + 0.001f;
-            int underCount = Mathf.Clamp(Mathf.RoundToInt(cutLength / 0.38f), 8, 24);
+            float coamingBottom = top - CoamingPlate;
+            int underCount = Mathf.Clamp(Mathf.RoundToInt(cutLength / 0.30f), 6, 40);
             for (int i = 0; i < underCount; i++)
             {
                 float t = (i + 0.5f) / underCount;
-                if (t < 0.03f || t > 0.97f)
+                if (!SampleByLength(cutPath, t * cutLength, out Vector2 p, out Vector2 left))
                 {
                     continue;
                 }
 
-                if (!SampleByLength(cutPath, t * cutLength, out Vector2 p, out _))
+                Vector2 q = p + (left * 0.030f);
+                if (q.magnitude > outer - 0.025f)
                 {
                     continue;
                 }
 
-                int nearest = NearestIndex(cutPath, p);
-                Vector2 inward = cutNormals[Mathf.Clamp(nearest, 0, cutNormals.Count - 1)];
-                Vector3 point = new Vector3(p.x, flangeY, p.y)
-                    - (new Vector3(inward.x, 0f, inward.y) * 0.038f);
-                b.Bolt(SubBolt, point, Vector3.down, 0.010f, 0.005f);
+                b.Bolt(SubBolt, new Vector3(q.x, coamingBottom - 0.0022f, q.y), Vector3.down,
+                    0.0085f, 0.0050f);
             }
 
-            // Rolled rim lip: one bolt row around the whole tray edge, interrupted
-            // at the hatch mouth where the lip itself is interrupted.
-            float mouthDeg = (s.MouthHalfAngle * Mathf.Rad2Deg) + 6.0f;
-            int rimCount = Mathf.Clamp(Mathf.RoundToInt((2f * Mathf.PI * s.OuterRadius) / 0.42f),
-                16, 64);
-            float rimY = -s.Thickness - RimLipThickness + 0.001f;
-            for (int i = 0; i < rimCount; i++)
+            // Girder flange bolts: one row on the outer part of the bottom flange.
+            float beamBottom = top - UnderGap - BeamWebDepth - BeamFlangeThickness + 0.002f;
+            float flangeBottom = beamBottom + 0.001f - 0.018f;
+            float rowR = outer - ((L.FlangeIn + L.FlangeOut) * 0.5f) + (L.Scale * 0.040f);
+            float a0 = L.GirderStart + 0.10f;
+            float a1 = (2f * Mathf.PI) - L.GirderStart - 0.10f;
+            int girderCount = Mathf.Max(0, Mathf.RoundToInt(((a1 - a0) * rowR) / 0.40f));
+            for (int i = 0; i <= girderCount; i++)
             {
-                float angle = (2f * Mathf.PI * (i + 0.5f)) / rimCount;
-                if (Mathf.Abs(Mathf.DeltaAngle(angle * Mathf.Rad2Deg, 0f)) < mouthDeg)
+                float a = girderCount == 0 ? (a0 + a1) * 0.5f : Mathf.Lerp(a0, a1, i / (float)girderCount);
+                b.Bolt(SubBolt, Polar(rowR, a) + (Vector3.up * (flangeBottom - 0.0022f)),
+                    Vector3.down, 0.0090f, 0.0050f);
+            }
+
+            // Girder end plates: three bolts on each flange plate.
+            for (int side = -1; side <= 1 && !L.Compact; side += 2)
+            {
+                float angle = side < 0 ? L.GirderStart : (2f * Mathf.PI) - L.GirderStart;
+                for (int i = -1; i <= 1; i++)
                 {
-                    continue;
+                    float r = outer - ((L.FlangeIn + L.FlangeOut) * 0.5f) + (i * 0.050f * L.Scale);
+                    b.Bolt(SubBolt, Polar(r, angle) + (Vector3.up * (flangeBottom - 0.0022f)),
+                        Vector3.down, 0.0085f, 0.0050f);
+                }
+            }
+
+            // Hub cover bolts and the drain plug (heads down, on the recessed cover).
+            float hubBottom = beamBottom - 0.002f;
+            float coverY0 = hubBottom + 0.016f;
+            for (int i = 0; i < 8; i++)
+            {
+                float a = (2f * Mathf.PI * (i + 0.5f)) / 8f;
+                b.Bolt(SubBolt, Polar(L.HubInner * 0.74f, a) + (Vector3.up * (coverY0 - 0.0022f)),
+                    Vector3.down, 0.0075f * (L.HubOuter / 0.175f), 0.0045f);
+            }
+
+            b.Bolt(SubBolt, new Vector3(0f, coverY0 - 0.016f - 0.0030f, 0f), Vector3.down,
+                0.0120f * (L.HubOuter / 0.175f), 0.0060f);
+        }
+
+        /// <summary>Index of the loop vertex where the outer arc ends (the lower mouth corner).</summary>
+        private static int MouthCornerIndex(List<Vector2> loop, FloorShape s)
+        {
+            float ro = s.OuterRadius - TrimInset;
+            int best = 0;
+            for (int i = 1; i < loop.Count; i++)
+            {
+                // The arc points sit at radius ro; the first slot point is the first one off it.
+                if (Mathf.Abs(loop[i].magnitude - ro) > 1e-4f)
+                {
+                    return Mathf.Max(0, i - 1);
                 }
 
-                Vector3 point = Polar(s.OuterRadius - 0.020f, angle) + (Vector3.up * rimY);
-                b.Bolt(SubBolt, point, Vector3.down, 0.010f, 0.005f);
+                best = i;
             }
 
-            // Ring girder flange bolts, on the wide bottom flange.
-            int girderCount = Mathf.Clamp(Mathf.RoundToInt((2f * Mathf.PI * s.OuterRadius) / 0.55f),
-                12, 48);
-            float girderY = -s.Thickness - 0.122f + 0.001f;
-            for (int i = 0; i < girderCount; i++)
+            return best;
+        }
+
+        private static float ArcLengthTo(List<Vector2> path, int index)
+        {
+            float length = 0f;
+            for (int i = 0; i < Mathf.Min(index, path.Count - 1); i++)
             {
-                float angle = (2f * Mathf.PI * (i + 0.5f)) / girderCount;
-                if (Mathf.Abs(Mathf.DeltaAngle(angle * Mathf.Rad2Deg, 0f)) < mouthDeg)
-                {
-                    continue;
-                }
-
-                Vector3 point = Polar(s.OuterRadius - 0.090f, angle) + (Vector3.up * girderY);
-                b.Bolt(SubBolt, point, Vector3.down, 0.010f, 0.005f);
+                length += Vector2.Distance(path[i], path[i + 1]);
             }
 
-            // Hub inspection cover and its drain plug.
-            const int hubBolts = 8;
-            for (int i = 0; i < hubBolts; i++)
-            {
-                float angle = (2f * Mathf.PI * i) / hubBolts;
-                Vector3 point = Polar(0.078f, angle) + (Vector3.up * (-s.Thickness - 0.071f));
-                b.Bolt(SubBolt, point, Vector3.down, 0.009f, 0.0045f);
-            }
-
-            b.Bolt(SubBolt,
-                new Vector3(0f, -s.Thickness - 0.085f, 0f), Vector3.down, 0.012f, 0.006f);
-
-            // Bracket bolts, heads facing the bore (visible from below).
-            const int beamCount = 8;
-            for (int i = 0; i < beamCount; i++)
-            {
-                float angle = (2f * Mathf.PI * (i + 0.5f)) / beamCount;
-                if (Mathf.Abs(Mathf.DeltaAngle(angle * Mathf.Rad2Deg, 0f)) < mouthDeg + 8f)
-                {
-                    continue;
-                }
-
-                Vector3 radial = new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
-                Vector3 point = Polar(s.OuterRadius - 0.116f, angle)
-                    + (Vector3.up * (-s.Thickness - 0.155f));
-                b.Bolt(SubBolt, point, -radial, 0.012f, 0.012f);
-            }
+            return length;
         }
 
         // ─── Mass and centre of mass ───────────────────────────────────────
@@ -915,6 +1048,7 @@ namespace Galilego.Spacecraft
         public static double EstimateMassKg(float radius, float holeRadius)
         {
             var shape = new FloorShape(radius, holeRadius);
+            Layout layout = Layout.Compute(shape);
             float outer = shape.OuterRadius;
             float area = (Mathf.PI * outer * outer) - shape.CutArea;
             double deck = area * DeckKgPerM2;
@@ -925,20 +1059,11 @@ namespace Galilego.Spacecraft
             double hatchFlange =
                 ((Mathf.PI * shape.HoleRadius) + (2f * shape.SlotLength)) * HatchFlangeKgPerMeter;
             double beams = 0d;
-            const int beamCount = 8;
-            float mouthDeg = shape.MouthHalfAngle * Mathf.Rad2Deg + 6f;
             float beamLength = Mathf.Max(0f, outer - 0.28f);
-            for (int i = 0; i < beamCount; i++)
-            {
-                float angle = (2f * Mathf.PI * i) / beamCount;
-                if (Mathf.Abs(Mathf.DeltaAngle(angle * Mathf.Rad2Deg, 0f)) >= mouthDeg)
-                {
-                    beams += beamLength * (BeamKgPerMeter + BeamFlangeKgPerMeter);
-                }
-            }
+            beams += layout.BeamAngles.Count * beamLength * (BeamKgPerMeter + BeamFlangeKgPerMeter);
 
-            // Hub collar/cover, drain, conduit, data plate, hatches, bolts.
-            beams += (beamCount * BracketKg) + 32d + 6d;
+            // Hub drum, ties, conduit, brackets, bolts: same lump as before.
+            beams += (layout.BeamAngles.Count * BracketKg) + 32d + 6d;
             return deck + trim + hatch + rimLip + hatchFlange + beams;
         }
 
@@ -958,7 +1083,6 @@ namespace Galilego.Spacecraft
                 return 0f;
             }
 
-            // Cut = left half of the head circle + the straight slot rectangle.
             float halfCircle = 0.5f * Mathf.PI * h * h;
             float rect = 2f * h * shape.SlotLength;
             float cutArea = Mathf.Max(1e-6f, halfCircle + rect);
@@ -990,28 +1114,12 @@ namespace Galilego.Spacecraft
             return length;
         }
 
-        private static int NearestIndex(List<Vector2> path, Vector2 point)
-        {
-            int best = 0;
-            float bestDistance = float.MaxValue;
-            for (int i = 0; i < path.Count; i++)
-            {
-                float d = (path[i] - point).sqrMagnitude;
-                if (d < bestDistance)
-                {
-                    bestDistance = d;
-                    best = i;
-                }
-            }
-
-            return best;
-        }
-
+        /// <summary>Point at a distance along a path and the unit vector to its left (the deck side).</summary>
         private static bool SampleByLength(List<Vector2> path, float distance,
-            out Vector2 point, out Vector2 inward)
+            out Vector2 point, out Vector2 left)
         {
             point = path.Count > 0 ? path[0] : Vector2.zero;
-            inward = Vector2.zero;
+            left = Vector2.zero;
             if (path.Count < 2)
             {
                 return false;
@@ -1028,7 +1136,7 @@ namespace Galilego.Spacecraft
                     float t = segment > 1e-6f ? (distance - walked) / segment : 0f;
                     point = Vector2.Lerp(a, b, t);
                     Vector2 tangent = (b - a).normalized;
-                    inward = new Vector2(-tangent.y, tangent.x);
+                    left = new Vector2(-tangent.y, tangent.x);
                     return true;
                 }
 
@@ -1037,7 +1145,7 @@ namespace Galilego.Spacecraft
 
             point = path[path.Count - 1];
             Vector2 last = (path[path.Count - 1] - path[path.Count - 2]).normalized;
-            inward = new Vector2(-last.y, last.x);
+            left = new Vector2(-last.y, last.x);
             return true;
         }
 
@@ -1109,26 +1217,7 @@ namespace Galilego.Spacecraft
                 Vector3 pb0 = new Vector3(b.x, y0, b.y);
                 Vector3 pb1 = new Vector3(b.x, y1, b.y);
                 Vector3 pa1 = new Vector3(a.x, y1, a.y);
-                Vector3 cross = Vector3.Cross(pb0 - pa0, pb1 - pa0);
-                if (Vector3.Dot(cross, normal) < 0f)
-                {
-                    // Swap the pair so the quad faces the requested normal.
-                    AddQuad(sub, pa0, pa1, pb1, pb0, normal);
-                }
-                else
-                {
-                    AddQuad(sub, pa0, pb0, pb1, pa1, normal);
-                }
-            }
-
-            private void AddQuad(int sub, Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 normal)
-            {
-                int ia = Add(a, normal, Planar(a, TextureTile));
-                int ib = Add(b, normal, Planar(b, TextureTile));
-                int ic = Add(c, normal, Planar(c, TextureTile));
-                int id = Add(d, normal, Planar(d, TextureTile));
-                Tri(sub, ia, ib, ic);
-                Tri(sub, ia, ic, id);
+                AddQuadAuto(sub, pa0, pb0, pb1, pa1, normal, normal);
             }
 
             /// <summary>Horizontal polygon filled by ear clipping.</summary>
@@ -1163,8 +1252,6 @@ namespace Galilego.Spacecraft
                         Vector2 c = points[i2];
                         float cross = Cross(b - a, c - b);
 
-                        // Collinear vertices (slot sides) are removed, not turned
-                        // into zero-area triangles.
                         if (Mathf.Abs(cross) <= 1e-9f)
                         {
                             indices.RemoveAt(i);
@@ -1174,7 +1261,7 @@ namespace Galilego.Spacecraft
 
                         if (cross < 0f)
                         {
-                            continue;                     // reflex vertex
+                            continue;
                         }
 
                         bool ear = true;
@@ -1221,7 +1308,6 @@ namespace Galilego.Spacecraft
                 }
                 else if (indices.Count > 3)
                 {
-                    // Fallback fan: keeps a malformed edge case from losing the deck.
                     Vector2 a = points[indices[0]];
                     for (int i = 1; i < indices.Count - 1; i++)
                     {
@@ -1233,81 +1319,118 @@ namespace Galilego.Spacecraft
                 }
             }
 
-            /// <summary>Sweep a closed profile along an OPEN path; profile x is the left side.</summary>
-            public void SweepOpen(int sub, List<Vector2> path2D, Vector2[] profile, bool caps)
+            /// <summary>
+            /// Sweep a closed profile along a path. The profile is (lateral, up);
+            /// lateral is the LEFT of travel in plan (the deck side for a CCW outline).
+            /// The profile winding is detected and corrected, so a caller cannot
+            /// produce an inside-out solid. A closed path is mitred at its corners;
+            /// an open path can be capped. maxRadius &gt; 0 pulls every vertex back
+            /// onto that circle (a bar that must end flush with the rim).
+            /// </summary>
+            public void Sweep(int sub, List<Vector2> path2D, Vector2[] profileIn, bool closed,
+                bool caps, float maxRadius)
             {
                 int n = path2D.Count;
-                if (n < 2 || profile == null || profile.Length < 3)
+                if (n < 2 || profileIn == null || profileIn.Length < 3)
                 {
                     return;
                 }
 
-                var path = new List<Vector3>(n);
+                Vector2[] profile = OrientClockwise(profileIn);
+                int pc = profile.Length;
+                var ring = new Vector3[n][];
+                var tangents = new Vector3[n];
                 for (int i = 0; i < n; i++)
                 {
-                    path.Add(new Vector3(path2D[i].x, 0f, path2D[i].y));
-                }
-
-                var lateral = new Vector3[n];
-                for (int i = 0; i < n; i++)
-                {
-                    Vector3 prev = path[Mathf.Max(0, i - 1)];
-                    Vector3 next = path[Mathf.Min(n - 1, i + 1)];
-                    Vector3 tangent = next - prev;
-                    tangent.y = 0f;
-                    if (tangent.sqrMagnitude < 1e-10f)
+                    Vector2 prev = closed ? path2D[(i - 1 + n) % n] : path2D[Mathf.Max(0, i - 1)];
+                    Vector2 next = closed ? path2D[(i + 1) % n] : path2D[Mathf.Min(n - 1, i + 1)];
+                    Vector2 here = path2D[i];
+                    Vector2 tp = (here - prev).sqrMagnitude > 1e-12f ? (here - prev).normalized : (next - here).normalized;
+                    Vector2 tn = (next - here).sqrMagnitude > 1e-12f ? (next - here).normalized : tp;
+                    Vector2 m = tp + tn;
+                    m = m.sqrMagnitude > 1e-8f ? m.normalized : tn;
+                    float miter = Mathf.Clamp(1f / Mathf.Max(0.5f, (m.x * tn.x) + (m.y * tn.y)), 1f, 1.7f);
+                    Vector3 lateral = new Vector3(-m.y, 0f, m.x);
+                    tangents[i] = new Vector3(m.x, 0f, m.y);
+                    ring[i] = new Vector3[pc];
+                    for (int k = 0; k < pc; k++)
                     {
-                        tangent = Vector3.forward;
-                    }
+                        Vector3 p = new Vector3(here.x, 0f, here.y)
+                            + (lateral * (profile[k].x * miter)) + (Vector3.up * profile[k].y);
+                        if (maxRadius > 0f)
+                        {
+                            float r = Mathf.Sqrt((p.x * p.x) + (p.z * p.z));
+                            if (r > maxRadius && r > 1e-6f)
+                            {
+                                float f = maxRadius / r;
+                                p = new Vector3(p.x * f, p.y, p.z * f);
+                            }
+                        }
 
-                    tangent.Normalize();
-                    lateral[i] = new Vector3(-tangent.z, 0f, tangent.x);
-                }
-
-                for (int i = 0; i < n - 1; i++)
-                {
-                    int j = i + 1;
-                    for (int k = 0; k < profile.Length; k++)
-                    {
-                        int k2 = (k + 1) % profile.Length;
-                        Vector3 p0 = path[i] + (lateral[i] * profile[k].x) + (Vector3.up * profile[k].y);
-                        Vector3 p1 = path[i] + (lateral[i] * profile[k2].x) + (Vector3.up * profile[k2].y);
-                        Vector3 p2 = path[j] + (lateral[j] * profile[k2].x) + (Vector3.up * profile[k2].y);
-                        Vector3 p3 = path[j] + (lateral[j] * profile[k].x) + (Vector3.up * profile[k].y);
-
-                        // Profile points run clockwise in (lateral, up); this order
-                        // gives an outward-facing strip for a CCW path.
-                        Vector3 cross = Vector3.Cross(p1 - p0, p2 - p0);
-                        Vector3 mid = (p0 + p2) * 0.5f;
-                        var center = (p0 + p1 + p2 + p3) * 0.25f;
-                        AddQuadAuto(sub, p0, p1, p2, p3, cross, center - mid);
+                        ring[i][k] = p;
                     }
                 }
 
-                if (caps)
+                int segments = closed ? n : n - 1;
+                for (int i = 0; i < segments; i++)
                 {
-                    AddCap(sub, path[0], lateral[0], profile, -1f);
-                    AddCap(sub, path[n - 1], lateral[n - 1], profile, 1f);
+                    int j = (i + 1) % n;
+                    Vector3 lateralMid = new Vector3(-(tangents[i].z + tangents[j].z), 0f,
+                        tangents[i].x + tangents[j].x).normalized;
+                    for (int k = 0; k < pc; k++)
+                    {
+                        int k2 = (k + 1) % pc;
+                        Vector2 e = profile[k2] - profile[k];
+                        // Outward normal of an edge of a clockwise (lateral, up) profile.
+                        Vector3 normal = (lateralMid * -e.y) + (Vector3.up * e.x);
+                        AddQuadAuto(sub, ring[i][k], ring[i][k2], ring[j][k2], ring[j][k], normal, normal);
+                    }
+                }
+
+                if (caps && !closed)
+                {
+                    AddProfileCap(sub, ring[0], -tangents[0]);
+                    AddProfileCap(sub, ring[n - 1], tangents[n - 1]);
                 }
             }
 
-            private void AddCap(int sub, Vector3 center, Vector3 lateral, Vector2[] profile, float sign)
+            private static Vector2[] OrientClockwise(Vector2[] profile)
             {
-                Vector3 centroid = center;
+                float area = 0f;
                 for (int i = 0; i < profile.Length; i++)
                 {
-                    centroid += (lateral * (profile[i].x / profile.Length))
-                        + (Vector3.up * (profile[i].y / profile.Length));
+                    Vector2 a = profile[i];
+                    Vector2 b = profile[(i + 1) % profile.Length];
+                    area += (a.x * b.y) - (b.x * a.y);
                 }
 
-                Vector3 normal = sign >= 0f ? Vector3.Cross(Vector3.up, lateral).normalized
-                    : -Vector3.Cross(Vector3.up, lateral).normalized;
+                if (area <= 0f)
+                {
+                    return profile;
+                }
+
+                var reversed = new Vector2[profile.Length];
                 for (int i = 0; i < profile.Length; i++)
                 {
-                    int j = (i + 1) % profile.Length;
-                    Vector3 a = center + (lateral * profile[i].x) + (Vector3.up * profile[i].y);
-                    Vector3 b = center + (lateral * profile[j].x) + (Vector3.up * profile[j].y);
-                    FlatTriangle(sub, centroid, a, b, normal, TextureTile);
+                    reversed[i] = profile[profile.Length - 1 - i];
+                }
+
+                return reversed;
+            }
+
+            private void AddProfileCap(int sub, Vector3[] ring, Vector3 normal)
+            {
+                Vector3 centroid = Vector3.zero;
+                for (int i = 0; i < ring.Length; i++)
+                {
+                    centroid += ring[i];
+                }
+
+                centroid /= ring.Length;
+                Vector3 n = normal.normalized;
+                for (int i = 0; i < ring.Length; i++)
+                {
+                    FlatTriangle(sub, centroid, ring[i], ring[(i + 1) % ring.Length], n, TextureTile);
                 }
             }
 
@@ -1322,12 +1445,8 @@ namespace Galilego.Spacecraft
                     normal = Vector3.up;
                 }
 
-                // The explicit normal is the lighting/winding contract. Box and
-                // bolt faces arrive in the wrong order for some normals; without
-                // this flip their top faces are front-facing from below and
-                // z-fight with the deck underside (the "everything flickers"
-                // under the floor). A sweep passes its own cross product here, so
-                // the dot is positive and nothing changes.
+                // The explicit normal is the lighting/winding contract: the quad is
+                // flipped when its winding disagrees, so no face is ever inside out.
                 Vector3 cross = Vector3.Cross(b - a, c - a);
                 if (Vector3.Dot(cross, normal) < 0f)
                 {
@@ -1344,7 +1463,31 @@ namespace Galilego.Spacecraft
                 Tri(sub, ia, ic, id);
             }
 
-            /// <summary>Annular sector solid (deck, beams).</summary>
+            /// <summary>Quad with per-vertex normals (round parts); winding follows their average.</summary>
+            private void AddSmoothQuad(int sub, Vector3 a, Vector3 b, Vector3 c, Vector3 d,
+                Vector3 na, Vector3 nb, Vector3 nc, Vector3 nd)
+            {
+                Vector3 avg = na + nb + nc + nd;
+                Vector3 cross = Vector3.Cross(b - a, c - a);
+                if (Vector3.Dot(cross, avg) < 0f)
+                {
+                    Vector3 swap = b;
+                    b = d;
+                    d = swap;
+                    swap = nb;
+                    nb = nd;
+                    nd = swap;
+                }
+
+                int ia = Add(a, na, Planar(a, TextureTile));
+                int ib = Add(b, nb, Planar(b, TextureTile));
+                int ic = Add(c, nc, Planar(c, TextureTile));
+                int id = Add(d, nd, Planar(d, TextureTile));
+                Tri(sub, ia, ib, ic);
+                Tri(sub, ia, ic, id);
+            }
+
+            /// <summary>Annular sector solid (deck, beams, girder).</summary>
             public void SectorSolid(int sub, float r0, float r1, float a0, float a1,
                 float y0, float y1, int segments, bool caps)
             {
@@ -1361,46 +1504,25 @@ namespace Galilego.Spacecraft
                     FlatQuad(sub, pa0, pb0, pb1, pa1, y1, true, TextureTile);
                     FlatQuad(sub, pa0, pb0, pb1, pa1, y0, false, TextureTile);
 
-                    // Outer and inner walls.
                     Vector3 nOut = new Vector3(Mathf.Cos((aa + ab) * 0.5f), 0f,
                         Mathf.Sin((aa + ab) * 0.5f));
                     Wall(sub, Polar2(r1, aa), Polar2(r1, ab), y0, y1, nOut);
-                    Wall(sub, Polar2(r0, aa), Polar2(r0, ab), y0, y1, -nOut);
-
-                    if (caps)
+                    if (r0 > 0.0015f)
                     {
-                        // a0 cap faces -tangent, a1 cap faces +tangent.
+                        Wall(sub, Polar2(r0, aa), Polar2(r0, ab), y0, y1, -nOut);
+                    }
+
+                    if (caps && i == 0)
+                    {
                         Wall(sub, Polar2(r0, aa), Polar2(r1, aa), y0, y1,
                             new Vector3(Mathf.Sin(aa), 0f, -Mathf.Cos(aa)));
+                    }
+
+                    if (caps && i == segments - 1)
+                    {
                         Wall(sub, Polar2(r0, ab), Polar2(r1, ab), y0, y1,
                             new Vector3(-Mathf.Sin(ab), 0f, Mathf.Cos(ab)));
                     }
-                }
-            }
-
-            /// <summary>Annulus band between two (radius, height) edges, from a0 to a1.</summary>
-            public void RingBand(int sub, float rTop, float yTop, float rBottom, float yBottom,
-                float a0, float a1, int segments)
-            {
-                segments = Mathf.Max(3, segments);
-                for (int i = 0; i < segments; i++)
-                {
-                    float aa = Mathf.Lerp(a0, a1, i / (float)segments);
-                    float ab = Mathf.Lerp(a0, a1, (i + 1) / (float)segments);
-                    float mid = (aa + ab) * 0.5f;
-                    var radial = new Vector3(Mathf.Cos(mid), 0f, Mathf.Sin(mid));
-                    float dr = rBottom - rTop;
-                    float dy = yBottom - yTop;
-                    Vector3 normal = (radial * -dy) + (Vector3.up * dr);
-                    normal = normal.sqrMagnitude > 1e-12f ? normal.normalized : radial;
-
-                    Vector3 p0 = new Vector3(Mathf.Cos(aa) * rTop, yTop, Mathf.Sin(aa) * rTop);
-                    Vector3 p1 = new Vector3(Mathf.Cos(aa) * rBottom, yBottom,
-                        Mathf.Sin(aa) * rBottom);
-                    Vector3 p2 = new Vector3(Mathf.Cos(ab) * rBottom, yBottom,
-                        Mathf.Sin(ab) * rBottom);
-                    Vector3 p3 = new Vector3(Mathf.Cos(ab) * rTop, yTop, Mathf.Sin(ab) * rTop);
-                    AddQuadAuto(sub, p0, p1, p2, p3, normal, normal);
                 }
             }
 
@@ -1430,52 +1552,24 @@ namespace Galilego.Spacecraft
                 AddQuadAuto(sub, p000, p100, p110, p010, -nz, -nz);
             }
 
-            /// <summary>
-            /// Rectangular box whose bottom face is smaller. A tapered gusset ends
-            /// like a formed steel web instead of a saw-cut block.
-            /// </summary>
-            public void TaperedBox(int sub, Vector3 center, Quaternion rotation, Vector3 size,
-                float bottomScaleX, float bottomScaleZ)
-            {
-                float sx = size.x * 0.5f;
-                float sy = size.y * 0.5f;
-                float sz = size.z * 0.5f;
-                float bx = Mathf.Max(0.05f, bottomScaleX) * sx;
-                float bz = Mathf.Max(0.05f, bottomScaleZ) * sz;
-
-                Vector3 t00 = center + (rotation * new Vector3(-sx, sy, -sz));
-                Vector3 t01 = center + (rotation * new Vector3(-sx, sy, sz));
-                Vector3 t10 = center + (rotation * new Vector3(sx, sy, -sz));
-                Vector3 t11 = center + (rotation * new Vector3(sx, sy, sz));
-                Vector3 b00 = center + (rotation * new Vector3(-bx, -sy, -bz));
-                Vector3 b01 = center + (rotation * new Vector3(-bx, -sy, bz));
-                Vector3 b10 = center + (rotation * new Vector3(bx, -sy, -bz));
-                Vector3 b11 = center + (rotation * new Vector3(bx, -sy, bz));
-
-                Vector3 up = rotation * Vector3.up;
-                AddQuadAuto(sub, t00, t01, t11, t10, up, up);
-                AddQuadAuto(sub, b00, b10, b11, b01, -up, -up);
-
-                Side(sub, t00, b00, b10, t10, rotation * Vector3.back);
-                Side(sub, t01, t11, b11, b01, rotation * Vector3.forward);
-                Side(sub, t00, t01, b01, b00, rotation * Vector3.left);
-                Side(sub, t10, b10, b11, t11, rotation * Vector3.right);
-            }
-
-            private void Side(int sub, Vector3 a, Vector3 b, Vector3 c, Vector3 d,
-                Vector3 reference)
-            {
-                Vector3 normal = Vector3.Cross(b - a, c - a);
-                if (Vector3.Dot(normal, reference) < 0f)
-                {
-                    normal = -normal;
-                }
-
-                AddQuadAuto(sub, a, b, c, d, normal, reference);
-            }
-
-            /// <summary>Hex bolt head along an arbitrary axis.</summary>
+            /// <summary>Hex bolt head along an arbitrary axis (flat-shaded).</summary>
             public void Bolt(int sub, Vector3 center, Vector3 axis, float radius, float height)
+            {
+                Prism(sub, center, axis, radius, radius, height, 6, false);
+            }
+
+            /// <summary>Low round screw head: a 12-sided frustum with smooth sides.</summary>
+            public void RoundHead(int sub, Vector3 center, Vector3 axis, float radius, float height)
+            {
+                Prism(sub, center, axis, radius, radius * 0.72f, height, 12, true);
+            }
+
+            /// <summary>
+            /// Closed prism/frustum along an axis, centred on 'center'. The base
+            /// (radius rBase) is at the -axis end, the top (rTop) at the +axis end.
+            /// </summary>
+            public void Prism(int sub, Vector3 center, Vector3 axis, float rBase, float rTop,
+                float length, int sides, bool smooth)
             {
                 axis.Normalize();
                 Vector3 reference = Mathf.Abs(Vector3.Dot(axis, Vector3.up)) > 0.9f
@@ -1483,24 +1577,34 @@ namespace Galilego.Spacecraft
                     : Vector3.up;
                 Vector3 right = Vector3.Cross(reference, axis).normalized;
                 Vector3 up = Vector3.Cross(axis, right).normalized;
-                Vector3 h = axis * (height * 0.5f);
+                Vector3 h = axis * (length * 0.5f);
 
-                const int sides = 6;
                 var bottom = new Vector3[sides];
-                var top = new Vector3[sides];
+                var topRing = new Vector3[sides];
+                var radial = new Vector3[sides];
                 for (int i = 0; i < sides; i++)
                 {
                     float angle = 2f * Mathf.PI * i / sides;
-                    Vector3 radial = (right * Mathf.Cos(angle)) + (up * Mathf.Sin(angle));
-                    bottom[i] = center - h + (radial * radius);
-                    top[i] = center + h + (radial * radius);
+                    radial[i] = (right * Mathf.Cos(angle)) + (up * Mathf.Sin(angle));
+                    bottom[i] = center - h + (radial[i] * rBase);
+                    topRing[i] = center + h + (radial[i] * rTop);
                 }
 
+                float slope = rBase - rTop;
                 for (int i = 0; i < sides; i++)
                 {
                     int j = (i + 1) % sides;
-                    Vector3 normal = ((bottom[i] + bottom[j]) * 0.5f - center).normalized;
-                    AddQuadAuto(sub, bottom[i], bottom[j], top[j], top[i], normal, normal);
+                    Vector3 ni = ((radial[i] * length) + (axis * slope)).normalized;
+                    Vector3 nj = ((radial[j] * length) + (axis * slope)).normalized;
+                    if (smooth)
+                    {
+                        AddSmoothQuad(sub, bottom[i], bottom[j], topRing[j], topRing[i], ni, nj, nj, ni);
+                    }
+                    else
+                    {
+                        Vector3 face = (((radial[i] + radial[j]) * 0.5f) * length + (axis * slope)).normalized;
+                        AddQuadAuto(sub, bottom[i], bottom[j], topRing[j], topRing[i], face, face);
+                    }
                 }
 
                 Vector3 centroidBottom = center - h;
@@ -1509,7 +1613,7 @@ namespace Galilego.Spacecraft
                 {
                     int j = (i + 1) % sides;
                     FlatTriangle(sub, centroidBottom, bottom[j], bottom[i], -axis, TextureTile);
-                    FlatTriangle(sub, centroidTop, top[i], top[j], axis, TextureTile);
+                    FlatTriangle(sub, centroidTop, topRing[i], topRing[j], axis, TextureTile);
                 }
             }
 
