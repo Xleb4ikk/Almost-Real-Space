@@ -147,6 +147,9 @@ namespace Galilego.Spacecraft
         private const float CoamingPlate = 0.012f;
         private const float CoamingLipDepth = 0.085f;
 
+        /// <summary>How deep the girder's chord end sits inside the coaming's width, m.</summary>
+        private const float GirderEndBury = 0.030f;
+
         private const float TextureTile = 0.55f;
         private const float TrimInset = 0.004f;
         private const double DeckKgPerM2 = 21d;
@@ -229,6 +232,10 @@ namespace Galilego.Spacecraft
             public float FlangeIn;
             public float FlangeOut;
             public float GirderStart;
+            /// <summary>|z| of the girder's chord end (part frame), when <see cref="GirderChord"/>.</summary>
+            public float GirderCut;
+            /// <summary>The girder ends on a straight chord buried in the coaming (not a radial cap).</summary>
+            public bool GirderChord;
             public bool Compact;
             public int BeamSlots;
             public readonly List<float> BeamAngles = new List<float>();
@@ -258,12 +265,32 @@ namespace Galilego.Spacecraft
                 l.FlangeIn = GirderFlangeIn * l.Scale;
                 l.FlangeOut = GirderFlangeOut * l.Scale;
 
-                // The girder stops where its inner flange edge clears the coaming
-                // lip by 12 mm, so the two never overlap and never leave a wedge.
+                // The girder dies into the hatch coaming. A RADIAL end cannot be
+                // buried in the coaming: a radial face is a line through the ring
+                // axis and the coaming's face is a straight line along the slot, so
+                // the two can only meet at a point — the end always showed a wedge
+                // of open air (1 cm at the flange, 8 cm at the rim). The end is a
+                // CHORD instead, parallel to the coaming's face, pushed GirderEndBury
+                // into the coaming's 75 mm width: the whole end face is inside the
+                // coaming's footprint, so the girder reads as running into the arch.
                 float rIn = Mathf.Max(0.05f, outer - l.FlangeIn);
-                float need = h + CoamingWidth + 0.012f;
-                l.GirderStart = Mathf.Max(Mathf.Asin(Mathf.Clamp(need / rIn, 0f, 0.98f)),
-                    s.MouthHalfAngle + 0.05f);
+                float cutWanted = h + CoamingWidth - GirderEndBury;
+                float cutMin = h + 0.010f;
+                float cutMax = rIn - 0.040f;
+                l.GirderChord = !l.Compact && cutMax > cutMin + 0.020f;
+                l.GirderCut = Mathf.Clamp(cutWanted, cutMin, Mathf.Max(cutMin, cutMax));
+                if (l.GirderChord)
+                {
+                    // Start angle at the flange's inner edge: the largest angle the
+                    // chord end reaches, so the stiffeners and the bolt row stay clear.
+                    l.GirderStart = Mathf.Asin(Mathf.Clamp(l.GirderCut / rIn, 0f, 0.98f));
+                }
+                else
+                {
+                    float need = h + CoamingWidth + 0.012f;
+                    l.GirderStart = Mathf.Max(Mathf.Asin(Mathf.Clamp(need / rIn, 0f, 0.98f)),
+                        s.MouthHalfAngle + 0.05f);
+                }
 
                 float clear = (BeamFlangeWidth * 0.5f) + CoamingWidth + 0.02f;
                 float rEnd = outer - l.WebIn + 0.005f;
@@ -722,12 +749,24 @@ namespace Galilego.Spacecraft
             float flangeBottom = flangeTop - 0.018f;
 
             // ── Ring girder: T-section ──
-            b.SectorSolid(SubFrame, outer - L.WebIn, outer - L.WebOut, a0, a1,
-                top - GirderWebDepth, top - UnderGap, seg, true);
-            b.SectorSolid(SubFrame, outer - L.FlangeIn, outer - L.FlangeOut, a0, a1,
-                flangeBottom, flangeTop, seg, true);
-            AddGirderEndCap(b, L, top, flangeTop, flangeBottom, a0);
-            AddGirderEndCap(b, L, top, flangeTop, flangeBottom, a1);
+            if (L.GirderChord)
+            {
+                // Both ends are straight chords buried in the coaming, so the
+                // girder runs into the arch instead of stopping beside it.
+                b.BandSolid(SubFrame, outer - L.WebIn, outer - L.WebOut, L.GirderCut,
+                    top - GirderWebDepth, top - UnderGap, seg);
+                b.BandSolid(SubFrame, outer - L.FlangeIn, outer - L.FlangeOut, L.GirderCut,
+                    flangeBottom, flangeTop, seg);
+            }
+            else
+            {
+                b.SectorSolid(SubFrame, outer - L.WebIn, outer - L.WebOut, a0, a1,
+                    top - GirderWebDepth, top - UnderGap, seg, true);
+                b.SectorSolid(SubFrame, outer - L.FlangeIn, outer - L.FlangeOut, a0, a1,
+                    flangeBottom, flangeTop, seg, true);
+                AddGirderEndCap(b, L, top, flangeTop, flangeBottom, a0);
+                AddGirderEndCap(b, L, top, flangeTop, flangeBottom, a1);
+            }
 
             // ── Web stiffeners: evenly spaced, clear of beams and the cable run ──
             float ductAngle = DuctAngle(L);
@@ -990,8 +1029,13 @@ namespace Galilego.Spacecraft
             float beamBottom = top - UnderGap - BeamWebDepth - BeamFlangeThickness + 0.002f;
             float flangeBottom = beamBottom + 0.001f - 0.018f;
             float rowR = outer - ((L.FlangeIn + L.FlangeOut) * 0.5f) + (L.Scale * 0.040f);
-            float a0 = L.GirderStart + 0.10f;
-            float a1 = (2f * Mathf.PI) - L.GirderStart - 0.10f;
+            // The row starts clear of the girder's end face: on the chord, the angle
+            // where the chord crosses the bolt circle (not the flange-inner one).
+            float rowStart = L.GirderChord
+                ? Mathf.Asin(Mathf.Clamp(L.GirderCut / Mathf.Max(0.05f, rowR), 0f, 0.98f))
+                : L.GirderStart;
+            float a0 = rowStart + (L.GirderChord ? 0.06f : 0.10f);
+            float a1 = (2f * Mathf.PI) - a0;
             int girderCount = Mathf.Max(0, Mathf.RoundToInt(((a1 - a0) * rowR) / 0.40f));
             for (int i = 0; i <= girderCount; i++)
             {
@@ -1000,8 +1044,9 @@ namespace Galilego.Spacecraft
                     Vector3.down, 0.0090f, 0.0050f);
             }
 
-            // Girder end plates: three bolts on each flange plate.
-            for (int side = -1; side <= 1 && !L.Compact; side += 2)
+            // Girder end plates: three bolts on each flange plate (radial ends only —
+            // a chord end is buried in the coaming and has no plate to bolt).
+            for (int side = -1; side <= 1 && !L.Compact && !L.GirderChord; side += 2)
             {
                 float angle = side < 0 ? L.GirderStart : (2f * Mathf.PI) - L.GirderStart;
                 for (int i = -1; i <= 1; i++)
@@ -1537,6 +1582,68 @@ namespace Galilego.Spacecraft
                         Wall(sub, Polar2(r0, ab), Polar2(r1, ab), y0, y1,
                             new Vector3(-Mathf.Sin(ab), 0f, Mathf.Cos(ab)));
                     }
+                }
+            }
+
+            /// <summary>
+            /// Annular band (r0…r1) closed on the +X side by two straight chords at
+            /// |z| = cut, so both end faces are PLANES parallel to a wall that runs
+            /// along X — a beam dying square into that wall. The ends are solid
+            /// (closed by the band's own walls), so no cap plate is needed.
+            /// A radial <see cref="SectorSolid"/> cannot do this: a radial face is a
+            /// line through the ring axis, so against a straight wall it can only
+            /// meet at a point and always leaves a tapering wedge of open air.
+            /// </summary>
+            public void BandSolid(int sub, float r0, float r1, float cut, float y0, float y1,
+                int segments)
+            {
+                if (r1 <= r0 + 0.002f)
+                {
+                    return;
+                }
+
+                cut = Mathf.Clamp(cut, 0.002f, r0 - 0.004f);
+                float aIn = Mathf.Asin(cut / r0);
+                float aOut = Mathf.Asin(cut / r1);
+                float xIn = Mathf.Sqrt(Mathf.Max(0f, (r0 * r0) - (cut * cut)));
+                float xOut = Mathf.Sqrt(Mathf.Max(0f, (r1 * r1) - (cut * cut)));
+                segments = Mathf.Max(6, segments);
+
+                var pts = new List<Vector2>((3 * segments) + 4);
+                // Outer arc, the long way round: +cut → π → -cut.
+                float from = aOut;
+                float to = (2f * Mathf.PI) - aOut;
+                for (int i = 0; i <= segments; i++)
+                {
+                    pts.Add(Polar2(r1, Mathf.Lerp(from, to, i / (float)segments)));
+                }
+
+                // Lower chord: outer circle → inner circle at z = -cut.
+                pts.Add(new Vector2(xIn, -cut));
+
+                // Inner arc, the long way back through −π, ending at +cut.
+                float iFrom = -aIn;
+                float iTo = -((2f * Mathf.PI) - aIn);
+                for (int i = 1; i < segments; i++)
+                {
+                    pts.Add(Polar2(r0, Mathf.Lerp(iFrom, iTo, i / (float)segments)));
+                }
+
+                EnsureCounterClockwise(pts);
+                Polygon(sub, pts, y1, true, TextureTile);
+                Polygon(sub, pts, y0, false, TextureTile);
+                for (int i = 0; i < pts.Count; i++)
+                {
+                    Vector2 a = pts[i];
+                    Vector2 b = pts[(i + 1) % pts.Count];
+                    Vector2 e = b - a;
+                    float len = e.magnitude;
+                    if (len < 1e-5f)
+                    {
+                        continue;
+                    }
+
+                    Wall(sub, a, b, y0, y1, new Vector3(e.y / len, 0f, -e.x / len));
                 }
             }
 

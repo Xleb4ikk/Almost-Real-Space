@@ -77,10 +77,13 @@ reads as a lit tray rather than a black disc. The structure is dark anodised
 steel:
 
 * **T-section ring girder** under the wall: a 47 mm web (108 mm deep) and a
-  173 mm bottom flange (18 mm). It stops where its inner flange edge clears the
-  coaming lip by 12 mm (at least `MouthHalfAngle + 0.05`), and both ends are
-  closed by **web and flange end plates**. Section sizes scale with the bore
-  (`outer / 0.9`, clamped 0.45…1).
+  173 mm bottom flange (18 mm). Both ends are **straight chords** at
+  `|y| = h + CoamingWidth − 30 mm` — planes parallel to the coaming's face,
+  buried 30 mm inside its 75 mm width — so the girder runs into the hatch arch
+  and disappears under it instead of stopping beside it. Section sizes scale with
+  the bore (`outer / 0.9`, clamped 0.45…1). Compact plates (`outer < 0.9 m`),
+  where that chord does not fit, keep a radial end closed by web and flange
+  **end plates**.
 * **Radial I-beams** (46 × 80 web, 92 × 16 flange) from the hub drum to the
   girder web: `4 × ceil(bore / 0.7)` slots — 8, 12, 16 or 20 — and any slot whose
   centre line would cross the hatch clearance is dropped. The web runs 25 mm
@@ -190,10 +193,20 @@ procedural `PartIcons.DrawFloor` is the fallback top-down icon.
   dotted and the dots shimmer as the camera moves (the "мерцание по краю"
   report). The trim screws are countersunk, 0.4 mm proud; the row is still
   visible from above.
-* **A capped girder end that hugs the hatch still reads as a cut.** The girder
-  stops at `GirderStart`, derived from the coaming's outer lip plus 12 mm, never
-  closer than `MouthHalfAngle + 0.05`. The end plates and the flange bolt row
-  use the same angle, or they float in the opening.
+* **The girder's end must be a CHORD, not a radial cut.** A radial end face is a
+  line through the ring axis; the coaming's face is a straight line along the
+  slot, so the two can only meet at a single point — the end always left a wedge
+  of open air, 12 mm at the flange's inner edge and 76 mm at the rim on a 2.87 m
+  plate, with the bolted end plate silhouetted inside it ("центральная балка до
+  арки не доходит"). `Builder.BandSolid` closes the annular band on the plane
+  `|y| = cut`, so the end face is parallel to the coaming and sits
+  `GirderEndBury = 30 mm` inside its width: the whole end lands inside the
+  coaming's footprint and reads as welded into the arch. Keep the radial end
+  (with end plates) only for `Compact` plates, where a chord would not fit above
+  `rIn − 40 mm`. A chord end needs **no** end plates — they would be buried in
+  the coaming and their bolts would poke out of its underside; the end-plate bolt
+  row is skipped for exactly that reason and the flange bolt row starts from the
+  angle where the chord crosses the bolt circle.
 * **The underside must not flicker.** Understructure tops (ring girder, hub,
   I-beams, coaming) sit 1.5 mm *below* the deck underside, and `AddQuadAuto`
   flips box/bolt quads against their explicit normal. A beam top coplanar with
@@ -223,6 +236,11 @@ procedural `PartIcons.DrawFloor` is the fallback top-down icon.
 * `AgentScripts/FloorTrimCheck.cs` — the trim-screw contract: the heads must sit
   `0.40 mm` proud of the crown at every plate size (a button head is 3.3 mm and
   shimmers along the rim).
+* `AgentScripts/GirderGapProbe.cs` — where the ring girder's end sits relative to
+  the coaming, in angles and metres, for every placed floor.
+* `AgentScripts/GirderGapShot.cs` — temp under-floor cameras (`Plan`, `Hero`,
+  `End`) to look at the girder/coaming joint; `capture_game_view --camera
+  GirderGapCam`, then `Cleanup`.
 * `AgentScripts/FlickerProbe.cs` — coplanar and near-coplanar triangle pairs in
   the placed mesh, grouped by submesh, with a same/opposite-facing split.
 * `AgentScripts/FloorScreenProbe.cs` — projects the mesh with the game camera and
