@@ -1311,9 +1311,31 @@ namespace Galilego.Building
         }
 
         /// <summary>
+        /// How deep a deck collider has to hang below its walking surface (m).
+        /// The plate is only the top of the part: the M-07 tray carries a ring
+        /// girder, radial I-beams and a hatch coaming, and the M-06 shelf its own
+        /// ribs — up to ~0.2 m below the sheet. A plate-only collider stopped the
+        /// 1.45 m capsule with its eye (1.30 m) still inside that structure, so
+        /// from below the deck could be entered with the camera: the underside
+        /// read as a texture you can put your head through. The boxes keep their
+        /// top at the deck (y = 0), so walking does not move; between the ribs the
+        /// collider is a little deeper than the visible sheet, which no 0.5 m
+        /// capsule can reach anyway (the gaps between ribs are 0.1–0.2 m).
+        /// </summary>
+        private static float DeckColliderDepth(Transform root, float plate)
+        {
+            MeshFilter filter = root.GetComponent<MeshFilter>();
+            Mesh mesh = filter != null ? filter.sharedMesh : null;
+            float under = mesh != null ? -mesh.bounds.min.y : 0f;
+            return Mathf.Min(0.5f, Mathf.Max(Mathf.Max(0.02f, plate), under));
+        }
+
+        /// <summary>
         /// Player collision of the M-06 shelf: chord boxes across the arc. The
         /// boxes are flat on top (y = 0) and leave the central hole empty, so the
         /// crew can stand on the ledge and still drop through the service hole.
+        /// They reach the bottom of the ribs (<see cref="DeckColliderDepth"/>), so
+        /// the tray is solid from below as well.
         /// </summary>
         private static void BuildShelfColliders(Transform root, ProceduralShelf shelf)
         {
@@ -1325,6 +1347,7 @@ namespace Galilego.Building
             int count = Mathf.Clamp(Mathf.CeilToInt((angle * rMid) / 0.55f), 1, 128);
             float step = angle / count;
             float chord = (2f * rMid * Mathf.Sin(step * 0.5f)) * 1.03f;
+            float thickness = DeckColliderDepth(root, shelf.Thickness);
 
             for (int i = 0; i < count; i++)
             {
@@ -1332,11 +1355,11 @@ namespace Galilego.Building
                 var go = new GameObject("ShelfDeck " + (i + 1));
                 go.transform.SetParent(root, false);
                 go.transform.localPosition = new Vector3(
-                    rMid * Mathf.Cos(a), -shelf.Thickness * 0.5f, rMid * Mathf.Sin(a));
+                    rMid * Mathf.Cos(a), -thickness * 0.5f, rMid * Mathf.Sin(a));
                 go.transform.localRotation = Quaternion.Euler(0f, -a * Mathf.Rad2Deg, 0f);
 
                 var box = go.AddComponent<BoxCollider>();
-                box.size = new Vector3(depth, shelf.Thickness, chord);
+                box.size = new Vector3(depth, thickness, chord);
             }
         }
 
@@ -1350,7 +1373,9 @@ namespace Galilego.Building
         ///    cell that would intrude into the cut is subdivided until it is
         ///    either clear of the trim or fully under the lip, so the hatch edge
         ///    has no invisible step.
-        /// The hatch stays walk-through; the deck is flat at y = 0.
+        /// The hatch stays walk-through; the deck surface is flat at y = 0 and the
+        /// cells reach the bottom of the understructure (girder, I-beams, coaming
+        /// lip — see <see cref="DeckColliderDepth"/>).
         /// </summary>
         private static void BuildFloorColliders(Transform root, ProceduralFloor floor)
         {
@@ -1358,7 +1383,7 @@ namespace Galilego.Building
             float h = Mathf.Clamp(floor.HoleRadius,
                 FloorMesh.MinHoleRadius(outer), FloorMesh.MaxHoleRadius(outer));
             float c = Mathf.Max(0.02f, outer - (FloorMesh.SlotReach * h));
-            float thickness = Mathf.Max(0.02f, floor.Thickness);
+            float thickness = DeckColliderDepth(root, Mathf.Max(0.02f, floor.Thickness));
 
             // The trim is TrimWidth wide and 22 mm proud: a collider edge under
             // it is physically blocked, so the cell step is never a visible ledge.

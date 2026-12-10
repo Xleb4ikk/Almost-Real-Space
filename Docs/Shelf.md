@@ -37,7 +37,11 @@ of revolution. The body centre is carried by `PhysicsCenterLocal`
 zone from building a solid proxy prism over the whole bore. The player walks on
 the chord boxes created by `BuildCatalog.BuildShelfColliders`; those colliders
 stay visible in flight (`SetPartColliders` treats the shelf like the capsule and
-the ring).
+the ring). The boxes' top is the deck (`y = 0`) and they reach the **bottom of
+the rails** (`PartCatalog.DeckColliderDepth` reads the built mesh — 0.28 m on
+the full ring), so the tray is solid from below too: with plate-thin boxes the
+1.45 m capsule stopped with its eye (1.30 m) inside the rails and the deck could
+be entered with the camera.
 
 ## Gotchas
 

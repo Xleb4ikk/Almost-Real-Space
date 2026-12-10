@@ -120,7 +120,14 @@ steel:
 * The flight definition is a **cylinder of the bore radius** for inertia only:
   `InertiaOnly = true`, `PlayerPassthrough = true`. A solid contact-zone proxy
   would seal the hatch and the bore.
-* Player collision is two layers of flat `BoxCollider` cells at `y = 0`:
+* Player collision is two layers of `BoxCollider` cells whose **top** is at
+  `y = 0` and which reach the **bottom of the understructure** — the girder, the
+  I-beams and the coaming lip hang to -0.202 m on the 4.74 m plate, so the cells
+  are that deep (`PartCatalog.DeckColliderDepth` reads the built mesh). A
+  plate-only collider (85 mm) stopped the 1.45 m capsule with its eye (1.30 m)
+  still inside the ribs, and the underside could be entered with the camera —
+  the "texture you can put your head through". Between the ribs the collider is
+  a little deeper than the visible sheet; no 0.5 m capsule fits there anyway.
   * a gap-free polar grid. Each cell's tangential size is taken at its ring's
     **outer** radius, so neighbours overlap near the inner edge instead of
     opening radial cracks (the old mid-radius chords left ~11 % of the deck
