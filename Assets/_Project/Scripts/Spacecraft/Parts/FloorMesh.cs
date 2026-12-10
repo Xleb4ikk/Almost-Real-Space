@@ -640,10 +640,16 @@ namespace Galilego.Spacecraft
         /// </summary>
         private static void BuildTrim(Builder b, List<Vector2> loop)
         {
+            // The outer face sits 2 mm inside the deck edge. The loop already runs
+            // TrimInset (4 mm) inside the rim and outside the cut, so the old
+            // -0.004 put the face exactly ON the cut wall and the outer wall: the
+            // same plane over 6 mm of height, and the wall's segments cross the
+            // trim's chords — the dashed, toothed line that shimmers along the
+            // edge. 2 mm is several times the depth resolution at 10 m.
             var profile = new[]
             {
-                new Vector2(-0.004f, -0.006f),
-                new Vector2(-0.004f, 0.010f),
+                new Vector2(-0.002f, -0.006f),
+                new Vector2(-0.002f, 0.010f),
                 new Vector2(0.004f, 0.019f),
                 new Vector2(0.018f, TrimHeight),
                 new Vector2(TrimWidth - 0.012f, TrimHeight),
