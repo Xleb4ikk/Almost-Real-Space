@@ -33,23 +33,42 @@ is the rounded well.
 | Submesh | Material | Contents |
 | --- | --- | --- |
 | 0 | `FloorDeckMaterial` | continuous walking deck **and the same satin underside** |
-| 1 | `FloorFrameMaterial` | outer wall, bottom bevel, rim lip, rounded rim/hatch trim, radial seams, centre cover, T-ring girder, I-beams, hub collar, hatch under-flange, conduit and data plate |
+| 1 | `FloorFrameMaterial` | outer wall, one-piece rounded trim, panel joints, hub cover frame, T-ring girder with end plates, web stiffeners, hub drum, radial I-beams, L-section hatch coaming, two cross-ties, cable run |
 | 2 | `FloorSafetyMaterial` | ochre paint on the hatch walls and a 55 mm painted stripe on the deck around the hatch |
-| 3 | `FloorBoltMaterial` | bolt heads on the trim, rim lip, hatch under-flange, centre cover, hub cover and brackets |
+| 3 | `FloorBoltMaterial` | countersunk trim screws, coaming bolts, girder flange and end-plate bolts, hub cover bolts and drain plug |
 
 * The deck is a **keyhole polygon**: outer arc, two straight slot sides and the
   round head. It is triangulated by ear clipping; the boundary has a straight
   mouth at the rim, which is the "wall side is straight" the player sees.
 * The hatch radius is `h`; the head centre is `OuterRadius - 1.15 h` from the
   axis. The slot is tangent to the head, so its width is `2 h`. `h` is clamped to
-  `0.15…0.34 × bore` (at most 1.15 m), leaving a usable crescent at the maximum.
+  `MinHoleRadius`…`MaxHoleRadius` — 0.25 × bore (at most 0.20 m) up to
+  0.34 × bore (at most 1.15 m), leaving a usable crescent at the maximum.
 * Local **+X is the hatch**. The part rotation points it at the chosen wall angle;
   the mesh is rebuilt only when the hatch radius changes.
-* A 512² coin-grip albedo (`FloorDeckCoinGrip`) and a matching tangent normal map
-  are generated in code. The tile is 0.55 m and the UVs are planar, so the grip
-  keeps its physical size on a 3 m and on a 10 m deck and never stretches around
-  the hatch. This is deliberately **not** the shelf's diamond tread.
-* The top has five radial panel seams and a bolted centre access cover.
+* Arc detail is 0.05 m per segment (`64…320` segments by bore), so a 4.74 m plate
+  is ~88 k vertices; the deck and the trim share that pitch.
+* A 1024² **diamond-tread** albedo and a matching tangent normal map are
+  generated in code from **one shared height field**. The tile is 0.55 m with 12
+  lugs per axis (46 mm pitch), neighbouring lugs at ±45° — the classic «ромб».
+  The UVs are planar, so the tread keeps its physical size on a 3 m and on a 10 m
+  deck and never stretches around the hatch. Base color 0.86, metallic 0.30,
+  smoothness 0.38; the tread normal scale is 0.85.
+* The top has one **panel joint per radial beam**, each running from the hub
+  cover's frame to the rim trim and carrying a row of round screws, plus a
+  bolted hub access cover (a dark frame ring and a satin cover plate). There is
+  no separate data plate.
+
+### Trim
+
+* **One continuous rounded bar** swept along the whole deck outline — rim, both
+  slot sides and the hatch head — as a **closed loop**, so no trim starts or
+  ends in mid-air. The two sharp corners at the mouth are mitred.
+* 52 mm profile, 22 mm crown, foot sunk 6 mm into the deck. The outer face sits
+  **2 mm inside** the deck edge (see Gotchas — flush with the wall is a
+  coplanar surface).
+* Trim screws every ~0.30 m around the loop, **countersunk 0.4 mm proud**,
+  kept clear of the two mitred corners (see Gotchas).
 
 ### Underside
 
@@ -57,27 +76,31 @@ The underside is the same satin sheet as the top (submesh 0), so the structure
 reads as a lit tray rather than a black disc. The structure is dark anodised
 steel:
 
-* **T-section ring girder** under the wall: a 47 mm web and a 173 mm bottom
-  flange. It is interrupted at the hatch mouth, `0.10 rad` wider than the slot,
-  and its two open ends are closed by **T-section end plates** (a web cap and a
-  bottom-flange cap, both bolted). The extra mouth gap keeps the wide flange end
-  away from the opening instead of hugging it like a cut-off wing.
-* **Seven radial I-beams** (web + bottom flange) from the hub collar to the ring
-  girder; the eighth direction is the hatch.
-* **Hatch-flank ribs** (two light I-beams) run between the head and the ring
-  girder and die into the hatch under-flange through **I-section doubler shoes**
-  (a web cap plus a bottom-flange cap, bolted). The shoe hides the rib's cut and
-  bridges the 25–45 mm gap.
-* **Wall gussets** under the girder taper to a formed foot; they touch the liner
-  instead of hanging 55 mm inside the wall.
-* **Hub**: an open collar with a recessed, bolted inspection cover and a small
-  drain boss.
-* **Rolled rim**: a bottom bevel from the side wall to the under face and a thin
-  under-rim lip with its own bolt row.
-* **Hatch under-flange**: a 62 mm return flange under the deck along the whole
-  cut, with a bolt row; from below the hatch is a framed opening, not a cut hole.
-* **One cable conduit** with three clamps, two end brackets and a light cover
-  strip, plus a small data plate opposite, both between beams.
+* **T-section ring girder** under the wall: a 47 mm web (108 mm deep) and a
+  173 mm bottom flange (18 mm). It stops where its inner flange edge clears the
+  coaming lip by 12 mm (at least `MouthHalfAngle + 0.05`), and both ends are
+  closed by **web and flange end plates**. Section sizes scale with the bore
+  (`outer / 0.9`, clamped 0.45…1).
+* **Radial I-beams** (46 × 80 web, 92 × 16 flange) from the hub drum to the
+  girder web: `4 × ceil(bore / 0.7)` slots — 8, 12, 16 or 20 — and any slot whose
+  centre line would cross the hatch clearance is dropped. The web runs 25 mm
+  into the hub wall and 5 mm into the girder web; the bottom flange butts flush
+  against the girder web.
+* **Web stiffeners** in the girder: a 70 × 12 mm plate between the flanges every
+  ~0.42 m, skipping beams and the cable bay.
+* **Hub**: a cast drum (outer radius from the beam pitch, its bore 57 % of that),
+  the beams die into its wall; a recessed cover plate with eight bolts and a drain
+  plug.
+* **L-section hatch coaming** under the cut: 75 mm wide, 12 mm plate, 85 mm lip,
+  top 1 mm above the deck underside and flush with the rim. It frames the
+  opening from below instead of the old return flange.
+* **Two cross-ties** (40 × 66 web, 80 × 14 flange) from the coaming lip to the
+  nearest radial beam on each side, radially away from the head — square
+  T-joints at both ends.
+* **One cable run**: a Ø 36 mm conduit from the hub drum to the girder web, in a
+  bay near 157.5°, with a gland ring at each end and hanger straps to the deck.
+* Small floors (`outer < 0.9 m`) are **compact**: no stiffeners, no ties, no
+  cable run, a smaller hub.
 
 ## Physics
 
@@ -87,6 +110,10 @@ steel:
 * `PhysicsCenterLocal.x` is the **opposite** of the hatch centroid
   (`FloorMesh.CenterRadius`), so the mass centre is slightly away from the hatch.
   A full disc without a hatch would be 0.
+* `EstimateMassKg` uses the **same `Layout`** as the mesh: deck area, trim and
+  hatch perch, the actual number of radial beams and their length. A 4.74 m
+  plate at the default hatch is ~2.4 t; the beam count, not a fixed seven, is
+  what drives the mass.
 * The flight definition is a **cylinder of the bore radius** for inertia only:
   `InertiaOnly = true`, `PlayerPassthrough = true`. A solid contact-zone proxy
   would seal the hatch and the bore.
@@ -113,7 +140,7 @@ coverage from a white-background pass, which under-read a bright subject and
 then the unpremultiply turned the whole deck into a flat white blob. The builder
 preview now renders a **true silhouette pass** (all renderers swapped to an
 unlit white mask, floor hidden) and keys with that mask; bright flat decks keep
-their real colour and the coin grip is visible in the inventory portrait. The
+their real colour and the tread is visible in the inventory portrait. The
 procedural `PartIcons.DrawFloor` is the fallback top-down icon.
 
 ## Gotchas
@@ -129,45 +156,52 @@ procedural `PartIcons.DrawFloor` is the fallback top-down icon.
   and the bore, the same trap as the shelf's `InertiaOnly` proxy.
 * **The cut path's normals point INTO the opening.** `BuildCutPath` returns
   `inward`; the painted stripe is on the deck, so it must be offset by
-  `-inward`. The first cut offset the stripe by `+inward`, which put the whole
-  band 5–10.5 cm out over the void — the ochre ribbon hanging in the hatch
-  (reported twice). The stripe now starts exactly at the trim edge
-  (`SafetyInner = TrimWidth`), is only 0.8 mm proud and stops
-  `SafetyEndMargin = 0.10 m` short of the wall at the mouth.
+  `-inward`. Laid on the opening side it hung over the void — the ochre ribbon
+  in the hatch (reported twice). The stripe now starts exactly at the trim edge
+  (`SafetyInner = TrimWidth`), is 1.2 mm proud, and both ends are clamped to the
+  rim trim's inner edge; `SafetyEndMargin` is 0 and kept only for compatibility.
+  Any screw row on the trim must step to the **`left` of travel** (the deck
+  side), never `+inward`.
 * **Never size a polar collision cell by its mid radius.** The chord at `rMid`
   is shorter than the required chord at `r1`, so adjacent cells diverge and open
   radial cracks; the first grid left 11 % of the deck unsupported and felt
   "crooked". Use `r1 × sin(step/2)` (with a small overlap). The hatch lip is
   a separate row of boxes whose inner face sits under the 50 mm trim.
-* **The rim bevel, rim lip and ring girder are interrupted at the mouth.** A
-  full 360° band bridges the keyhole mouth at the bottom of the plate and turns
-  the walk-through hatch into a 38 mm toe-catcher. They stop at
-  `MouthHalfAngle + 0.10`; the bolt loops skip the same arc. (The outer wall and
-  top trim stop at the cut itself — they are above the understructure and do
-  not bridge the opening.)
 * **Lip boxes need ~17 mm of end overlap.** Neighbouring chord boxes meet at an
   angle; without the overlap their outer corners leave a ~2 cm radial sliver at
   every seam, 17 cm from the cut. The 34 mm extension closes it.
-* **Never end an understructure member in a bare cross-section in view.** The
-  first underside pass left the two hatch-flank ribs sawn off 10 cm from the
-  hole and the T-ring girder open at the mouth — "эти детали тупо обрезаются".
-  Every exposed end is now closed: T-section girder end plates (web + flange
-  caps), rib shoes matching the rib's I-section (welded to the hatch
-  under-flange), tapered gusset feet, conduit end brackets. A member that dies
-  inside another member (radials into the girder, beams into the hub collar)
-  needs no cap; check the ends that are in open air from below.
-* **A capped girder end that hugs the hatch still reads as a cut.** The mouth
-  gap is `MouthHalfAngle + 0.10 rad`, not `+ 0.03`: the extra ~0.24 m moves the
-  wide bottom flange away from the opening. The bolts on the rim lip and the
-  girder use the same gap, or they float in the opening.
+* **Every member ends inside another member.** The radial webs run 5 mm into the
+  girder web and start 25 mm inside the hub wall; stiffeners butt into the web;
+  the cable conduit runs into the hub and the girder. A member that stops in
+  open air reads as a sawn-off part from below ("эти детали тупо обрезаются").
+  Check the ends that are in open air from below.
+* **The trim's outer face must not be coplanar with the cut wall.** The trim
+  loop is the deck outline inset by `TrimInset` (4 mm), so a profile point at
+  `-0.004` cancels the inset exactly: the face lands ON the cut wall and the
+  outer wall over 6 mm of height. The wall is an arc and the trim's face is a
+  polygon of chords, so the two surfaces cross and the wall's segments alternate
+  with the trim's — a dashed, toothed line that shimmers along the whole edge.
+  The profile starts at `-0.002`: a 2 mm setback, several times the depth
+  resolution at the plate's size. A coplanar-pair scan keyed by triangle normals
+  misses this (neighbouring wall segments differ by ~1°); probe pixels with
+  `AgentScripts/FloorRayProbe.cs` instead.
+* **A raised screw head on a 50 mm crown reads as a dashed line.** At eye level a
+  3.3 mm-proud head hides ~37 mm of the crown behind it, so the trim looks
+  dotted and the dots shimmer as the camera moves (the "мерцание по краю"
+  report). The trim screws are countersunk, 0.4 mm proud; the row is still
+  visible from above.
+* **A capped girder end that hugs the hatch still reads as a cut.** The girder
+  stops at `GirderStart`, derived from the coaming's outer lip plus 12 mm, never
+  closer than `MouthHalfAngle + 0.05`. The end plates and the flange bolt row
+  use the same angle, or they float in the opening.
 * **The underside must not flicker.** Understructure tops (ring girder, hub,
-  I-beams) sit 1.5 mm *below* the deck underside, and `AddQuadAuto` flips
-  box/bolt quads against their explicit normal. A beam top coplanar with the deck
-  bottom, or a box top winding left unflipped, makes the beam face front-facing
-  from below and z-fights the deck — the "everything under the floor flickers"
-  report. The underside skin is submesh 0 (same satin sheet as the top); the
-  structure is submesh 1, so there is no fifth material to wire through
-  `ProceduralFloor`, the ghost paint or the preview.
+  I-beams, coaming) sit 1.5 mm *below* the deck underside, and `AddQuadAuto`
+  flips box/bolt quads against their explicit normal. A beam top coplanar with
+  the deck bottom, or a box top winding left unflipped, makes the beam face
+  front-facing from below and z-fights the deck — the "everything under the
+  floor flickers" report. The underside skin is submesh 0 (same satin sheet as
+  the top); the structure is submesh 1, so there is no fifth material to wire
+  through `ProceduralFloor`, the ghost paint or the preview.
 * The preview mask material is created and destroyed with the preview rig; it is
   not an asset.
 
@@ -181,6 +215,25 @@ procedural `PartIcons.DrawFloor` is the fallback top-down icon.
   prints the unsupported deck samples, the covered hatch samples and the worst
   gap. The default plate must read `missing=0`, `gaps=0` and `hatchCoverage
   covered=0`; run it after changing the collision or the trim width.
+* `AgentScripts/FloorUnderProbe.cs` — the underside contract at the default and
+  maximum hatch: every bolt must read `floating=0` (its centre within 4.5 mm of
+  a non-bolt surface) and every I-beam/rib `openEnds=0`; it also writes
+  top/under/side PNGs to `AgentScripts/out`. Run it after touching the
+  understructure, the trim or the bolt rows.
+* `AgentScripts/FloorTrimCheck.cs` — the trim-screw contract: the heads must sit
+  `0.40 mm` proud of the crown at every plate size (a button head is 3.3 mm and
+  shimmers along the rim).
+* `AgentScripts/FlickerProbe.cs` — coplanar and near-coplanar triangle pairs in
+  the placed mesh, grouped by submesh, with a same/opposite-facing split.
+* `AgentScripts/FloorScreenProbe.cs` — projects the mesh with the game camera and
+  writes a false-colour submesh map, so a flickering pixel can be attributed to
+  deck, frame, paint or bolts.
+* `AgentScripts/FloorRayProbe.cs` — casts rays through a screen box and prints
+  the winning submesh and triangle; this is what found the trim/wall coplanarity.
+* `AgentScripts/TrimRender.cs` — builds a temporary plate + camera at the
+  player's local pose and renders it through the real floor materials
+  (`capture_game_view --camera TrimRenderCam`), then `Cleanup`. Useful for a
+  still of the edge without entering Play.
 * `AgentScripts/FloorSceneProbe.cs` — a temporary lit ring + floor above the pad
   for a Play-mode `capture_game_view` shot; `Build`/`Cleanup`.
 * In game: place a ring, take the floor from the catalog, aim at the inner wall,
