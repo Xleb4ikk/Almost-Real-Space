@@ -471,6 +471,9 @@ namespace Galilego.Building
                     }
                 }
             }
+
+            // The joins decide which end is free; the lids follow them.
+            RefreshHullCaps();
         }
 
         // ─── Ghost placement (before the size drag) ──────────────────────────

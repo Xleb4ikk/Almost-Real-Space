@@ -1156,6 +1156,11 @@ namespace Galilego.Building
             // is pulled flush and rigidly attached.
             WeldLoosePartsAtLaunch();
 
+            // The capsule is finished: close the free top end of every hull-ring stack
+            // with a flat lid. After the welds (a welded-on part occupies the top node)
+            // and before SetPartColliders: the lid's collider is a part collider too.
+            HullCapsForLaunch();
+
             // The launch history: one card per flown design, named by this moment.
             // Taken after the welds so an unchanged rocket hashes the same next time.
             SaveLaunchSnapshot();
@@ -1427,6 +1432,7 @@ namespace Galilego.Building
 
             SetPartColliders(true);
             FairingRestoreAfterFlight();
+            HullCapsAfterFlight();
             RefreshVisualLocals();
 
             // Put the visuals/colliders on the pad right now, not in LateUpdate: the
@@ -1700,6 +1706,16 @@ namespace Galilego.Building
                         Radius = PartCatalog.FloorDefaultRadius,
                         Height = PartCatalog.FloorThickness,
                     };
+                case PartKind.HullCap:
+                    // The host ring supplies the diameter: the lid is always the
+                    // ring's size, so the preset carries only a demo radius for
+                    // the card and the hotbar icon.
+                    return new PartPreset
+                    {
+                        Kind = kind,
+                        Radius = PartCatalog.HullCapDefaultRadius,
+                        Height = PartCatalog.MeasureHullCap(PartCatalog.HullCapDefaultRadius).Height,
+                    };
                 default:
                     PartCatalog.EngineTemplate engine = DefaultEngine;
                     return new PartPreset
@@ -1750,6 +1766,13 @@ namespace Galilego.Building
                 // aimed, the card/preview shows the default full disc.
                 return PartCatalog.MeasureFloor(
                     PartCatalog.FloorDefaultRadius, PartCatalog.FloorDefaultHole);
+            }
+
+            if (preset.Kind == PartKind.HullCap)
+            {
+                // The lid takes its radius from the aimed ring; until then the
+                // card/preview shows the default Ø 3 m lid.
+                return PartCatalog.MeasureHullCap(PartCatalog.HullCapDefaultRadius);
             }
 
             return PartCatalog.Measure(preset.Kind, preset.Radius, 0f, DefaultEngine);
@@ -1848,6 +1871,34 @@ namespace Galilego.Building
                 ShipTransform, hullRingSealed: part.Sealed, hullRingWindowShare: part.WindowShare,
                 shelfArc: part.ShelfArc, shelfDepth: part.ShelfDepth, floorHole: part.FloorHole);
 
+            // The lid was built for the plain M-05 wall; on a glazed M-05W the
+            // spigot and the ceiling liner follow the 10 mm thicker wall.
+            if (kind == PartKind.HullCap && parentIndex >= 0 && parentIndex < parts.Count
+                && part.Visual != null && part.Visual.Root != null
+                && PartCatalog.IsHullRing(parts[parentIndex].Kind))
+            {
+                ProceduralHullCap cap = part.Visual.Root.GetComponent<ProceduralHullCap>();
+                if (cap != null)
+                {
+                    cap.BoreRadius = Mathf.Max(0.05f, metrics.Radius
+                        - PartCatalog.HullRingWallThickness(parts[parentIndex].Kind));
+                    cap.Rebuild();
+                }
+
+                // A launch fitting (HullCaps = Always) on that ring is now redundant
+                // and would z-fight with the part: remove it and re-capture the ring's
+                // renderer list.
+                PlacedPart host = parts[parentIndex];
+                if (host.Visual != null && host.Visual.Root != null)
+                {
+                    ProceduralHullRing hostRing = host.Visual.Root.GetComponent<ProceduralHullRing>();
+                    if (hostRing != null && ProceduralHullCap.Unmount(hostRing))
+                    {
+                        RecaptureHullRingRenderers(host);
+                    }
+                }
+            }
+
             parts.Add(part);
 
             if (parentIndex >= 0 && parentIndex < parts.Count - 1)
@@ -1941,15 +1992,16 @@ namespace Galilego.Building
 
             PlacedPart part = parts[index];
 
-            // Interior shelves and floors belong to their ring: removing the ring
-            // removes them too. Removing the ring alone would leave a floating
-            // ledge or a sealed deck in the air (children become roots).
+            // Interior shelves, floors and the top lid belong to their ring:
+            // removing the ring removes them too. Removing the ring alone would
+            // leave a floating ledge, a sealed deck or a lid in the air.
             if (PartCatalog.IsHullRing(part.Kind))
             {
                 for (int i = parts.Count - 1; i >= 0; i--)
                 {
                     if (i != index && parts[i].ParentIndex == index
-                        && (parts[i].Kind == PartKind.Shelf || parts[i].Kind == PartKind.Floor))
+                        && (parts[i].Kind == PartKind.Shelf || parts[i].Kind == PartKind.Floor
+                            || parts[i].Kind == PartKind.HullCap))
                     {
                         RemoveAt(i);
                         if (i < index)
@@ -2356,7 +2408,29 @@ namespace Galilego.Building
             Vector3 rayDirection = Zone.transform.InverseTransformDirection(camera.transform.forward);
             float coneTangent = AimCone.Tangent(camera);
 
-            bool hasSnap = BuildMath.TryFindSnap(parts, metrics, rayOrigin, rayDirection, coneTangent, out BuildMath.SnapHit snap);
+            bool hasSnap;
+            BuildMath.SnapHit snap;
+            if (SelectedPreset.Kind == PartKind.HullCap)
+            {
+                // A lid is a universal cap: aim anywhere at the top of the stack.
+                // The generous top aim catches a wide ring's opening (the strict
+                // node cone needs the crosshair on the axis point in empty air);
+                // the ring/tank below then dictates the lid's diameter.
+                hasSnap = BuildMath.TryFindTopNodeAim(
+                        parts, rayOrigin, rayDirection, HullCapAimScale, out snap)
+                    || (BuildMath.TryFindSnap(parts, metrics, rayOrigin, rayDirection, coneTangent, out snap)
+                        && snap.OnTop);
+                if (hasSnap)
+                {
+                    metrics = PartCatalog.MeasureHullCap(
+                        Mathf.Max(0.05f, parts[snap.PartIndex].Metrics.TopRadius));
+                }
+            }
+            else
+            {
+                hasSnap = BuildMath.TryFindSnap(
+                    parts, metrics, rayOrigin, rayDirection, coneTangent, out snap);
+            }
 
             // Shift — fit the contacting diameter to the node. This is the
             // difference between "a tank of roughly the right size hovering over

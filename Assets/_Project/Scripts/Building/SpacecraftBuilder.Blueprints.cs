@@ -241,7 +241,7 @@ namespace Galilego.Building
                 return false;
             }
 
-            if (d.Kind < (int)PartKind.Engine || d.Kind > (int)PartKind.Floor)
+            if (d.Kind < (int)PartKind.Engine || d.Kind > (int)PartKind.HullCap)
             {
                 return false;
             }

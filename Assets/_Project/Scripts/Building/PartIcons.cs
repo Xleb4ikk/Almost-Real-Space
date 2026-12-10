@@ -21,6 +21,7 @@ namespace Galilego.Building
         private static Texture2D hullRingWindow;
         private static Texture2D shelf;
         private static Texture2D floor;
+        private static Texture2D hullCap;
 
         private static readonly System.Collections.Generic.Dictionary<string, Texture2D> overrides =
             new System.Collections.Generic.Dictionary<string, Texture2D>();
@@ -89,6 +90,13 @@ namespace Galilego.Building
                     }
 
                     return floor;
+                case PartKind.HullCap:
+                    if (hullCap == null)
+                    {
+                        hullCap = DrawHullCap();
+                    }
+
+                    return hullCap;
                 default:
                     if (tank == null)
                     {
@@ -424,6 +432,105 @@ namespace Galilego.Building
                 int y = cy - Mathf.RoundToInt(center + i);
                 Set(pixels, cx - Mathf.RoundToInt(hole), y, new Color(0.10f, 0.11f, 0.13f));
                 Set(pixels, cx + Mathf.RoundToInt(hole), y, new Color(0.10f, 0.11f, 0.13f));
+            }
+
+            return Finish(pixels);
+        }
+
+        // ─── M-08 hull cap: a bolted lid seen from above ─────────────────────
+
+        private static Texture2D DrawHullCap()
+        {
+            var pixels = NewCanvas(new Color(0f, 0f, 0f, 0f));
+            const int cx = Size / 2;
+            const int cy = Size / 2;
+            const float outer = 38f;
+            const float boltCircle = 33.5f;
+            const int bolts = 16;
+
+            for (int y = 0; y < Size; y++)
+            {
+                for (int x = 0; x < Size; x++)
+                {
+                    float dx = x - cx;
+                    float dy = y - cy;
+                    float r = Mathf.Sqrt((dx * dx) + (dy * dy));
+                    if (r > outer)
+                    {
+                        continue;
+                    }
+
+                    // Satin aluminium plate, slightly brighter toward the rim.
+                    float t = r / outer;
+                    float shade = 0.62f + (0.12f * t);
+                    var color = new Color(0.70f * shade, 0.71f * shade, 0.72f * shade);
+
+                    // Recessed field: a faint dark step inside the bolt band and
+                    // the raised bead ring around the hatch well.
+                    if (r < boltCircle - 5.5f)
+                    {
+                        color *= 0.965f;
+                    }
+
+                    if (r > 26.5f && r < 27.6f)
+                    {
+                        color = new Color(0.60f, 0.615f, 0.63f);
+                    }
+
+                    // Black rubber seal, steel hatch, boss handle.
+                    if (r > 9.6f && r < 11.2f)
+                    {
+                        color = new Color(0.055f, 0.055f, 0.06f);
+                    }
+                    else if (r <= 9.6f)
+                    {
+                        float hatchShade = 0.30f + (0.10f * (1f - (r / 9.6f)));
+                        color = new Color(hatchShade, hatchShade * 1.02f, hatchShade * 1.06f);
+                    }
+
+                    if (r < 2.2f)
+                    {
+                        color = new Color(0.46f, 0.47f, 0.49f);
+                    }
+
+                    // Rim: dark trim and a bright chamfer line.
+                    if (r > outer - 3.2f)
+                    {
+                        color = new Color(0.18f, 0.19f, 0.21f);
+                    }
+                    else if (r > outer - 4.2f)
+                    {
+                        color = new Color(0.82f, 0.84f, 0.87f);
+                    }
+
+                    // Bolt heads on the ring's bolt circle.
+                    for (int b = 0; b < bolts; b++)
+                    {
+                        float a = (Mathf.PI * 2f * b / bolts) + 0.12f;
+                        float bx = cx + (Mathf.Cos(a) * boltCircle);
+                        float by = cy + (Mathf.Sin(a) * boltCircle);
+                        float bd = Mathf.Sqrt(((x - bx) * (x - bx)) + ((y - by) * (y - by)));
+                        if (bd < 1.6f)
+                        {
+                            color = new Color(0.87f, 0.88f, 0.90f);
+                        }
+                        else if (bd < 2.1f)
+                        {
+                            color = new Color(0.30f, 0.31f, 0.33f);
+                        }
+                    }
+
+                    Set(pixels, x, y, color);
+                }
+            }
+
+            // Dark edge around the whole plate.
+            for (int angle = 0; angle < 360; angle++)
+            {
+                float a = angle * Mathf.Deg2Rad;
+                int ox = cx + Mathf.RoundToInt(Mathf.Cos(a) * outer);
+                int oy = cy + Mathf.RoundToInt(Mathf.Sin(a) * outer);
+                Set(pixels, ox, oy, new Color(0.12f, 0.13f, 0.15f));
             }
 
             return Finish(pixels);

@@ -41,7 +41,16 @@ namespace Galilego.Building
         /// a keyhole hatch at the wall. The hatch rotates around the ring (where
         /// the player aims) and its round head is sized by the vertical drag.
         /// </summary>
-        Floor = 9
+        Floor = 9,
+
+        /// <summary>
+        /// M-08 hull cap: a flat bolted lid that closes the free top end of a
+        /// stack. A universal stack part (the part below is the parent); on a
+        /// hull ring it takes the ring's diameter, on any other top its top
+        /// radius. Without a placed cap the builder mounts a thin launch-only
+        /// lid itself (HullCapMode).
+        /// </summary>
+        HullCap = 10
     }
 
     /// <summary>

@@ -219,6 +219,79 @@ namespace Galilego.Building
         }
 
         /// <summary>
+        /// Generous top-node aim for a flat lid (the M-08 cap): the NEAREST free
+        /// top in front of the reticle wins when the crosshair is anywhere over
+        /// the part's silhouette — either the ray crosses the part's top plane
+        /// inside its top radius, or the axis node lies within that radius of the
+        /// ray. The strict <see cref="TryFindSnap"/> cone needs the crosshair on
+        /// the axis point in empty air above a wide bore, which made a lid on a
+        /// ring nearly impossible to place. The returned pivot is the top node
+        /// itself (the lid's bottom is its pivot, so Bottom = 0).
+        /// </summary>
+        public static bool TryFindTopNodeAim(
+            IReadOnlyList<PlacedPart> parts, Vector3 rayOrigin, Vector3 rayDirection,
+            float toleranceScale, out SnapHit hit)
+        {
+            hit = default;
+            bool found = false;
+            float bestAlong = float.MaxValue;
+
+            for (int i = 0; i < parts.Count; i++)
+            {
+                PlacedPart p = parts[i];
+                if (p.TopOccupied || p.Radial)
+                {
+                    continue;
+                }
+
+                float radius = Mathf.Max(0.05f, p.Metrics.TopRadius);
+                Vector3 node = p.Pivot + new Vector3(0f, p.Metrics.Top, 0f);
+                Vector3 d = node - rayOrigin;
+                float along = Vector3.Dot(d, rayDirection);
+                if (along < 0.2f || along > SnapReach)
+                {
+                    continue;
+                }
+
+                Vector3 lateral = d - (rayDirection * along);
+                bool nearNode = lateral.sqrMagnitude <= (radius * toleranceScale) * (radius * toleranceScale);
+                bool throughTop = false;
+
+                // Looking down into a wide ring: the ray crosses the top plane
+                // inside the opening before it reaches the far wall.
+                if (Mathf.Abs(rayDirection.y) > 1e-4f)
+                {
+                    float t = (node.y - rayOrigin.y) / rayDirection.y;
+                    if (t >= 0.2f && t <= SnapReach)
+                    {
+                        Vector3 point = rayOrigin + (rayDirection * t);
+                        float dx = point.x - p.Pivot.x;
+                        float dz = point.z - p.Pivot.z;
+                        if (((dx * dx) + (dz * dz)) <= radius * radius)
+                        {
+                            throughTop = true;
+                            along = t;
+                        }
+                    }
+                }
+
+                if (!nearNode && !throughTop)
+                {
+                    continue;
+                }
+
+                if (along < bestAlong)
+                {
+                    bestAlong = along;
+                    hit = new SnapHit(i, true, node);
+                    found = true;
+                }
+            }
+
+            return found;
+        }
+
+        /// <summary>
         /// Which of the two caught nodes is closer to the reticle center: a
         /// smaller angular offset beats distance; on near-equal offset — the closer along the ray.
         /// </summary>

@@ -231,6 +231,11 @@ namespace Galilego.Building
             AddIconJob(PartKind.Floor, null,
                 PartCatalog.MeasureFloor(
                     PartCatalog.FloorDefaultRadius, PartCatalog.FloorDefaultHole), null);
+
+            // M-08 cap: the default Ø 3 m lid; the installed one takes the host
+            // ring's diameter, so this is the card's demo size.
+            AddIconJob(PartKind.HullCap, null,
+                PartCatalog.MeasureHullCap(PartCatalog.HullCapDefaultRadius), null);
         }
 
         /// <summary>
@@ -319,7 +324,7 @@ namespace Galilego.Building
             Vector3 previousFloor = floor != null ? floor.transform.localScale : Vector3.one;
 
             float iconMargin = kind == PartKind.Shelf ? IconMargin * 1.16f
-                : kind == PartKind.Floor ? IconMargin * 1.20f : IconMargin;
+                : kind == PartKind.Floor || kind == PartKind.HullCap ? IconMargin * 1.20f : IconMargin;
             Frame(iconHeight, iconRadius, ViewDirection(kind), iconMargin, onGrid);
 
             // The icon is shot in the same studio as the live frame: without its own
@@ -867,6 +872,12 @@ namespace Galilego.Building
                 // but keep a 3/4 side so the trim and the brackets show.
                 direction = (direction + (Vector3.up * (kind == PartKind.Floor ? 0.85f : 0.65f))).normalized;
             }
+            else if (kind == PartKind.HullCap)
+            {
+                // A lid is a 4 cm disc: a low camera would show a stripe. Look
+                // down steeply so the bolts, the field and the hatch read.
+                direction = (direction + (Vector3.up * 0.95f)).normalized;
+            }
 
             return direction;
         }
@@ -1066,7 +1077,7 @@ namespace Galilego.Building
             StandOnGrid(visual.Root, true, out frameHeight, out frameRadius);
 
             float previewMargin = kind == PartKind.Shelf ? FrameMargin * 1.10f
-                : kind == PartKind.Floor ? FrameMargin * 1.14f : FrameMargin;
+                : kind == PartKind.Floor || kind == PartKind.HullCap ? FrameMargin * 1.14f : FrameMargin;
             Frame(frameHeight, frameRadius, ViewDirection(kind), previewMargin);
             BuildStudioLights(Mathf.Max(frameHeight, frameRadius * 2f), kind);
 

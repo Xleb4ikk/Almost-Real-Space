@@ -71,6 +71,7 @@ namespace Galilego.Building
             entries.Add(new CatalogEntry(PartKind.HullRingWindow, null));
             entries.Add(new CatalogEntry(PartKind.Shelf, null));
             entries.Add(new CatalogEntry(PartKind.Floor, null));
+            entries.Add(new CatalogEntry(PartKind.HullCap, null));
             entries.Add(new CatalogEntry(PartKind.Capsule, null));
             entries.Add(new CatalogEntry(PartKind.RcsBlock, null));
             return entries.ToArray();
@@ -981,8 +982,9 @@ namespace Galilego.Building
             bool hullRing = PartCatalog.IsHullRing(kind);
             bool shelf = kind == PartKind.Shelf;
             bool floor = kind == PartKind.Floor;
+            bool hullCap = kind == PartKind.HullCap;
             bool hasSize = kind != PartKind.Engine && kind != PartKind.Shelf
-                && kind != PartKind.Floor && !rcs && !hullRing;
+                && kind != PartKind.Floor && kind != PartKind.HullCap && !rcs && !hullRing;
             int editors = tank ? (slot.Preset.Form == TankForm.Cone ? 3 : 2) : (hullRing ? 2 : 1);
             float bodyH = hasSize || rcs || hullRing
                 ? (tank ? ShapeRowHeight + LoadRowHeight(PropellantLoads.All.Count) : 0f)
@@ -1096,6 +1098,12 @@ namespace Galilego.Building
                 AddRow(px, ref py, pw, "Лаз", "Ø " + (PartCatalog.FloorDefaultHole * 2f).ToString("F1")
                     + " м по умолчанию");
                 AddRow(px, ref py, pw, "ПКМ в кольце", "←/→ где лаз · ↑/↓ размер");
+            }
+            else if (hullCap)
+            {
+                AddRow(px, ref py, pw, "Установка", "на верхнюю деталь стопки");
+                AddRow(px, ref py, pw, "Диаметр", "по верхней детали");
+                AddRow(px, ref py, pw, "Масса", FormatMass(Builder.MetricsFor(preset).MassKg));
             }
             else if (hasSize)
             {
@@ -1380,6 +1388,10 @@ namespace Galilego.Building
             {
                 dims = "Ø " + (m.Radius * 2f).ToString("F1") + " м  ·  лаз "
                     + (PartCatalog.FloorDefaultHole * 2f).ToString("F2") + " м";
+            }
+            else if (preset.Kind == PartKind.HullCap)
+            {
+                dims = "Ø " + (m.Radius * 2f).ToString("F1") + " м  ·  по кольцу";
             }
 
             string name = PartCatalog.DisplayName(preset.Kind, EngineSpecFor(preset));
@@ -2077,7 +2089,8 @@ namespace Galilego.Building
                 case 2: return kind == PartKind.FuelTank;
                 case 3: return kind == PartKind.Separator || kind == PartKind.Capsule
                     || kind == PartKind.Fairing || PartCatalog.IsHullRing(kind)
-                    || kind == PartKind.Shelf || kind == PartKind.Floor;
+                    || kind == PartKind.Shelf || kind == PartKind.Floor
+                    || kind == PartKind.HullCap;
                 default: return true;
             }
         }
@@ -2513,6 +2526,9 @@ namespace Galilego.Building
                     return "Ø " + (p.Metrics.Radius * 2f).ToString("F2") + " м · лаз Ø "
                         + (p.FloorHole * 2f).ToString("F2") + " м";
 
+                case PartKind.HullCap:
+                    return "Ø " + (p.Metrics.Radius * 2f).ToString("F2") + " м · крышка";
+
                 case PartKind.RcsBlock:
                     return "блок РСУ";
 
@@ -2616,14 +2632,15 @@ namespace Galilego.Building
             bool hullRing = PartCatalog.IsHullRing(kind);
             bool shelf = kind == PartKind.Shelf;
             bool floor = kind == PartKind.Floor;
+            bool hullCap = kind == PartKind.HullCap;
 
             // Stats rows: an engine has mass, propellant, thrust, Isp, flow,
             // expansion ratio, joint strength. A capsule has mass, diameter,
             // height and joint strength; it has no sizes.
             int rows = engine ? 7
                 : (kind == PartKind.FuelTank ? 7
-                    : (capsule ? 4 : (rcs ? 4 : (hullRing ? 6 : (shelf ? 5 : (floor ? 6 : 3))))));
-            int editors = engine || capsule || shelf || floor
+                    : (capsule ? 4 : (rcs ? 4 : (hullRing ? 6 : (shelf ? 5 : (floor ? 6 : (hullCap ? 6 : 3)))))));
+            int editors = engine || capsule || shelf || floor || hullCap
                 ? 0
                 : (tank ? (IsCone(m) ? 3 : 2) : (hullRing ? 2 : 1));
 
@@ -2763,6 +2780,17 @@ namespace Galilego.Building
                         + " м по умолчанию · выемка у стены");
                     AddStat(x, ref y, w, "Ориентация", "←/→ по кругу · ↑/↓ размер");
                     break;
+                case PartKind.HullCap:
+                {
+                    HullCapDims capDims = HullCapMesh.Measure(PartCatalog.HullCapShapeFor(m.Radius));
+                    AddStat(x, ref y, w, "Установка", "на верхнюю деталь стопки");
+                    AddStat(x, ref y, w, "Диаметр", "Ø " + (m.Radius * 2f).ToString("F2")
+                        + " м по верхней детали");
+                    AddStat(x, ref y, w, "Толщина", (m.Height * 1000f).ToString("F0") + " мм");
+                    AddStat(x, ref y, w, "Люк", "Ø " + (capDims.HatchRadius * 2f).ToString("F2")
+                        + " м · сталь, ручка");
+                    break;
+                }
                 case PartKind.RcsBlock:
                 {
                     int ring = RcsBlockPlacement.ClampCount(layout.Preset.Count);
@@ -2783,12 +2811,14 @@ namespace Galilego.Building
             y = descBox.yMax + 10f;
 
             if (kind == PartKind.Engine || kind == PartKind.Capsule
-                || kind == PartKind.Shelf || kind == PartKind.Floor)
+                || kind == PartKind.Shelf || kind == PartKind.Floor
+                || kind == PartKind.HullCap)
             {
                 // An engine has no sizes: the model is chosen by the inventory
                 // card (each engine has its own card). Capsule sizes are fixed
                 // by the Orion model. The shelf and floor take the host ring's
-                // bore and are sized live during the RMB installation drag.
+                // bore and are sized live during the RMB installation drag. The
+                // lid takes the host ring's diameter and has no size of its own.
                 return;
             }
 
@@ -3191,6 +3221,11 @@ namespace Galilego.Building
                     return "Пол M-07: круглый настил на весь обвод кольца корпуса, с одним лазом у стены. Лаз — «замочная скважина»: прямой паз от стены переходит в круглую голову, поэтому у стены край прямой."
                         + "\n<b>Короткое нажатие — лаз Ø 0,72 м. С зажатой ПКМ: ←/→ — где будет лаз (поворот по кругу), ↑/↓ — размер лаза; отпустите — поставить.</b>"
                         + "\n<b>Пол ставится на любой уровень внутри кольца и снимается вместе с ним. На одном уровне не могут стоять пол и полка.</b>";
+                case PartKind.HullCap:
+                    return "Крышка M-08: алюминиевая плита с болтами по кругу, утопленным полем и стальным люком с ручкой; снизу — потолочный лайнер с рёбрами. Универсальная: ставится на верхнюю деталь стопки — кольцо, бак, разделитель — и берёт её диаметр."
+                        + "\n<b>Прицельтесь в верхнюю деталь — подсветится гнездо; ПКМ — поставить. На кольце крышка берёт диаметр кольца, на другой детали — диаметр её верха; своего размера у крышки нет.</b>"
+                        + "\n<b>Без крышки M-08 при запуске на свободный торец кольца сама встаёт тонкая автоматическая заглушка; с крышкой она не нужна.</b>"
+                        + "\n<b>Крышка — обычная деталь: масса входит в ΔV, чертёж и история её хранят. Снятие нижней детали снимает и крышку.</b>";
                 default:
                     return "Блок системы ориентации (РСУ) с пятью соплами. Ставится радиально по кольцу вокруг бака."
                         + "\n<b>Блоков в кольце: клавиши X / Z.</b>";
@@ -3817,6 +3852,7 @@ namespace Galilego.Building
                 case PartKind.HullRingWindow: return "Кольцо корпуса M-05W · остекление";
                 case PartKind.Shelf: return "Полка корпуса M-06 · дуговая";
                 case PartKind.Floor: return "Пол корпуса M-07 · круглый лаз";
+                case PartKind.HullCap: return "Крышка корпуса M-08 · на верхнюю деталь";
                 default: return "Разделение ступеней";
             }
         }

@@ -287,6 +287,23 @@ the proxy body to recover the visual pivot — before this, every radial part (R
 blocks too) shifted outward when the contact zone took over. Full write-up:
 **[`Docs/Shelf.md`](Docs/Shelf.md)**.
 
+## Hull caps — the M-08 lid and the launch lid
+
+Two lids share one mesh. `PartKind.HullCap` (M-08) is a **catalog part**: aim anywhere
+at the top of the stack (the generous `TryFindTopNodeAim` catches a wide ring's opening,
+not just the axis point), RMB places a bolted lid that takes the top part's diameter — a
+hull ring's on a ring, the top radius on a tank/separator — with mass in ΔV, blueprints
+and history; removing the part below removes the lid. Separately, the builder mounts a
+massless launch-only lid (`HullCaps = OnLaunch`) when physics comes on and removes it on
+return to the pad; `Always` keeps it in build mode, `Off` disables it. `RefreshHullCaps`
+decides: a launch lid is needed while the ring's top node is free (`JoinTop`/`TopOccupied`
+false, nothing standing on it), and it runs at the end of `RefreshHullRingJoins`, so stacking
+a ring or tank on top removes the lid below. An installed M-08 occupies the node, so no second
+lid appears. The collider is a convex 32-gon prism; in `RefreshCollider` the mesh must be
+nulled **before** `convex = true`, or the freshly added `MeshCollider` cooks the lid's 11k
+vertices convex and floods the console with the 256-polygon warning. Full write-up:
+**[`Docs/HullCap.md`](Docs/HullCap.md)**.
+
 ## Debugging rendering at altitude
 
 * **A cabin that disappears in orbit is the near plane, not the hull.** The camera near

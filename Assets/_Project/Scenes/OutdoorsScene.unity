@@ -3138,6 +3138,7 @@ MonoBehaviour:
   FairingTransparentGhost: 0
   FairingSeparationSpeed: 3
   FairingTumbleDegreesPerSecond: 25
+  HullCaps: 1
   Runner: {fileID: 1332194275}
   ShipTransform: {fileID: 1644257543}
   Zone: {fileID: 1769369703}

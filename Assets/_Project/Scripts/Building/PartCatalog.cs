@@ -65,6 +65,16 @@ namespace Galilego.Building
         public const float FloorThickness = FloorMesh.Thickness;
         public const double FloorJointNewtons = 9.0e7d;
 
+        // M-08 hull cap. The lid's radius is always the host ring's, so the
+        // catalog preset is only a demo size; the height is derived from it
+        // (HullCapMesh.Measure). The bolts sit on the ring's own bolt circle.
+        public const float HullCapDefaultRadius = HullRingDefaultRadius;
+        public const int HullCapSegments = 120;
+        public const int HullCapBolts = 32;
+        public const float HullCapOverhang = 0.008f;
+        public const float HullCapMetersPerTile = 0.5f;
+        public const double HullCapJointNewtons = 1.0e8d;
+
         /// <summary>Clamp the hatch radius for a given bore, m.</summary>
         public static float ClampFloorHole(float innerRadius, float holeRadius)
         {
@@ -134,6 +144,7 @@ namespace Galilego.Building
                 case PartKind.HullRingWindow: return "Кольцо корпуса M-05W · остекление";
                 case PartKind.Shelf: return "Полка корпуса M-06";
                 case PartKind.Floor: return "Пол корпуса M-07";
+                case PartKind.HullCap: return "Крышка корпуса M-08";
                 default: return "Отделитель";
             }
         }
@@ -184,6 +195,12 @@ namespace Galilego.Building
                 case PartKind.Floor:
                     radius = Mathf.Clamp(radius, HullRingMinRadius, HullRingMaxRadius);
                     height = FloorThickness;
+                    break;
+                case PartKind.HullCap:
+                    // The lid takes the host ring's radius; the slot value is
+                    // only the demo size.
+                    radius = Mathf.Clamp(radius, HullRingMinRadius, HullRingMaxRadius);
+                    height = MeasureHullCap(radius).Height;
                     break;
                 case PartKind.Capsule:
                     // Capsule sizes are fixed by the model — leave them alone.
@@ -270,6 +287,9 @@ namespace Galilego.Building
                 case PartKind.Floor:
                     return MeasureFloor(bottomRadius, FloorDefaultHole);
 
+                case PartKind.HullCap:
+                    return MeasureHullCap(bottomRadius);
+
                 case PartKind.Capsule:
                     // Dimensions come from the model (CapsuleTemplate); input numbers are irrelevant.
                     return Capsule != null ? Capsule.Metrics : default;
@@ -349,6 +369,42 @@ namespace Galilego.Building
             return kind == PartKind.HullRingWindow
                 ? MeasureHullRingWindow(radius, height, sealedRing, windowShare)
                 : MeasureHullRing(radius, height, sealedRing);
+        }
+
+        // ─── M-08 hull cap ───────────────────────────────────────────────────
+
+        /// <summary>
+        /// Shape of the lid for a ring of this radius. The cap shares the ring's
+        /// flange overhang, bore and bolt count, so its mesh sits flush on any
+        /// M-05/M-05W ring; the bore defaults to the plain ring's wall.
+        /// </summary>
+        public static HullCapShape HullCapShapeFor(float radius)
+        {
+            radius = Mathf.Clamp(radius, HullRingMinRadius, HullRingMaxRadius);
+            return new HullCapShape
+            {
+                Radius = radius,
+                Overhang = HullCapOverhang,
+                BoreRadius = Mathf.Max(0.05f, radius - HullRingWallThickness(PartKind.HullRing)),
+                Segments = HullCapSegments,
+                BoltCount = HullCapBolts,
+                MetersPerTile = HullCapMetersPerTile,
+            };
+        }
+
+        /// <summary>
+        /// Hull-cap metrics. The pivot is the lid's BOTTOM (the gasket face that
+        /// lands on the ring's top node); the mass is the mesh's own estimate and
+        /// the builder sums it like any other part.
+        /// </summary>
+        public static PartMetrics MeasureHullCap(float radius)
+        {
+            HullCapShape shape = HullCapShapeFor(radius);
+            HullCapDims dims = HullCapMesh.Measure(shape);
+            double mass = HullCapMesh.EstimateMassKg(shape);
+            return new PartMetrics(
+                dims.Radius, dims.Radius, dims.Thickness, dims.Thickness * 0.5f,
+                0f, dims.Thickness, mass, HullCapJointNewtons, 1e12d);
         }
 
         /// <summary>
@@ -1690,6 +1746,35 @@ namespace Galilego.Building
                     break;
                 }
 
+                case PartKind.HullCap:
+                {
+                    // The lid as a CATALOG part: a standalone ProceduralHullCap
+                    // with no Host. The pivot is the lid's bottom, which sits on
+                    // the ring's top node; the component builds both the mesh and
+                    // its convex prism collider. Built inactive so OnEnable runs
+                    // once, with the real fields and collider flag already set.
+                    EnsureHullRingMaterials();
+                    HullCapShape shape = HullCapShapeFor(metrics.Radius);
+                    root.SetActive(false);
+                    var cap = root.AddComponent<ProceduralHullCap>();
+                    cap.Radius = shape.Radius;
+                    cap.Overhang = shape.Overhang;
+                    cap.BoreRadius = shape.BoreRadius;
+                    cap.Segments = shape.Segments;
+                    cap.BoltCount = shape.BoltCount;
+                    cap.TextureMetersPerTile = shape.MetersPerTile;
+                    cap.PlateMaterial = HullRingHullMaterial != null ? HullRingHullMaterial : tankSide;
+                    cap.CeilingMaterial = HullRingLinerMaterial != null
+                        ? HullRingLinerMaterial : cap.PlateMaterial;
+                    cap.SteelMaterial = HullRingSteelMaterial != null
+                        ? HullRingSteelMaterial : cap.PlateMaterial;
+                    cap.GasketMaterial = HullRingWindowGasketMaterial != null
+                        ? HullRingWindowGasketMaterial : cap.SteelMaterial;
+                    cap.BuildCollider = withCollider;
+                    root.SetActive(true);
+                    break;
+                }
+
                 case PartKind.Capsule:
                 {
                     if (Capsule == null || Capsule.Prefab == null)
@@ -1790,6 +1875,12 @@ namespace Galilego.Building
                         // are omitted so the hatch stays walk-through.
                         BuildFloorColliders(root.transform, floor);
                     }
+                }
+                else if (kind == PartKind.HullCap)
+                {
+                    // The lid built its own convex prism collider in
+                    // ProceduralHullCap.RefreshCollider. A capsule or the full
+                    // mesh would not fit: the lid is a 4 cm disc of the bore size.
                 }
                 else if (kind == PartKind.Capsule)
                 {
