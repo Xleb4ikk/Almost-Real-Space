@@ -1,0 +1,44 @@
+newmtl Chair_Dark
+Kd 0.105 0.11 0.125
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 30
+
+newmtl Chair_Panel
+Kd 0.2 0.205 0.23
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 30
+
+newmtl Chair_Light
+Kd 0.74 0.75 0.78
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 30
+
+newmtl Chair_Metal
+Kd 0.42 0.44 0.47
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 30
+
+newmtl Chair_Glow
+Kd 0.25 0.9 1.0
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 30
+Ke 0.25 0.9 1.0
+
+newmtl Chair_Red
+Kd 0.95 0.1 0.08
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 30
+Ke 0.95 0.1 0.08
+
+newmtl Chair_Accent
+Kd 0.95 0.62 0.1
+Ka 0 0 0
+Ks 0.1 0.1 0.1
+Ns 30
+

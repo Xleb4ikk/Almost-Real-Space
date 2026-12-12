@@ -72,6 +72,7 @@ namespace Galilego.Building
             entries.Add(new CatalogEntry(PartKind.Shelf, null));
             entries.Add(new CatalogEntry(PartKind.Floor, null));
             entries.Add(new CatalogEntry(PartKind.HullCap, null));
+            entries.Add(new CatalogEntry(PartKind.Chair, null));
             entries.Add(new CatalogEntry(PartKind.Capsule, null));
             entries.Add(new CatalogEntry(PartKind.RcsBlock, null));
             return entries.ToArray();
@@ -983,8 +984,10 @@ namespace Galilego.Building
             bool shelf = kind == PartKind.Shelf;
             bool floor = kind == PartKind.Floor;
             bool hullCap = kind == PartKind.HullCap;
+            bool chair = kind == PartKind.Chair;
             bool hasSize = kind != PartKind.Engine && kind != PartKind.Shelf
-                && kind != PartKind.Floor && kind != PartKind.HullCap && !rcs && !hullRing;
+                && kind != PartKind.Floor && kind != PartKind.HullCap
+                && kind != PartKind.Chair && !rcs && !hullRing;
             int editors = tank ? (slot.Preset.Form == TankForm.Cone ? 3 : 2) : (hullRing ? 2 : 1);
             float bodyH = hasSize || rcs || hullRing
                 ? (tank ? ShapeRowHeight + LoadRowHeight(PropellantLoads.All.Count) : 0f)
@@ -1103,6 +1106,12 @@ namespace Galilego.Building
             {
                 AddRow(px, ref py, pw, "Установка", "на верхнюю деталь стопки");
                 AddRow(px, ref py, pw, "Диаметр", "по верхней детали");
+                AddRow(px, ref py, pw, "Масса", FormatMass(Builder.MetricsFor(preset).MassKg));
+            }
+            else if (chair)
+            {
+                AddRow(px, ref py, pw, "Установка", "внутри кольца, спиной к стене");
+                AddRow(px, ref py, pw, "Лицом", "к оси кольца");
                 AddRow(px, ref py, pw, "Масса", FormatMass(Builder.MetricsFor(preset).MassKg));
             }
             else if (hasSize)
@@ -1393,6 +1402,13 @@ namespace Galilego.Building
             {
                 dims = "Ø " + (m.Radius * 2f).ToString("F1") + " м  ·  по кольцу";
             }
+            else if (preset.Kind == PartKind.Chair)
+            {
+                PartCatalog.ChairTemplate chair = PartCatalog.Chair;
+                dims = (chair != null ? chair.Width.ToString("F2") : "0,72") + " × "
+                    + (chair != null ? chair.Depth.ToString("F2") : "0,84") + " м  ·  H "
+                    + m.Height.ToString("F2") + " м";
+            }
 
             string name = PartCatalog.DisplayName(preset.Kind, EngineSpecFor(preset));
             if (preset.Kind == PartKind.FuelTank && IsCone(m))
@@ -1525,9 +1541,10 @@ namespace Galilego.Building
 
             string status;
             Color statusColor;
-            if (kind == PartKind.Shelf || kind == PartKind.Floor)
+            if (kind == PartKind.Shelf || kind == PartKind.Floor || kind == PartKind.Chair)
             {
-                string label = kind == PartKind.Floor ? "ПОЛ" : "ПОЛКА";
+                string label = kind == PartKind.Floor ? "ПОЛ"
+                    : kind == PartKind.Chair ? "КРЕСЛО" : "ПОЛКА";
                 status = aim.Valid
                     ? "● " + label + " · " + (aim.TargetName ?? "стенка кольца")
                     : "● НЕЛЬЗЯ · " + aim.Reason;
@@ -2090,7 +2107,7 @@ namespace Galilego.Building
                 case 3: return kind == PartKind.Separator || kind == PartKind.Capsule
                     || kind == PartKind.Fairing || PartCatalog.IsHullRing(kind)
                     || kind == PartKind.Shelf || kind == PartKind.Floor
-                    || kind == PartKind.HullCap;
+                    || kind == PartKind.HullCap || kind == PartKind.Chair;
                 default: return true;
             }
         }
@@ -2529,6 +2546,14 @@ namespace Galilego.Building
                 case PartKind.HullCap:
                     return "Ø " + (p.Metrics.Radius * 2f).ToString("F2") + " м · крышка";
 
+                case PartKind.Chair:
+                {
+                    PartCatalog.ChairTemplate chair = PartCatalog.Chair;
+                    return (chair != null ? chair.Width.ToString("F2") : "0,72") + " × "
+                        + (chair != null ? chair.Depth.ToString("F2") : "0,84") + " м · H "
+                        + p.Metrics.Height.ToString("F2") + " м · кресло";
+                }
+
                 case PartKind.RcsBlock:
                     return "блок РСУ";
 
@@ -2633,14 +2658,16 @@ namespace Galilego.Building
             bool shelf = kind == PartKind.Shelf;
             bool floor = kind == PartKind.Floor;
             bool hullCap = kind == PartKind.HullCap;
+            bool chair = kind == PartKind.Chair;
 
             // Stats rows: an engine has mass, propellant, thrust, Isp, flow,
             // expansion ratio, joint strength. A capsule has mass, diameter,
             // height and joint strength; it has no sizes.
             int rows = engine ? 7
                 : (kind == PartKind.FuelTank ? 7
-                    : (capsule ? 4 : (rcs ? 4 : (hullRing ? 6 : (shelf ? 5 : (floor ? 6 : (hullCap ? 6 : 3)))))));
-            int editors = engine || capsule || shelf || floor || hullCap
+                    : (capsule ? 4 : (rcs ? 4 : (hullRing ? 6
+                        : (shelf ? 5 : (floor ? 6 : (hullCap ? 6 : (chair ? 6 : 3))))))));
+            int editors = engine || capsule || shelf || floor || hullCap || chair
                 ? 0
                 : (tank ? (IsCone(m) ? 3 : 2) : (hullRing ? 2 : 1));
 
@@ -2798,6 +2825,18 @@ namespace Galilego.Building
                     AddStat(x, ref y, w, "Сопел", (ring * 5) + " × 450 Н");
                     break;
                 }
+                case PartKind.Chair:
+                {
+                    PartCatalog.ChairTemplate chair = PartCatalog.Chair;
+                    float chairWidth = chair != null ? chair.Width : 0.72f;
+                    float chairDepth = chair != null ? chair.Depth : 0.84f;
+                    AddStat(x, ref y, w, "Установка", "внутри кольца, спиной к стене");
+                    AddStat(x, ref y, w, "Габариты", chairWidth.ToString("F2") + " × "
+                        + chairDepth.ToString("F2") + " м · H " + m.Height.ToString("F2") + " м");
+                    AddStat(x, ref y, w, "Посадка", "лицом к оси кольца");
+                    AddStat(x, ref y, w, "Настил", "пол M-07 или дно кольца");
+                    break;
+                }
             }
 
             AddStat(x, ref y, w, "Прочность стыка", (m.JointStrengthNewtons / 1e6).ToString("F1") + " МН");
@@ -2812,7 +2851,7 @@ namespace Galilego.Building
 
             if (kind == PartKind.Engine || kind == PartKind.Capsule
                 || kind == PartKind.Shelf || kind == PartKind.Floor
-                || kind == PartKind.HullCap)
+                || kind == PartKind.HullCap || kind == PartKind.Chair)
             {
                 // An engine has no sizes: the model is chosen by the inventory
                 // card (each engine has its own card). Capsule sizes are fixed
@@ -3226,6 +3265,10 @@ namespace Galilego.Building
                         + "\n<b>Прицельтесь в верхнюю деталь — подсветится гнездо; ПКМ — поставить. На кольце крышка берёт диаметр кольца, на другой детали — диаметр её верха; своего размера у крышки нет.</b>"
                         + "\n<b>Без крышки M-08 при запуске на свободный торец кольца сама встаёт тонкая автоматическая заглушка; с крышкой она не нужна.</b>"
                         + "\n<b>Крышка — обычная деталь: масса входит в ΔV, чертёж и история её хранят. Снятие нижней детали снимает и крышку.</b>";
+                case PartKind.Chair:
+                    return "Кресло оператора M-09: интерьерная деталь кольца корпуса. Стоит на настиле — пол M-07 или дно кольца — спиной к стене и лицом к оси. Настоящая деталь аппарата: масса и инерция идут в расчёт, чертёж и историю."
+                        + "\n<b>Прицельтесь во внутреннюю стенку кольца M-05/M-05W и нажмите ПКМ. Кресло встаёт на самый верхний пол этого кольца не выше прицела; если пола нет — на дно кольца.</b>"
+                        + "\n<b>Нужно кольцо Ø не меньше 2,0 м и выше кресла (1,40 м) — на коротком кольце места нет. Снятие кольца снимает и кресло.</b>";
                 default:
                     return "Блок системы ориентации (РСУ) с пятью соплами. Ставится радиально по кольцу вокруг бака."
                         + "\n<b>Блоков в кольце: клавиши X / Z.</b>";
@@ -3853,6 +3896,7 @@ namespace Galilego.Building
                 case PartKind.Shelf: return "Полка корпуса M-06 · дуговая";
                 case PartKind.Floor: return "Пол корпуса M-07 · круглый лаз";
                 case PartKind.HullCap: return "Крышка корпуса M-08 · на верхнюю деталь";
+                case PartKind.Chair: return "Кресло оператора M-09 · интерьер";
                 default: return "Разделение ступеней";
             }
         }

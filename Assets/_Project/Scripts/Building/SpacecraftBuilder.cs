@@ -73,6 +73,9 @@ namespace Galilego.Building
         [Tooltip("Модель блока РСУ (Models/Parts/RCS/RCS_Block_5N.fbx) — четыре блока по кольцу вокруг каждого бака. Пусто — без блоков.")]
         public GameObject RcsBlockPrefab;
 
+        [Tooltip("Модель кресла оператора M-09 (Models/Parts/Chair/Operator_Chair.prefab) — интерьерная деталь кольца корпуса.")]
+        public GameObject ChairPrefab;
+
         [Tooltip("Авторская модель остеклённого кольца M-05W (Models/Parts/HullRingWindow/HullRingWindow.fbx). Пусто — M-05W рисуется процедурным M-05.")]
         public GameObject HullRingWindowPrefab;   // legacy: the M-05W is procedural now, this field is only kept for the scene
 
@@ -306,6 +309,7 @@ namespace Galilego.Building
         /// <summary>Engines/capsule already warned about — logged once, not every frame.</summary>
         private bool enginesWarned;
         private bool capsuleWarned;
+        private bool chairWarned;
 
         /// <summary>Earliest time to retry building the catalog (seconds).</summary>
         private float catalogRetryAt;
@@ -401,6 +405,14 @@ namespace Galilego.Building
 
             PartCatalog.RegisterRcsBlock(RcsBlockPrefab);
             PartCatalog.RegisterHullRingWindowModel(HullRingWindowPrefab);
+            PartCatalog.RegisterChair(ChairPrefab);
+
+            if (!chairWarned && ChairPrefab == null)
+            {
+                chairWarned = true;
+                Debug.LogError("[Build] не задан ChairPrefab (кресло M-09) — карточки кресла в интерфейсе не будет. "
+                    + "Запусти Galilego → Building → Chair M-09 → Install.");
+            }
 
             catalogSynced = engines.Count > 0;
             if (!enginesWarned && engines.Count == 0)
@@ -1716,6 +1728,15 @@ namespace Galilego.Building
                         Radius = PartCatalog.HullCapDefaultRadius,
                         Height = PartCatalog.MeasureHullCap(PartCatalog.HullCapDefaultRadius).Height,
                     };
+                case PartKind.Chair:
+                    // Fixed model: the chair has no sizes of its own. The host
+                    // ring supplies the deck and the facing (back to the wall).
+                    return new PartPreset
+                    {
+                        Kind = kind,
+                        Radius = PartCatalog.MeasureChair().Radius,
+                        Height = PartCatalog.MeasureChair().Height,
+                    };
                 default:
                     PartCatalog.EngineTemplate engine = DefaultEngine;
                     return new PartPreset
@@ -1773,6 +1794,11 @@ namespace Galilego.Building
                 // The lid takes its radius from the aimed ring; until then the
                 // card/preview shows the default Ø 3 m lid.
                 return PartCatalog.MeasureHullCap(PartCatalog.HullCapDefaultRadius);
+            }
+
+            if (preset.Kind == PartKind.Chair)
+            {
+                return PartCatalog.MeasureChair();
             }
 
             return PartCatalog.Measure(preset.Kind, preset.Radius, 0f, DefaultEngine);
@@ -1853,9 +1879,11 @@ namespace Galilego.Building
                     : kind == PartKind.Shelf
                         ? new Vector3(
                             PartCatalog.ShelfMeshCenterRadius(metrics.Radius, shelfDepth, shelfArc), 0f, 0f)
-                        : radial
-                            ? new Vector3(0f, 0f, RcsBlockPlacement.BodyCenterOutward)
-                            : Vector3.zero,
+                        : kind == PartKind.Chair
+                            ? Vector3.zero          // pedestal on the pivot, not a hull saddle
+                            : radial
+                                ? new Vector3(0f, 0f, RcsBlockPlacement.BodyCenterOutward)
+                                : Vector3.zero,
                 EngineSpec = visualEngine != null ? visualEngine.Spec : null,
                 Sealed = PartCatalog.IsHullRing(kind) && hullRingSealed,
                 WindowShare = kind == PartKind.HullRingWindow ? hullRingWindowShare : 0f,
@@ -2001,7 +2029,7 @@ namespace Galilego.Building
                 {
                     if (i != index && parts[i].ParentIndex == index
                         && (parts[i].Kind == PartKind.Shelf || parts[i].Kind == PartKind.Floor
-                            || parts[i].Kind == PartKind.HullCap))
+                            || parts[i].Kind == PartKind.HullCap || parts[i].Kind == PartKind.Chair))
                     {
                         RemoveAt(i);
                         if (i < index)
@@ -2379,6 +2407,12 @@ namespace Galilego.Building
             if (SelectedPreset.Kind == PartKind.Floor)
             {
                 UpdateFloorPlacement();
+                return;
+            }
+
+            if (SelectedPreset.Kind == PartKind.Chair)
+            {
+                UpdateChairPlacement();
                 return;
             }
 
@@ -3074,6 +3108,12 @@ namespace Galilego.Building
             if (SelectedPreset.Kind == PartKind.Floor)
             {
                 BeginFloorAim();
+                return;
+            }
+
+            if (SelectedPreset.Kind == PartKind.Chair)
+            {
+                PlaceChair();
                 return;
             }
 

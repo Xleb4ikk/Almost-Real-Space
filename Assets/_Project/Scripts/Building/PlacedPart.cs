@@ -50,7 +50,15 @@ namespace Galilego.Building
         /// radius. Without a placed cap the builder mounts a thin launch-only
         /// lid itself (HullCapMode).
         /// </summary>
-        HullCap = 10
+        HullCap = 10,
+
+        /// <summary>
+        /// M-09 operator chair: interior furniture standing on the deck of a hull
+        /// ring, back to the wall and facing the ring axis. It is the imported
+        /// Operator_Chair model (1 unit = 1 m, pivot on the floor under the
+        /// pedestal), not a stack node.
+        /// </summary>
+        Chair = 11
     }
 
     /// <summary>

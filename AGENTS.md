@@ -304,6 +304,26 @@ nulled **before** `convex = true`, or the freshly added `MeshCollider` cooks the
 vertices convex and floods the console with the 256-polygon warning. Full write-up:
 **[`Docs/HullCap.md`](Docs/HullCap.md)**.
 
+## M-09 operator chair — imported furniture inside a hull ring
+
+`PartKind.Chair` is the M-09 operator chair: the imported `Operator_Chair.obj`
+(1 unit = 1 m, Y up, front +Z, pivot on the floor under the pedestal), standing on
+the deck inside an installed hull ring, **back to the wall and facing the axis**.
+It is placed exactly like the M-06 shelf: aim at the ring's inner wall and RMB.
+The deck is the highest M-07 floor plate **or M-06 shelf** of that ring at or below
+the aim (a shelf counts only when its sector fully carries the chair's base — a
+full-ring shelf always does), else the ring's own bottom flange. The chair is
+`Radial = true` (no stack node, ignored by
+the generic overlap tests) but `PhysicsCenterLocal = 0` — it is not an RCS saddle.
+The visual carries one `BoxCollider` of the measured 0.72 × 0.835 × 1.40 m frame,
+marked `PlayerObstacleOnly` (a wall, not a step);
+`ToPartDefinitions` emits a real box proxy (not `InertiaOnly`, unlike the shelf),
+offset by the bounds centre 5.7 cm behind the pivot. A ring must be **Ø ≥ ~2 m and
+1.44 m tall** above the deck: the leaning backrest needs the bore, and the model is
+1.40 m tall. The seven HDRP materials and the prefab are made by
+`Galilego → Building → Chair M-09 → Install` (`ChairSetupTool`), which also binds
+`SpacecraftBuilder.ChairPrefab`. Full write-up: **[`Docs/Chair.md`](Docs/Chair.md)**.
+
 ## Debugging rendering at altitude
 
 * **A cabin that disappears in orbit is the near plane, not the hull.** The camera near

@@ -236,6 +236,9 @@ namespace Galilego.Building
             // ring's diameter, so this is the card's demo size.
             AddIconJob(PartKind.HullCap, null,
                 PartCatalog.MeasureHullCap(PartCatalog.HullCapDefaultRadius), null);
+
+            // M-09 operator chair: fixed model; the card shows it standing.
+            AddIconJob(PartKind.Chair, null, PartCatalog.MeasureChair(), null);
         }
 
         /// <summary>
@@ -877,6 +880,12 @@ namespace Galilego.Building
                 // A lid is a 4 cm disc: a low camera would show a stripe. Look
                 // down steeply so the bolts, the field and the hatch read.
                 direction = (direction + (Vector3.up * 0.95f)).normalized;
+            }
+            else if (kind == PartKind.Chair)
+            {
+                // A chair reads as a chair only from a little above: show the
+                // seat, the arms and the backrest together.
+                direction = (direction + (Vector3.up * 0.45f)).normalized;
             }
 
             return direction;

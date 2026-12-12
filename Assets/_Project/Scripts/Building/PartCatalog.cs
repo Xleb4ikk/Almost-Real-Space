@@ -75,6 +75,52 @@ namespace Galilego.Building
         public const float HullCapMetersPerTile = 0.5f;
         public const double HullCapJointNewtons = 1.0e8d;
 
+        // M-09 operator chair. The model is authored with its pivot on the floor
+        // under the pedestal, so the measured bounds are the part's own frame.
+        // The chair is furniture, not a body of revolution: Radius is its widest
+        // horizontal reach (the leaning backrest), the placement uses the base
+        // footprint and the rear reach separately.
+        public const string ChairModelPath = "Assets/_Project/Models/Parts/Chair/Operator_Chair.obj";
+        public const float ChairFallbackRadius = 0.475f;
+        public const float ChairFallbackHeight = 1.401f;
+        public const double ChairMassKg = 34d;
+        public const double ChairJointNewtons = 4.0e7d;
+
+        /// <summary>Air gap between the backrest and the ring wall, m.</summary>
+        public const float ChairWallGap = 0.02f;
+
+        /// <summary>Smallest bore radius that leaves room for the chair and its swing-in, m.</summary>
+        public static float ChairMinBoreRadius
+        {
+            get
+            {
+                ChairTemplate chair = Chair;
+                float rear = chair != null ? chair.RearReach : ChairFallbackRadius;
+                float baseRadius = chair != null ? chair.BaseRadius : 0.36f;
+                return rear + ChairWallGap + baseRadius;
+            }
+        }
+
+        /// <summary>The smallest hull ring height that houses the chair, m.</summary>
+        public static float ChairMinRingHeight
+        {
+            get
+            {
+                ChairTemplate chair = Chair;
+                // The chair top must clear the ring rim / launch lid; 4 cm is the
+                // physical clearance (the old 8 cm made a 1.47 m deck fail by 1 cm).
+                return (chair != null ? chair.Metrics.Height : ChairFallbackHeight) + 0.04f;
+            }
+        }
+
+        /// <summary>Radial distance from the ring axis to the chair pivot, m.</summary>
+        public static float ChairTangentRadius(float innerRadius)
+        {
+            ChairTemplate chair = Chair;
+            float rear = chair != null ? chair.RearReach : ChairFallbackRadius;
+            return Mathf.Max(0f, innerRadius - rear - ChairWallGap);
+        }
+
         /// <summary>Clamp the hatch radius for a given bore, m.</summary>
         public static float ClampFloorHole(float innerRadius, float holeRadius)
         {
@@ -145,6 +191,7 @@ namespace Galilego.Building
                 case PartKind.Shelf: return "Полка корпуса M-06";
                 case PartKind.Floor: return "Пол корпуса M-07";
                 case PartKind.HullCap: return "Крышка корпуса M-08";
+                case PartKind.Chair: return "Кресло оператора M-09";
                 default: return "Отделитель";
             }
         }
@@ -201,6 +248,11 @@ namespace Galilego.Building
                     // only the demo size.
                     radius = Mathf.Clamp(radius, HullRingMinRadius, HullRingMaxRadius);
                     height = MeasureHullCap(radius).Height;
+                    break;
+                case PartKind.Chair:
+                    // Fixed by the model: the chair is not resizable.
+                    radius = MeasureChair().Radius;
+                    height = MeasureChair().Height;
                     break;
                 case PartKind.Capsule:
                     // Capsule sizes are fixed by the model — leave them alone.
@@ -289,6 +341,10 @@ namespace Galilego.Building
 
                 case PartKind.HullCap:
                     return MeasureHullCap(bottomRadius);
+
+                case PartKind.Chair:
+                    // The chair's dimensions are fixed by the model.
+                    return MeasureChair();
 
                 case PartKind.Capsule:
                     // Dimensions come from the model (CapsuleTemplate); input numbers are irrelevant.
@@ -405,6 +461,27 @@ namespace Galilego.Building
             return new PartMetrics(
                 dims.Radius, dims.Radius, dims.Thickness, dims.Thickness * 0.5f,
                 0f, dims.Thickness, mass, HullCapJointNewtons, 1e12d);
+        }
+
+        /// <summary>
+        /// M-09 operator chair metrics, measured from the model at startup. The
+        /// pivot is the floor under the pedestal, so Bottom is 0 and Center is
+        /// the middle of the measured height. Radius is the widest horizontal
+        /// reach (the backrest leans out), not a body of revolution; the precise
+        /// box comes from the template in CreateVisual / ToPartDefinitions.
+        /// </summary>
+        public static PartMetrics MeasureChair()
+        {
+            ChairTemplate chair = Chair;
+            if (chair != null)
+            {
+                return chair.Metrics;
+            }
+
+            return new PartMetrics(
+                ChairFallbackRadius, ChairFallbackRadius, ChairFallbackHeight,
+                ChairFallbackHeight * 0.5f, 0f, ChairFallbackHeight,
+                ChairMassKg, ChairJointNewtons, 1e12d);
         }
 
         /// <summary>
@@ -1233,6 +1310,88 @@ namespace Galilego.Building
         }
 
         /// <summary>
+        /// M-09 operator chair template: the imported prefab and its measured
+        /// frame. The model is authored with 1 unit = 1 m and its pivot on the
+        /// floor under the pedestal, so the pivot is not recentred in X/Z —
+        /// only a model born above or below its own floor is lifted.
+        /// </summary>
+        public sealed class ChairTemplate
+        {
+            public GameObject Prefab;
+            public PartMetrics Metrics;
+            public Vector3 ModelOffset;
+
+            /// <summary>Pedestal footprint radius about the pivot, m.</summary>
+            public float BaseRadius;
+
+            /// <summary>How far the backrest reaches behind the pivot, m.</summary>
+            public float RearReach;
+
+            /// <summary>How far the seat front reaches ahead of the pivot, m.</summary>
+            public float FrontReach;
+
+            /// <summary>Full width (X) and depth (Z) of the measured bounds, m.</summary>
+            public float Width;
+            public float Depth;
+
+            /// <summary>Centre of the measured bounds along the part's Z, m.</summary>
+            public float CenterZ;
+        }
+
+        /// <summary>Chair template; null — not registered (no prefab in the scene).</summary>
+        public static ChairTemplate Chair { get; private set; }
+
+        /// <summary>
+        /// Measure the chair from its prefab (once, at builder startup). The
+        /// model's origin is the placement pivot: the pedestal centre on the
+        /// floor. Nothing is recentred horizontally — a chair rotates about its
+        /// own pedestal, not about its bounding box.
+        /// </summary>
+        public static void RegisterChair(GameObject prefab)
+        {
+            if (prefab == null)
+            {
+                Chair = null;
+                return;
+            }
+
+            GameObject probe = UnityEngine.Object.Instantiate(prefab);
+            probe.hideFlags = HideFlags.HideAndDontSave;
+            probe.transform.position = Vector3.zero;
+            Bounds bounds = EngineTemplate.MeasureWorldBounds(probe);
+            if (Application.isPlaying)
+            {
+                UnityEngine.Object.Destroy(probe);
+            }
+            else
+            {
+                UnityEngine.Object.DestroyImmediate(probe);
+            }
+
+            float height = Mathf.Max(0.05f, bounds.size.y);
+            float widest = Mathf.Max(
+                Mathf.Abs(bounds.min.x), Mathf.Abs(bounds.max.x),
+                Mathf.Abs(bounds.min.z), Mathf.Abs(bounds.max.z));
+            float widestAtBase = Mathf.Max(
+                Mathf.Abs(bounds.min.x), Mathf.Abs(bounds.max.x));
+
+            Chair = new ChairTemplate
+            {
+                Prefab = prefab,
+                Metrics = new PartMetrics(
+                    widest, widest, height, height * 0.5f, 0f, height,
+                    ChairMassKg, ChairJointNewtons, 1e12d),
+                ModelOffset = new Vector3(0f, -bounds.min.y, 0f),
+                BaseRadius = Mathf.Max(0.05f, widestAtBase),
+                RearReach = Mathf.Max(0.05f, -bounds.min.z),
+                FrontReach = Mathf.Max(0.05f, bounds.max.z),
+                Width = Mathf.Max(0.05f, bounds.size.x),
+                Depth = Mathf.Max(0.05f, bounds.size.z),
+                CenterZ = bounds.center.z,
+            };
+        }
+
+        /// <summary>
         /// RCS block model (Models/Parts/RCS): a saddle-mounted thruster block. Registered
         /// by the builder at startup; CreateVisual puts four of them around every fuel tank.
         /// </summary>
@@ -1775,6 +1934,22 @@ namespace Galilego.Building
                     break;
                 }
 
+                case PartKind.Chair:
+                {
+                    // The imported operator chair. The prefab keeps its authored
+                    // axes (OBJ is Y-up, front +Z); only the floor offset moves it
+                    // onto the pivot. No procedural rebuild — the model is the part.
+                    ChairTemplate chair = Chair;
+                    if (chair == null || chair.Prefab == null)
+                    {
+                        break;                           // model not registered — root only
+                    }
+
+                    GameObject model = UnityEngine.Object.Instantiate(chair.Prefab, root.transform);
+                    model.transform.localPosition = chair.ModelOffset;
+                    break;
+                }
+
                 case PartKind.Capsule:
                 {
                     if (Capsule == null || Capsule.Prefab == null)
@@ -1881,6 +2056,31 @@ namespace Galilego.Building
                     // The lid built its own convex prism collider in
                     // ProceduralHullCap.RefreshCollider. A capsule or the full
                     // mesh would not fit: the lid is a 4 cm disc of the bore size.
+                }
+                else if (kind == PartKind.Chair)
+                {
+                    // Furniture: one box around the pedestal, seat and leaning
+                    // backrest. A capsule would bulge into the bore and a mesh
+                    // collider of a 10k-vertex model is far too fine for a prop
+                    // the player only bumps into.
+                    ChairTemplate chair = Chair;
+                    var box = root.AddComponent<BoxCollider>();
+                    if (chair != null)
+                    {
+                        box.size = new Vector3(chair.Width, chair.Metrics.Height, chair.Depth);
+                        box.center = new Vector3(0f, chair.Metrics.Height * 0.5f, chair.CenterZ);
+                    }
+                    else
+                    {
+                        box.size = new Vector3(metrics.Radius * 2f, metrics.Height, metrics.Radius * 2f);
+                        box.center = new Vector3(0f, metrics.Height * 0.5f, 0f);
+                    }
+
+                    // Furniture is a wall, not a step: the player bumps into the
+                    // chair but does not stand on its seat (the capsule is taller
+                    // than the seat anyway, and a walkable 1.4 m box would let
+                    // them climb into the backrest).
+                    root.AddComponent<PlayerObstacleOnly>();
                 }
                 else if (kind == PartKind.Capsule)
                 {

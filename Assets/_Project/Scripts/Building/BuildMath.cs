@@ -557,7 +557,7 @@ namespace Galilego.Building
         /// annular sector. Without this a shelf would be picked as a solid disc
         /// of its bore radius and would block the aim at everything inside the ring.
         /// </summary>
-        private static bool RayShelf(PlacedPart part, Vector3 rayOrigin, Vector3 rayDirection, out float distance)
+        internal static bool RayShelf(PlacedPart part, Vector3 rayOrigin, Vector3 rayDirection, out float distance)
         {
             distance = 0f;
             if (part.ShelfArc <= 0.001f || part.Metrics.Radius <= 0.05f)
@@ -616,7 +616,7 @@ namespace Galilego.Building
         /// the keyhole hatch removed. Without the cut test a floor would be a
         /// solid lid and would hide everything below it from the aim.
         /// </summary>
-        private static bool RayFloor(PlacedPart part, Vector3 rayOrigin, Vector3 rayDirection,
+        internal static bool RayFloor(PlacedPart part, Vector3 rayOrigin, Vector3 rayDirection,
             out float distance)
         {
             distance = 0f;
@@ -968,16 +968,35 @@ namespace Galilego.Building
                 bool floor = p.Kind == PartKind.Floor;
                 bool flat = shelf || floor;
                 bool box = p.Kind == PartKind.RcsBlock;
-                Vector3 center = p.Pivot + p.Rotation
-                    * (new Vector3(0f, p.Metrics.Center, 0f) + p.PhysicsCenterLocal);
+                bool chair = p.Kind == PartKind.Chair;
+                Vector3 localCenter = new Vector3(0f, p.Metrics.Center, 0f) + p.PhysicsCenterLocal;
+                if (chair && PartCatalog.Chair != null)
+                {
+                    // The chair's measured bounds sit slightly behind the pivot
+                    // (the backrest leans out), and that is its real mass centre.
+                    localCenter.z += PartCatalog.Chair.CenterZ;
+                }
+
+                Vector3 center = p.Pivot + p.Rotation * localCenter;
                 float centerY = center.y - bottom.y;
                 float bottomY = p.Pivot.y + p.Metrics.Bottom - bottom.y;
-                bool frustum = !box && !flat && p.Metrics.TopRadius > 0.01f
+                bool frustum = !box && !flat && !chair && p.Metrics.TopRadius > 0.01f
                     && Mathf.Abs(p.Metrics.TopRadius - p.Metrics.Radius) > 1e-3f;
 
                 PartShape shape;
                 Vector3 dimensions;
-                if (floor)
+                if (chair)
+                {
+                    // Furniture: one box of the measured footprint and height.
+                    // Unlike the shelf it does not wall off a cabin — it is a
+                    // small obstacle, so the contact zone really builds it.
+                    PartCatalog.ChairTemplate template = PartCatalog.Chair;
+                    shape = PartShape.Box;
+                    dimensions = template != null
+                        ? new Vector3(template.Width, template.Metrics.Height, template.Depth)
+                        : new Vector3(p.Metrics.Radius * 2f, p.Metrics.Height, p.Metrics.Radius * 2f);
+                }
+                else if (floor)
                 {
                     // A full disc with a hatch: the inertia is a cylinder of the
                     // bore radius. The contact zone builds no collider (InertiaOnly),

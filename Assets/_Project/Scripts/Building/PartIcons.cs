@@ -22,6 +22,7 @@ namespace Galilego.Building
         private static Texture2D shelf;
         private static Texture2D floor;
         private static Texture2D hullCap;
+        private static Texture2D chair;
 
         private static readonly System.Collections.Generic.Dictionary<string, Texture2D> overrides =
             new System.Collections.Generic.Dictionary<string, Texture2D>();
@@ -97,6 +98,13 @@ namespace Galilego.Building
                     }
 
                     return hullCap;
+                case PartKind.Chair:
+                    if (chair == null)
+                    {
+                        chair = DrawChair();
+                    }
+
+                    return chair;
                 default:
                     if (tank == null)
                     {
@@ -536,8 +544,73 @@ namespace Galilego.Building
             return Finish(pixels);
         }
 
-        // ─── Separator: solid ribbed disc seen from above ────────────────────
+        // ─── M-09 operator chair: front three-quarter silhouette ─────────────
 
+        private static Texture2D DrawChair()
+        {
+            var pixels = NewCanvas(new Color(0f, 0f, 0f, 0f));
+
+            // Backrest frame: a light shell around a dark padded face.
+            FillRect(pixels, 47, 7, 76, 60, new Color(0.62f, 0.64f, 0.67f));
+            FillRect(pixels, 50, 10, 73, 57, new Color(0.135f, 0.140f, 0.155f));
+
+            // Five seat-pad blocks on the backrest face, like the model.
+            for (int pad = 0; pad < 5; pad++)
+            {
+                int top = 13 + (pad * 9);
+                FillRect(pixels, 52, top, 71, top + 6, new Color(0.185f, 0.190f, 0.210f));
+                FillRect(pixels, 52, top + 6, 71, top + 7, new Color(0.085f, 0.090f, 0.100f));
+            }
+
+            // Red side status strip and the cyan guide line.
+            FillRect(pixels, 67, 18, 69, 27, new Color(0.85f, 0.14f, 0.10f));
+            FillRect(pixels, 64, 31, 65, 52, new Color(0.30f, 0.86f, 0.98f));
+
+            // Armrests and their posts (drawn before the seat so they sit behind).
+            FillRect(pixels, 26, 45, 49, 52, new Color(0.105f, 0.110f, 0.125f));
+            FillRect(pixels, 72, 45, 88, 52, new Color(0.105f, 0.110f, 0.125f));
+            FillRect(pixels, 32, 52, 38, 61, new Color(0.42f, 0.44f, 0.47f));
+            FillRect(pixels, 75, 52, 80, 60, new Color(0.42f, 0.44f, 0.47f));
+            FillRect(pixels, 30, 44, 33, 47, new Color(0.28f, 0.80f, 0.95f));
+            FillRect(pixels, 81, 44, 84, 47, new Color(0.28f, 0.80f, 0.95f));
+
+            // Seat: light cushion with a dark front lip.
+            FillRect(pixels, 28, 56, 74, 64, new Color(0.70f, 0.71f, 0.73f));
+            FillRect(pixels, 28, 63, 74, 67, new Color(0.145f, 0.150f, 0.165f));
+            FillRect(pixels, 31, 57, 44, 62, new Color(0.76f, 0.77f, 0.79f));
+            FillRect(pixels, 46, 57, 62, 62, new Color(0.68f, 0.69f, 0.71f));
+
+            // Swivel bellows and the pedestal column.
+            FillRect(pixels, 44, 67, 56, 70, new Color(0.10f, 0.105f, 0.12f));
+            FillRect(pixels, 45, 70, 55, 73, new Color(0.52f, 0.54f, 0.57f));
+            FillRect(pixels, 45, 73, 55, 76, new Color(0.10f, 0.105f, 0.12f));
+            FillRect(pixels, 45, 76, 55, 79, new Color(0.52f, 0.54f, 0.57f));
+            FillRect(pixels, 45, 79, 55, 82, new Color(0.10f, 0.105f, 0.12f));
+
+            // Base plate: a light hexagonal pedestal seen in perspective.
+            DrawEllipse(pixels, 50, 86, 23f, 5f, new Color(0.16f, 0.17f, 0.19f));
+            DrawEllipse(pixels, 50, 85, 21f, 4.2f, new Color(0.66f, 0.68f, 0.71f));
+            DrawEllipse(pixels, 50, 84, 12f, 2.6f, new Color(0.30f, 0.32f, 0.35f));
+            FillRect(pixels, 30, 83, 38, 85, new Color(0.28f, 0.80f, 0.95f));
+            FillRect(pixels, 62, 83, 70, 85, new Color(0.28f, 0.80f, 0.95f));
+
+            // The silhouette is already dark-edged; no outer rectangle — it would
+            // read as a box, not as furniture.
+            return Finish(pixels);
+        }
+
+        private static void FillRect(Color[] pixels, int left, int top, int right, int bottom, Color color)
+        {
+            for (int y = top; y <= bottom; y++)
+            {
+                for (int x = left; x <= right; x++)
+                {
+                    Set(pixels, x, y, color);
+                }
+            }
+        }
+
+        // ─── Separator: solid ribbed disc seen from above ────────────────────
         private static Texture2D DrawSeparator()
         {
             var pixels = NewCanvas(new Color(0f, 0f, 0f, 0f));
