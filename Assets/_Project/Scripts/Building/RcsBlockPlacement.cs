@@ -115,7 +115,11 @@ namespace Galilego.Building
             return tank.Radius + (Slope(tank) * height);
         }
 
-        /// <summary>Ring height clamped so the block stays between the barrel ends.</summary>
+        /// <summary>
+        /// Ring height clamped so the block stays between the barrel ends, and
+        /// snapped to the build lattice (0.1 m above the tank's base): the blocks
+        /// of two rings on the same tank sit at comparable round heights.
+        /// </summary>
         public static float ClampHeight(PartMetrics tank, float height)
         {
             if (tank.Height <= 2f * HalfHeight)
@@ -123,7 +127,7 @@ namespace Galilego.Building
                 return tank.Height * 0.5f;
             }
 
-            return Mathf.Clamp(height, HalfHeight, tank.Height - HalfHeight);
+            return BuildGrid.ClampToGrid(height, HalfHeight, tank.Height - HalfHeight);
         }
 
         /// <summary>

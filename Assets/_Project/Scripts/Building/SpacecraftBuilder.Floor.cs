@@ -38,8 +38,11 @@ namespace Galilego.Building
         /// <summary>Hatch angle per mouse step — exactly 45°.</summary>
         private const float FloorAngleStep = Mathf.PI / 4f;
 
-        /// <summary>Hatch radius per mouse step, m.</summary>
-        private const float FloorHoleStep = 0.035f;
+        /// <summary>
+        /// Hatch radius per mouse step, m: half a cell, so the HUD's Ø — the
+        /// number the player reads — moves in whole 0.1 m steps.
+        /// </summary>
+        private const float FloorHoleStep = BuildGrid.Step * 0.5f;
 
         /// <summary>Mouse travel per step, in Mouse X/Y axis units (cursor locked).</summary>
         private const float FloorStepAxis = 3f;
@@ -197,7 +200,7 @@ namespace Galilego.Building
             st.InnerRadius = inner;
             st.Angle = SnapFloorAngle(st.StartAngle + (stepsX * FloorAngleStep));
             st.Hole = PartCatalog.ClampFloorHole(inner,
-                st.StartHole + (stepsY * FloorHoleStep));
+                BuildGrid.Snap(st.StartHole + (stepsY * FloorHoleStep), FloorHoleStep));
 
             UpdateFloorAimGhost(st);
         }

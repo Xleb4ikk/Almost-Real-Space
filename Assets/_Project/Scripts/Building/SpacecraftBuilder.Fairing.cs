@@ -229,7 +229,8 @@ namespace Galilego.Building
             }
             else if (TryRayToSurface(camera, out Vector3 hitPoint, out bool onPad))
             {
-                pivot = new Vector3(hitPoint.x, hitPoint.y - metrics.Bottom, hitPoint.z);
+                Vector3 cell = BuildGrid.SnapXZ(hitPoint);
+                pivot = new Vector3(cell.x, hitPoint.y - metrics.Bottom, cell.z);
                 valid = onPad && CheckPlacement(pivot, metrics, -1, PartKind.Fairing);
                 if (onPad && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near))
                 {
@@ -242,9 +243,10 @@ namespace Galilego.Building
             }
             else
             {
-                Vector3 air = rayOrigin + (rayDirection * BuildMath.AirFallbackDistance);
+                Vector3 air = BuildGrid.SnapXZ(rayOrigin + (rayDirection * BuildMath.AirFallbackDistance));
+                float padTop = Zone.PadTopYAt(new Vector2(air.x, air.z));
+                air.y = BuildGrid.SnapFrom(padTop, air.y);
                 pivot = new Vector3(air.x, air.y - metrics.Bottom, air.z);
-                float padTop = Zone.PadTopYAt(new Vector2(pivot.x, pivot.z));
                 bool above = (pivot.y + metrics.Bottom) >= (padTop - 0.05f);
                 bool notTooHigh = (pivot.y + metrics.Bottom) - padTop <= MaxBuildHeight;
                 valid = above && notTooHigh && CheckPlacement(pivot, metrics, -1, PartKind.Fairing);
@@ -784,8 +786,12 @@ namespace Galilego.Building
                 return false;
             }
 
-            float relY = aimHeight - baseY;
-            float radius = Mathf.Clamp(aimRadius, 0f, FairingShell.MaxRadiusM);
+            // The shell is a stack of whole 0.1 m rings (radius and height): a
+            // fairing reads as a stepped cone on the same lattice as the rocket,
+            // never as a slice of whatever the mouse happened to cross. A ring
+            // docked on a part's edge still takes that edge exactly.
+            float relY = BuildGrid.Snap(aimHeight - baseY);
+            float radius = BuildGrid.Snap(Mathf.Clamp(aimRadius, 0f, FairingShell.MaxRadiusM));
             float y = Mathf.Max(relY, last.Y);
             FairingEnd end = FairingEnd.Open;
             int dock = -1;

@@ -18,7 +18,7 @@ namespace Galilego.Building
     ///      diameter follows that ring and is locked — a hull stack stays one
     ///      tube; on anything else the diameter is the slot preset's (RMB menu),
     ///      the height too.
-    ///   2. RMB starts the size drag in 0.25 m steps: left/right the diameter,
+    ///   2. RMB starts the size drag in 0.1 m steps: left/right the diameter,
     ///      up/down the height (release — place). On another ring the diameter
     ///      does not respond — only the height changes; a plain click keeps the
     ///      preset sizes; the drag starts from what the ghost shows.
@@ -32,7 +32,7 @@ namespace Galilego.Building
     ///      while it is open, seal it and they are gone from sight.
     ///
     /// The drag accumulates the mouse delta (the cursor is locked) and quantises
-    /// it to 0.25 m steps, not the fairing's aim plane: that plane tilts with the
+    /// it to 0.1 m steps, not the fairing's aim plane: that plane tilts with the
     /// camera, so a sideways pull on it moved the height as well. The fairing
     /// still uses it (FairingAim).
     /// </summary>
@@ -54,7 +54,7 @@ namespace Galilego.Building
         }
 
         /// <summary>Step of the ring's height and diameter while the aim is dragged, m.</summary>
-        private const float HullRingStepMeters = 0.25f;
+        private const float HullRingStepMeters = BuildGrid.Step;
 
         /// <summary>
         /// Mouse travel per step, in Mouse X/Y axis units (≈0.1 per pixel), at
@@ -521,7 +521,9 @@ namespace Galilego.Building
             }
             else if (TryRayToSurface(camera, out Vector3 hitPoint, out bool onPad))
             {
-                pivot = new Vector3(hitPoint.x, hitPoint.y - metrics.Bottom, hitPoint.z);
+                // Free placement on the 0.1 m lattice; Y rests exactly on the surface.
+                Vector3 cell = BuildGrid.SnapXZ(hitPoint);
+                pivot = new Vector3(cell.x, hitPoint.y - metrics.Bottom, cell.z);
                 valid = onPad && CheckPlacement(pivot, metrics, -1, kind);
 
                 if (onPad && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near)
@@ -537,9 +539,10 @@ namespace Galilego.Building
             }
             else
             {
-                Vector3 air = rayOrigin + (rayDirection * BuildMath.AirFallbackDistance);
+                Vector3 air = BuildGrid.SnapXZ(rayOrigin + (rayDirection * BuildMath.AirFallbackDistance));
+                float padTop = Zone.PadTopYAt(new Vector2(air.x, air.z));
+                air.y = BuildGrid.SnapFrom(padTop, air.y);
                 pivot = new Vector3(air.x, air.y - metrics.Bottom, air.z);
-                float padTop = Zone.PadTopYAt(new Vector2(pivot.x, pivot.z));
                 bool above = (pivot.y + metrics.Bottom) >= (padTop - 0.05f);
                 bool notTooHigh = (pivot.y + metrics.Bottom) - padTop <= MaxBuildHeight;
                 valid = above && notTooHigh && CheckPlacement(pivot, metrics, -1, kind);
@@ -697,7 +700,7 @@ namespace Galilego.Building
         }
 
         /// <summary>
-        /// Mouse travel per 0.25 m step at the current resolution: the same share of
+        /// Mouse travel per 0.1 m step at the current resolution: the same share of
         /// the screen, so the drag feels identical at 720p and 4K.
         /// </summary>
         private static float HullRingStepAxisNow()
@@ -719,17 +722,19 @@ namespace Galilego.Building
                 return;
             }
 
-            // Drag in whole 0.25 m steps: left/right widens or narrows the ring,
+            // Drag in whole 0.1 m steps: left/right widens or narrows the ring,
             // up/down makes it taller or shorter. On another ring left/right is
             // dead: the diameter is the host's and stays the host's, so only the
             // height responds. The mouse is accumulated per frame (the cursor is
-            // locked), not read as a cursor position.
+            // locked), not read as a cursor position. The result is snapped, so a
+            // size carried over from a fit or a blueprint lands on the lattice on
+            // the first step instead of staying off it forever.
             st.Drag += PlayerInput.MouseDelta();
             float step = HullRingStepAxisNow();
             float stepsY = Mathf.Round(st.Drag.y / step);
 
             st.Height = Mathf.Clamp(
-                st.StartHeight + (stepsY * HullRingStepMeters),
+                BuildGrid.Snap(st.StartHeight + (stepsY * HullRingStepMeters)),
                 PartCatalog.HullRingMinHeight,
                 PartCatalog.HullRingMaxHeight);
 
@@ -738,7 +743,7 @@ namespace Galilego.Building
             {
                 float stepsX = Mathf.Round(st.Drag.x / step);
                 diameter = Mathf.Clamp(
-                    (st.StartRadius * 2f) + (stepsX * HullRingStepMeters),
+                    BuildGrid.Snap((st.StartRadius * 2f) + (stepsX * HullRingStepMeters)),
                     PartCatalog.HullRingMinRadius * 2f,
                     PartCatalog.HullRingMaxRadius * 2f);
             }
@@ -827,7 +832,11 @@ namespace Galilego.Building
                 }
             }
 
-            height = lo;
+            // The fit is a real gap: keep the lattice, round DOWN to the last
+            // whole 0.1 m that still clears the parts above. A ring that fits
+            // only between cells keeps the exact fit (never larger than the gap).
+            float grid = BuildGrid.FloorToGrid(lo);
+            height = grid >= PartCatalog.HullRingMinHeight ? grid : lo;
             return true;
         }
 

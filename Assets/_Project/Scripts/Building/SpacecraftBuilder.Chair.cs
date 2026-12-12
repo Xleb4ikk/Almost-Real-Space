@@ -277,7 +277,9 @@ namespace Galilego.Building
             Vector3 delta = bestPoint - host.Pivot;
             delta.y = 0f;
             Vector3 radial = delta.sqrMagnitude > 1e-4f ? delta.normalized : Vector3.right;
-            float safeRho = Mathf.Min(delta.magnitude, maxRho);
+            // Whole 0.1 m from the ring axis, so two chairs at the same "radius"
+            // really are at the same radius.
+            float safeRho = BuildGrid.ClampToGrid(delta.magnitude, 0f, maxRho);
             Vector3 pivot = new Vector3(
                 host.Pivot.x + (radial.x * safeRho),
                 bestDeck,

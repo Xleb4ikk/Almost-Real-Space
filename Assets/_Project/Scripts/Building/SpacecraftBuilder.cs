@@ -2488,7 +2488,11 @@ namespace Galilego.Building
             }
             else if (TryRayToSurface(camera, out Vector3 hitPoint, out bool onPad))
             {
-                pivot = new Vector3(hitPoint.x, hitPoint.y - metrics.Bottom, hitPoint.z);
+                // Free placement is on the 0.1 m lattice: X/Z jump between cells,
+                // Y stays exactly on the surface the ray hit (the part rests on
+                // it instead of hovering half a cell above the slab).
+                Vector3 cell = BuildGrid.SnapXZ(hitPoint);
+                pivot = new Vector3(cell.x, hitPoint.y - metrics.Bottom, cell.z);
                 valid = onPad && CheckPlacement(pivot, metrics, -1, SelectedPreset.Kind, out reason);
                 if (!onPad)
                 {
@@ -2514,9 +2518,12 @@ namespace Galilego.Building
             else
             {
                 // The ray hit nothing: fallback point in the air in front of the player.
-                Vector3 air = rayOrigin + (rayDirection * BuildMath.AirFallbackDistance);
+                // X/Z snap to the site lattice, Y to whole 0.1 m cells above the pad,
+                // so a free build moves in the same steps as everything else.
+                Vector3 air = BuildGrid.SnapXZ(rayOrigin + (rayDirection * BuildMath.AirFallbackDistance));
+                float padTop = Zone.PadTopYAt(new Vector2(air.x, air.z));
+                air.y = BuildGrid.SnapFrom(padTop, air.y);
                 pivot = new Vector3(air.x, air.y - metrics.Bottom, air.z);
-                float padTop = Zone.PadTopYAt(new Vector2(pivot.x, pivot.z));
                 bool above = (pivot.y + metrics.Bottom) >= (padTop - 0.05f);
                 bool notTooHigh = (pivot.y + metrics.Bottom) - padTop <= MaxBuildHeight;
                 valid = above && notTooHigh && CheckPlacement(pivot, metrics, -1, SelectedPreset.Kind, out reason);

@@ -15,6 +15,45 @@ tank size, and undoing a mistake by deleting parts one at a time.
 * `CheckPlacement` is still the single validity gate: pad footprint, height
   limit, site structures, part intersections, fairing shell.
 
+## Build lattice — everything in 0.1 m cells (`BuildGrid`)
+
+The player cannot place or size a part off the **0.1 m grid**. `BuildGrid.Step`
+is the only step constant; everything below reads it.
+
+* **Free placement.** A part dropped on the pad/site surface snaps X/Z to the
+  site lattice and keeps Y on the surface it hit, so it rests exactly on the
+  slab instead of hovering half a cell. A part placed in the air snaps X/Z and
+  snaps Y to whole cells **above the pad under it** (`SnapFrom(padTop, …)`): 0 is
+  the pad, 1 is 0.1 m up. Both stack paths (the generic one and the hull ring)
+  and the fairing plate do this.
+* **Anchored, not absolute, vertically.** The pad mesh is not obliged to sit on
+  a round Y; anchoring the vertical lattice to the pad top means the first part
+  still has exact contact and every 0.1 m part above it lands on a cell.
+* **Sizes.** The size editors step 0.1 m (and 1 m on the coarse arrows), and
+  now every RMB drag does too: hull ring height/diameter 0.1 m
+  (`HullRingStepMeters`), shelf arc and depth 0.1 m, fairing shell ring radius
+  and height 0.1 m. `BuilderUI.Nudge` keeps the typed/arrowed value on the same
+  lattice. A size carried over from a fit or a blueprint is snapped on the
+  first step, so a "1.37 m" ring becomes 1.4 m once the player touches it.
+* **Furniture.** Shelf/floor deck height is a whole 0.1 m above the host ring's
+  bottom (`TryFindShelfMount`); the chair sits at a whole 0.1 m from the ring
+  axis; the hatch radius steps 0.05 m so the shown Ø moves in 0.1 m steps; the
+  RCS ring height is a cell above the tank base
+  (`RcsBlockPlacement.ClampHeight`, which keeps the physical half-height limit).
+* **Never snapped:** a node pivot (a joint must stay exact), the Shift-fit
+  diameter (it copies the partner's node radius), the fairing plate radius
+  (the node's), the ring-on-ring inherited diameter, and blueprint/undo pivots
+  (they restore what was saved). `TryFitHullRingHeight` rounds **down** to the
+  lattice so a shrunk ring still fits.
+
+The ghost snaps too: it follows the committed `pivot`, so what the player sees
+is where the part lands.
+
+`AgentScripts/BuildGridProbe.cs` asserts it in Play: it aims a tank at a clear
+pad spot away from the draft (X/Z on the lattice, base exactly on the slab) and
+straight up (Y a whole cell above the pad), then restores the camera. It places
+nothing.
+
 ## What was added
 
 ### Socket collar and footprint ring (`BuilderFeedback.cs`)
@@ -119,7 +158,7 @@ share)` keeps a ≥ 12° metal bridge between the panes, so 90 % never merges th
   `CylindersOverlap` treats the shared node plane as contact, not intersection,
   so the mismatch never blocks placement.
 
-While the aim is dragged (RMB held) both sizes are set in whole 0.25 m steps:
+While the aim is dragged (RMB held) both sizes are set in whole 0.1 m steps:
 ←/→ the diameter, ↑/↓ the height (`HullRingStepMeters`), starting from what the
 ghost shows. On a ring ←/→ does nothing: the diameter is the host's and stays
 the host's, so only the height changes. The drag accumulates
@@ -196,7 +235,7 @@ the order the parts were placed.
    Ø5 m and aim at a Ø3 m tank top — the ghost is a collar; set Ø3 m — the ghost
    is flush and the placed pair loses its flanges.
 8. Hold RMB on a valid ring ghost and drag: ←/→ changes the diameter, ↑/↓ the
-   height, each by 0.25 m from the number the ghost shows; `H` above the reticle
+   height, each by 0.1 m from the number the ghost shows; `H` above the reticle
    and `Ø` below must tick with it. Release — the ring is placed with exactly
    those numbers.
 9. Set the slot to Ø5 m, place a ring on the pad, set the slot to Ø2 m and aim
@@ -207,6 +246,9 @@ the order the parts were placed.
     (`авто` → `вручную`). Aim at the pad — the same Ø4.9 m.
 11. Aim at the *bottom* edge of the stack: the ghost hangs under it and the
     placement is valid, so a hull can grow downwards.
+12. Aim a tank at empty pad: the ghost jumps in 0.1 m steps and its base stays
+    on the slab; hold RMB on a ring ghost and drag — `H` / `Ø` move by exactly
+    0.1 m from the first step on.
 
 The feedback state is readable from code as `SpacecraftBuilder.Aim`
 (`Visible/Connected/Valid/Fitted/CanFit/Name/TargetName/Diameter/NodeDiameter/

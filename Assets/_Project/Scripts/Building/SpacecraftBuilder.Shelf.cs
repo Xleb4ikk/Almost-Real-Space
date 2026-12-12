@@ -56,10 +56,10 @@ namespace Galilego.Building
         }
 
         /// <summary>Arc length per mouse step, m.</summary>
-        private const float ShelfArcStepMeters = 0.25f;
+        private const float ShelfArcStepMeters = BuildGrid.Step;
 
         /// <summary>Depth per mouse step, m.</summary>
-        private const float ShelfDepthStepMeters = 0.10f;
+        private const float ShelfDepthStepMeters = BuildGrid.Step;
 
         /// <summary>Mouse travel per step, in Mouse X/Y axis units (cursor locked).</summary>
         private const float ShelfStepAxis = 3f;
@@ -248,7 +248,9 @@ namespace Galilego.Building
             PlacedPart ring = parts[best];
             float minSurface = 0.36f;
             float maxSurface = bestHeight - 0.06f;
-            float surface = Mathf.Clamp(bestSurface, minSurface, maxSurface);
+            // The deck is a whole 0.1 m above the ring's bottom: a floor plate and
+            // a shelf of the same build meet at the same level instead of 3 cm apart.
+            float surface = BuildGrid.ClampToGrid(bestSurface, minSurface, maxSurface);
             Vector3 pivot = new Vector3(
                 ring.Pivot.x,
                 ring.Pivot.y + ring.Metrics.Bottom + surface,
@@ -335,9 +337,11 @@ namespace Galilego.Building
             float maxArc = PartCatalog.ShelfMaxArc(inner);
             float maxDepth = PartCatalog.ShelfMaxDepth(inner);
             float minDepth = PartCatalog.ShelfMinDepth(inner);
-            st.Arc = Mathf.Clamp(st.StartArc + (stepsX * ShelfArcStepMeters),
+            st.Arc = BuildGrid.ClampToGrid(
+                st.StartArc + (stepsX * ShelfArcStepMeters),
                 PartCatalog.ShelfMinArc, maxArc);
-            st.Depth = Mathf.Clamp(st.StartDepth + (stepsY * ShelfDepthStepMeters),
+            st.Depth = BuildGrid.ClampToGrid(
+                st.StartDepth + (stepsY * ShelfDepthStepMeters),
                 minDepth, maxDepth);
             st.InnerRadius = inner;
 

@@ -3192,7 +3192,7 @@ namespace Galilego.Building
             if (form == TankForm.Cone
                 && Mathf.Abs(preset.TopRadius - preset.Radius) < 0.001f)
             {
-                float half = Mathf.Round(preset.Radius * 5f) / 10f;
+                float half = BuildGrid.Snap(preset.Radius * 0.5f);
                 preset.TopRadius = Mathf.Clamp(half, PartCatalog.TankMinRadius, PartCatalog.TankMaxRadius);
             }
 
@@ -3390,11 +3390,10 @@ namespace Galilego.Building
 
         private static float Nudge(float value, float delta, float min, float max)
         {
-            // 0.1 m grid step: the value is always "round" (0.5, not 0.65), so
+            // 0.1 m build lattice: the value is always "round" (0.5, not 0.65), so
             // the size can be matched to a neighbouring tank. Rounding also
             // removes accumulated float error (0.1 + 0.1 + ...).
-            float stepped = Mathf.Round((value + delta) * 10f) / 10f;
-            return Mathf.Clamp(stepped, min, max);
+            return Mathf.Clamp(BuildGrid.Snap(value + delta), min, max);
         }
 
         // Arrow button: fires on press, repeats while held.
