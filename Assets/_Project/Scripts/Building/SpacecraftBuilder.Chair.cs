@@ -127,7 +127,6 @@ namespace Galilego.Building
                 target = ring.Kind == PartKind.HullRingWindow ? "Кольцо M-05W" : "Кольцо M-05";
             }
 
-            float ringTop = ring.Pivot.y + ring.Metrics.Top;
             PartMetrics metrics = PartCatalog.MeasureChair();
 
             chairCandidateHost = ringIndex;
@@ -135,7 +134,8 @@ namespace Galilego.Building
             chairCandidateYaw = yaw;
 
             string reason = null;
-            float headroom = ringTop - deck;
+            float ceiling = ChairCeilingY(ring, deck);
+            float headroom = ceiling - deck;
             if (inner < PartCatalog.ChairMinBoreRadius)
             {
                 reason = "кольцо узкое: нужно Ø ≥ "
@@ -143,9 +143,9 @@ namespace Galilego.Building
             }
             else if (headroom < PartCatalog.ChairMinRingHeight)
             {
-                reason = "низкий потолок: от настила до верха " + headroom.ToString("F2")
+                reason = "низкий потолок: до потолка " + headroom.ToString("F2")
                     + " м, креслу нужно " + PartCatalog.ChairMinRingHeight.ToString("F2")
-                    + " м — опустите пол ниже";
+                    + " м — уберите крышку или опустите пол";
             }
             else if (!ChairSpotFree(ring, pivot, deck, angle, inner))
             {
@@ -373,6 +373,64 @@ namespace Galilego.Building
             }
 
             return deck;
+        }
+
+        /// <summary>
+        /// Underside of the lowest REAL ceiling above the deck: an M-08 hull cap
+        /// on the ring's axis, an M-07 floor above the deck, or a mounted launch
+        /// lid (HullCaps = Always / at launch). The OPEN top rim of a ring is not
+        /// a ceiling: a chair may stand on a high floor and rise above the rim,
+        /// and RefreshHullCaps then leaves the launch lid off that ring
+        /// (IsHullRingTopFree). Returns +inf when nothing covers the deck.
+        /// </summary>
+        private float ChairCeilingY(PlacedPart ring, float deck)
+        {
+            float ceiling = float.PositiveInfinity;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                PlacedPart p = parts[i];
+                float dx = p.Pivot.x - ring.Pivot.x;
+                float dz = p.Pivot.z - ring.Pivot.z;
+                if ((dx * dx) + (dz * dz) > 0.0004f)
+                {
+                    continue;                                  // another stack
+                }
+
+                if (p.Kind == PartKind.HullCap)
+                {
+                    // The M-08 pivot is the gasket face on the ring top: its bottom.
+                    if (p.Pivot.y > deck + 0.01f)
+                    {
+                        ceiling = Mathf.Min(ceiling, p.Pivot.y);
+                    }
+
+                    continue;
+                }
+
+                if (p.Kind == PartKind.Floor)
+                {
+                    // A plate above this deck (another level, or an upper ring's
+                    // floor at the joint). Its top is the conservative ceiling.
+                    if (p.Pivot.y > deck + 0.05f)
+                    {
+                        ceiling = Mathf.Min(ceiling, p.Pivot.y);
+                    }
+
+                    continue;
+                }
+
+                if (PartCatalog.IsHullRing(p.Kind))
+                {
+                    float top = p.Pivot.y + p.Metrics.Top;
+                    if (top > deck + 0.01f
+                        && ProceduralHullCap.Find(RingVisual(i)) != null)
+                    {
+                        ceiling = Mathf.Min(ceiling, top);
+                    }
+                }
+            }
+
+            return ceiling;
         }
 
         /// <summary>

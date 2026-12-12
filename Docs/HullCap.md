@@ -65,6 +65,12 @@ inside the ring and do not count). It runs at the end of `RefreshHullRingJoins`,
 so stacking a ring or tank removes the lid below by itself. An installed M-08
 occupies the top node, so the launch lid is not added on that ring.
 
+A **chair** whose top stands above the ring's rim also blocks the launch lid
+(`IsHullRingTopFree`): the ring is left open instead of putting the plate
+through the backrest. An M-08 installed later is refused on such a ring
+(`CheckPlacement`: `кресло выше торца кольца`), since the fixed lid cannot
+clear the seated operator.
+
 The fitting is a child of the ring named `HullCap`, with `HideFlags.DontSave`;
 it is not serialized into a scene or a blueprint. `ProceduralHullCap.Mount` is
 idempotent (fit + rebuild instead of a second lid), and `Unmount` detaches it

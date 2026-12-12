@@ -318,9 +318,12 @@ the generic overlap tests) but `PhysicsCenterLocal = 0` — it is not an RCS sad
 The visual carries one `BoxCollider` of the measured 0.72 × 0.835 × 1.40 m frame,
 marked `PlayerObstacleOnly` (a wall, not a step);
 `ToPartDefinitions` emits a real box proxy (not `InertiaOnly`, unlike the shelf),
-offset by the bounds centre 5.7 cm behind the pivot. A ring must be **Ø ≥ ~2 m and
-1.44 m tall** above the deck: the leaning backrest needs the bore, and the model is
-1.40 m tall. The seven HDRP materials and the prefab are made by
+offset by the bounds centre 5.7 cm behind the pivot. A ring must be **Ø ≥ ~2 m**
+— the leaning backrest needs the bore — but the **open rim is not a ceiling**:
+the 1.44 m clearance is measured only to a real cover (an M-08 lid, a floor
+above, or a mounted launch lid). A chair may stand on a high floor and rise
+above the rim; `RefreshHullCaps` then leaves the launch lid off that ring, and
+an M-08 on it is refused. The seven HDRP materials and the prefab are made by
 `Galilego → Building → Chair M-09 → Install` (`ChairSetupTool`), which also binds
 `SpacecraftBuilder.ChairPrefab`. Full write-up: **[`Docs/Chair.md`](Docs/Chair.md)**.
 

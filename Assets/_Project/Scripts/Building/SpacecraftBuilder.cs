@@ -2990,6 +2990,23 @@ namespace Galilego.Building
                 return false;
             }
 
+            // A lid on a ring whose chair stands above the rim would cut through
+            // the backrest: the chair may only protrude through an OPEN ring
+            // (the auto launch lid is left off such a ring, IsHullRingTopFree).
+            if (kind == PartKind.HullCap && ignoreIndex >= 0 && ignoreIndex < parts.Count)
+            {
+                for (int i = 0; i < parts.Count; i++)
+                {
+                    PlacedPart chair = parts[i];
+                    if (chair.Kind == PartKind.Chair && chair.ParentIndex == ignoreIndex
+                        && chair.Pivot.y + chair.Metrics.Top > pivot.y + 0.01f)
+                    {
+                        reason = "кресло выше торца кольца";
+                        return false;
+                    }
+                }
+            }
+
             // A built fairing shell is a wall too: a payload cannot be pushed through it.
             if (FairingShellBlocks(pivot, metrics, kind == PartKind.Capsule))
             {

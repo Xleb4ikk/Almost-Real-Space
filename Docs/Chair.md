@@ -53,13 +53,19 @@ Mass is a placeholder like the capsule's: **34 kg**. The joint to the deck is
   full height bulges into the bore and a 10k-vertex convex mesh is overkill. It
   carries `PlayerObstacleOnly` — furniture is a wall, not a step, so the player
   does not stand on the seat.
-* **A short ring cannot host a chair.** The model is 1.40 m tall and the ring
-  must be at least `ChairMinRingHeight` (1.44 m) from the deck to the top; a
-  Ø 3 m ring is the natural home, and a Ø < 2 m one is rejected because the
-  chair cannot swing in. The aim rejects both with a reason in the HUD. A floor
-  plate placed near the ring's top (less than 1.44 m below it) is a low ceiling:
-  the HUD shows the measured headroom and asks to lower the floor; a chair
-  cannot be squeezed under a lid.
+* **The ring's OPEN rim is not a ceiling.** The model is 1.40 m tall, but the
+  chair may stand on a high M-07 floor and rise above the rim: the clearance is
+  checked against the nearest **real** cover above the deck — an M-08 hull cap,
+  a floor plate above, or a mounted launch lid (`ChairCeilingY`). With no cover
+  the headroom is +∞ and the chair places; on a capped ring the HUD shows the
+  measured headroom and asks to remove the lid or lower the floor. A Ø 3 m ring
+  is the natural home, and a Ø < 2 m one is rejected because the chair cannot
+  swing in.
+* **A chair above the rim keeps the launch lid off its ring.**
+  `IsHullRingTopFree` treats such a chair as blocking the launch lid, so the
+  lid is not mounted through the backrest — the ring stays open. Installing an
+  M-08 on that ring is refused with `кресло выше торца кольца`; remove/re-place
+  the chair lower (or the lid) to close the ring.
 * **The deck follows the player, not the reticle.** When the camera is inside
   the ring, the chair stands on the surface under the player's feet (a floor
   plate or a shelf that carries its base). Looking down through a floor hatch

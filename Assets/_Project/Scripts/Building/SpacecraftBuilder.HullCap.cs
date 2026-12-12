@@ -132,6 +132,20 @@ namespace Galilego.Building
 
             float top = ring.Pivot.y + ring.Metrics.Top;
             float reach = ring.Metrics.Radius * 0.5f;
+
+            // A chair standing above the rim would be pierced by the launch lid:
+            // leave the ring open instead. The chair is a radial part, so the
+            // generic "something standing on the top plane" test below skips it.
+            for (int j = 0; j < parts.Count; j++)
+            {
+                PlacedPart chair = parts[j];
+                if (chair.Kind == PartKind.Chair && chair.ParentIndex == index
+                    && chair.Pivot.y + chair.Metrics.Top > top - 0.02f)
+                {
+                    return false;
+                }
+            }
+
             for (int j = 0; j < parts.Count; j++)
             {
                 PlacedPart other = parts[j];
