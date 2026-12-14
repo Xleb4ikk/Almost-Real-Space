@@ -13,12 +13,15 @@ MonoBehaviour:
   m_Name: EarthClouds
   m_EditorClassIdentifier: Assembly-CSharp::Galilego.Universe.CloudProfileAsset
   Profile:
-    BottomAltitudeMeters: 7000
-    TopAltitudeMeters: 8500
+    BottomAltitudeMeters: 9000
+    TopAltitudeMeters: 13500
     VisualEnabled: 1
     DebugMode: 0
     NoiseStyle: 1
-    Coverage: 0.25
+    Coverage: 0.68
+    EarthClusterCellKm: 22
+    EarthDetailCellKm: 2.8
+    EarthWeatherCellKm: 1100
     SmallCloudCellMeters: 8000
     MediumCloudCellMeters: 40000
     LargeCloudCellMeters: 200000
@@ -30,21 +33,21 @@ MonoBehaviour:
     ShapeCellMeters: 18000
     DetailCellMeters: 1800
     WeatherCellMeters: 200000
-    DetailErosion: 0.65
-    BottomFeather: 0.15
-    TopFeather: 0.45
+    DetailErosion: 0.62
+    BottomFeather: 0.015
+    TopFeather: 0.03
     WindVelocityMps: {x: 6, y: 0, z: 2}
     CloudShadowStrength: 0.7
-    Extinction: 0.08
-    ScatterAlbedo: 0.9
-    PhaseAnisotropy: 0.35
-    PowderStrength: 0.2
+    Extinction: 0.024
+    ScatterAlbedo: 0.98
+    PhaseAnisotropy: 0.62
+    PowderStrength: 0.6
     MultipleScattering: 0.75
-    Intensity: 0.0013
+    Intensity: 1
     AmbientTint: {r: 0.7, g: 0.78, b: 0.92, a: 1}
-    StepCount: 48
-    LightSteps: 3
-    EarlyExitTransmittance: 0.01
+    StepCount: 56
+    LightSteps: 4
+    EarlyExitTransmittance: 0.015
     ShapeTextureResolution: 64
     DetailTextureResolution: 32
     WeatherTextureResolution: 128

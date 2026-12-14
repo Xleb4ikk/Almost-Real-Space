@@ -388,6 +388,163 @@ namespace Galilego.Universe
             return weather;
         }
 
+        /// <summary>
+        /// Earth-like meteorological field for the volumetric EarthClusters renderer.
+        ///
+        /// R — cloud-cover potential, rank-equalised to a uniform distribution over
+        ///     the sphere. The shader thresholds it at (1 - Coverage), so the
+        ///     profile's Coverage is the real fraction of columns that contain cloud
+        ///     (0.68 ≈ Earth's annual mean total cloud cover) instead of an arbitrary
+        ///     multiplier.
+        /// G — vertical development / cloud-top height potential: high in the ITCZ
+        ///     and mid-latitude storm tracks, low in the subtropical dry belts.
+        /// B — cloud type: 0 = smooth stratiform deck, 1 = cellular cumulus /
+        ///     convective field.
+        /// A — deep-convection / storm-core strength (drives dense cores and the
+        ///     thin high anvil veil in the shader).
+        ///
+        /// weatherCellMeters is the ALREADY planet-scaled synoptic wavelength
+        /// (Earth reference × body.Radius / Earth radius), so cloud systems keep
+        /// their proportions relative to the planet.
+        /// </summary>
+        public static Cubemap BuildEarthWeatherCubemap(
+            int resolution,
+            float weatherCellMeters,
+            double planetRadius,
+            int seed)
+        {
+            resolution = Mathf.Clamp(resolution, 32, 256);
+            int weatherPeriod = Mathf.Clamp(
+                Mathf.RoundToInt((float)((2.0 * Math.PI * planetRadius) / Math.Max(1.0, weatherCellMeters))),
+                4, 64);
+
+            int count = resolution * resolution * 6;
+            var coverageRaw = new float[count];
+            var depthRaw = new float[count];
+            var typeValues = new float[count];
+            var stormValues = new float[count];
+
+            for (int face = 0; face < 6; face++)
+            {
+                for (int y = 0; y < resolution; y++)
+                {
+                    float v = ((y + 0.5f) / resolution * 2f) - 1f;
+                    for (int x = 0; x < resolution; x++)
+                    {
+                        float u = ((x + 0.5f) / resolution * 2f) - 1f;
+                        Vector3 direction = FaceDirection(face, u, v).normalized;
+                        int flat = ((face * resolution) + y) * resolution + x;
+
+                        float lat = Mathf.Asin(Mathf.Clamp(direction.y, -1f, 1f));
+                        float absLat = Mathf.Abs(lat);
+                        float itcz = Mathf.Exp(-(lat * lat) / (0.125f * 0.125f));
+                        float subtrop = Mathf.Exp(-((absLat - 0.40f) * (absLat - 0.40f)) / (0.145f * 0.145f));
+                        float stormTrack = Mathf.Exp(-((absLat - 0.88f) * (absLat - 0.88f)) / (0.21f * 0.21f));
+                        float polar = Mathf.Clamp01((absLat - 1.02f) / 0.35f);
+
+                        Vector3 warped = WarpDirection(direction, weatherPeriod, seed);
+
+                        // Synoptic systems: domain-warped multi-octave noise plus the
+                        // zonal belts that make the distribution read as a climate.
+                        float n1 = (UnitNoise(warped, weatherPeriod, 4, 0.53f, seed + 71) * 2f) - 1f;
+                        float n2 = (UnitNoise(direction, Mathf.Max(2, weatherPeriod * 2), 3, 0.5f, seed + 173) * 2f) - 1f;
+                        float n3 = (UnitNoise(warped, Mathf.Max(2, weatherPeriod * 3), 3, 0.52f, seed + 311) * 2f) - 1f;
+                        float rawCov = 0.58f
+                            + (0.50f * n1)
+                            + (0.19f * n2)
+                            + (0.12f * n3)
+                            + (0.23f * itcz)
+                            + (0.20f * stormTrack)
+                            - (0.22f * subtrop)
+                            - (0.08f * polar);
+
+                        float deepNoise = UnitNoise(warped, Mathf.Max(2, weatherPeriod * 2), 3, 0.55f, seed + 521);
+                        // Local coverage strength is added after rank-equalisation;
+                        // keep the climate + synoptic pattern here.
+                        float rawDepth = 0.26f
+                            + (0.38f * itcz)
+                            + (0.34f * stormTrack)
+                            - (0.24f * subtrop)
+                            - (0.10f * polar)
+                            + (0.32f * (deepNoise - 0.5f));
+
+                        float typeNoise = UnitNoise(warped, Mathf.Max(2, (weatherPeriod * 2) + 1), 3, 0.5f, seed + 733);
+                        float cellNoise = UnitNoise(warped, Mathf.Max(2, (weatherPeriod * 3) + 1), 2, 0.5f, seed + 947);
+
+                        coverageRaw[flat] = rawCov;
+                        // Temporarily store raw depth; the coverage-coupled part is
+                        // added once the uniformised coverage rank is known.
+                        depthRaw[flat] = rawDepth;
+                        typeValues[flat] = Mathf.Clamp01(0.5f + (0.95f * (typeNoise - 0.5f)) + (0.18f * (cellNoise - 0.5f)));
+                        stormValues[flat] = cellNoise;
+                    }
+                }
+            }
+
+            // Rank-equalise coverage: uniform over the whole sphere. Ties are
+            // impossible for continuous float noise in practice.
+            var order = new int[count];
+            var sorted = new float[count];
+            Array.Copy(coverageRaw, sorted, count);
+            for (int i = 0; i < count; i++)
+            {
+                order[i] = i;
+            }
+
+            Array.Sort(sorted, order);
+            var uniformCov = new float[count];
+            for (int rank = 0; rank < count; rank++)
+            {
+                int index = order[rank];
+                float uCov = (rank + 0.5f) / count;
+                uniformCov[index] = uCov;
+
+                // Deep systems are the strong (high-rank) systems; add that link
+                // so storm depth is coherent with cloud coverage.
+                float depthNoise = depthRaw[index];
+                float rawDepth = depthNoise + (0.30f * (uCov - 0.5f));
+                float depth = Mathf.Clamp01((rawDepth - 0.02f) / 0.78f);
+
+                float cellNoise = stormValues[index];
+                float storm = Mathf.Clamp01((depth - 0.48f) * 2.1f) * Mathf.Clamp01(0.35f + (0.85f * cellNoise));
+                float type = Mathf.Clamp01(typeValues[index] + (0.22f * (uCov - 0.5f)) + (0.20f * depth));
+
+                depthRaw[index] = depth;
+                typeValues[index] = type;
+                stormValues[index] = storm;
+            }
+
+            var weather = new Cubemap(resolution, TextureFormat.RGBAHalf, true)
+            {
+                name = "CloudWeatherEarth",
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Trilinear,
+                anisoLevel = 0,
+            };
+
+            var pixels = new Color[resolution * resolution];
+            for (int face = 0; face < 6; face++)
+            {
+                for (int y = 0; y < resolution; y++)
+                {
+                    for (int x = 0; x < resolution; x++)
+                    {
+                        int flat = ((face * resolution) + y) * resolution + x;
+                        pixels[(y * resolution) + x] = new Color(
+                            uniformCov[flat],
+                            depthRaw[flat],
+                            typeValues[flat],
+                            stormValues[flat]);
+                    }
+                }
+
+                weather.SetPixels(pixels, (CubemapFace)face);
+            }
+
+            weather.Apply(true, false);
+            return weather;
+        }
+
         private static Texture3D ToTexture3D(Color[] pixels, int resolution, TextureFormat format)
         {
             var tex = new Texture3D(resolution, resolution, resolution, format, true)

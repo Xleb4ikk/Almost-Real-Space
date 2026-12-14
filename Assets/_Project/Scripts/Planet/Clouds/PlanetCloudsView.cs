@@ -65,10 +65,14 @@ namespace Galilego.Universe
         /// <summary>The camera the picture is drawn with (falls back to Camera.main).</summary>
         private Camera ViewCamera => PlayerCamera != null ? PlayerCamera : Camera.main;
 
+        /// <summary>Real Earth mean radius (m). EarthClusters sizes are authored in
+        /// real-Earth kilometres and scaled by body.Radius / this value, so cloud
+        /// clusters keep the same proportions to the planet as on Earth.</summary>
+        private const double EarthMeanRadiusMeters = 6371000d;
+
         private Texture3D shapeTex;
         private Texture3D detailTex;
         private Cubemap weatherTex;
-        private Texture3D earthMaskTex;
         private bool texturesBuilt;
         private bool loggedOnce;
 
@@ -80,6 +84,10 @@ namespace Galilego.Universe
         private float bakedClearZoneCellMeters;
         private float bakedClearZoneFraction;
         private float bakedClearZoneSoftness;
+        private float bakedEarthClusterCellKm;
+        private float bakedEarthDetailCellKm;
+        private float bakedEarthWeatherCellKm;
+        private float bakedPlanetRadiusMeters;
 
         private void Start()
         {
@@ -156,10 +164,29 @@ namespace Galilego.Universe
             {
                 Destroy(weatherTex);
             }
+        }
 
-            if (earthMaskTex != null)
+        private bool EarthStyle => profile != null && profile.NoiseStyle == CloudNoiseStyle.EarthClusters;
+
+        /// <summary>
+        /// Effective world-space noise cell sizes. EarthClusters stores its sizes in
+        /// real-Earth kilometres and scales them by body.Radius / 6 371 000; the
+        /// legacy band preset keeps its direct metre values.
+        /// </summary>
+        private void ResolveNoiseCells(out float shapeCellMeters, out float weatherCellMeters, out float detailCellMeters)
+        {
+            if (EarthStyle)
             {
-                Destroy(earthMaskTex);
+                float earthScale = Mathf.Max(0.0001f, (float)(body.Radius / EarthMeanRadiusMeters));
+                shapeCellMeters = Mathf.Max(50f, profile.EarthClusterCellKm * 1000f * earthScale);
+                weatherCellMeters = Mathf.Max(5000f, profile.EarthWeatherCellKm * 1000f * earthScale);
+                detailCellMeters = Mathf.Max(5f, profile.EarthDetailCellKm * 1000f * earthScale);
+            }
+            else
+            {
+                shapeCellMeters = profile.ShapeCellMeters;
+                weatherCellMeters = profile.WeatherCellMeters;
+                detailCellMeters = profile.DetailCellMeters;
             }
         }
 
@@ -173,6 +200,10 @@ namespace Galilego.Universe
                 || bakedClearZoneCellMeters != profile.ClearZoneCellMeters
                 || bakedClearZoneFraction != profile.ClearZoneFraction
                 || bakedClearZoneSoftness != profile.ClearZoneSoftness
+                || bakedEarthClusterCellKm != profile.EarthClusterCellKm
+                || bakedEarthDetailCellKm != profile.EarthDetailCellKm
+                || bakedEarthWeatherCellKm != profile.EarthWeatherCellKm
+                || bakedPlanetRadiusMeters != (float)body.Radius
                 || bakedSeed != profile.NoiseSeed;
         }
 
@@ -183,22 +214,31 @@ namespace Galilego.Universe
             if (shapeTex != null) { Destroy(shapeTex); shapeTex = null; }
             if (detailTex != null) { Destroy(detailTex); detailTex = null; }
             if (weatherTex != null) { Destroy(weatherTex); weatherTex = null; }
-            if (earthMaskTex != null) { Destroy(earthMaskTex); earthMaskTex = null; }
 
             System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
 
+            ResolveNoiseCells(out float effectiveShapeCell, out float effectiveWeatherCell, out float effectiveDetailCell);
             shapeTex = CloudNoiseBaker.BuildShapeTexture(profile.ShapeTextureResolution, profile.NoiseSeed);
             detailTex = CloudNoiseBaker.BuildDetailTexture(profile.DetailTextureResolution, profile.NoiseSeed);
-            weatherTex = CloudNoiseBaker.BuildWeatherCubemap(
-                profile.WeatherTextureResolution,
-                profile.WeatherCellMeters,
-                profile.ClearZoneCellMeters,
-                profile.ClearZoneFraction,
-                profile.ClearZoneSoftness,
-                body.Radius,
-                profile.NoiseSeed);
-
-            earthMaskTex = EarthMaskBaker.BuildEarthMaskTexture(128);
+            if (EarthStyle)
+            {
+                weatherTex = CloudNoiseBaker.BuildEarthWeatherCubemap(
+                    profile.WeatherTextureResolution,
+                    effectiveWeatherCell,
+                    body.Radius,
+                    profile.NoiseSeed);
+            }
+            else
+            {
+                weatherTex = CloudNoiseBaker.BuildWeatherCubemap(
+                    profile.WeatherTextureResolution,
+                    profile.WeatherCellMeters,
+                    profile.ClearZoneCellMeters,
+                    profile.ClearZoneFraction,
+                    profile.ClearZoneSoftness,
+                    body.Radius,
+                    profile.NoiseSeed);
+            }
 
             watch.Stop();
 
@@ -209,12 +249,19 @@ namespace Galilego.Universe
             bakedClearZoneCellMeters = profile.ClearZoneCellMeters;
             bakedClearZoneFraction = profile.ClearZoneFraction;
             bakedClearZoneSoftness = profile.ClearZoneSoftness;
+            bakedEarthClusterCellKm = profile.EarthClusterCellKm;
+            bakedEarthDetailCellKm = profile.EarthDetailCellKm;
+            bakedEarthWeatherCellKm = profile.EarthWeatherCellKm;
+            bakedPlanetRadiusMeters = (float)body.Radius;
             bakedSeed = profile.NoiseSeed;
             texturesBuilt = true;
 
+            float earthScale = (float)(body.Radius / EarthMeanRadiusMeters);
             Debug.Log(string.Format(
-                "[PlanetClouds] Шум напечен за {0} мс (shape={1}³, detail={2}³, weather={3}², seed={4})",
-                watch.ElapsedMilliseconds, bakedShapeRes, bakedDetailRes, bakedWeatherRes, bakedSeed));
+                "[PlanetClouds] Шум напечен за {0} мс (shape={1}³, detail={2}³, weather={3}², seed={4}, " +
+                "style={5}, earthScale={6:F4}, cells: cluster={7:F0} м, weather={8:F0} м, detail={9:F0} м)",
+                watch.ElapsedMilliseconds, bakedShapeRes, bakedDetailRes, bakedWeatherRes, bakedSeed,
+                profile.NoiseStyle, earthScale, effectiveShapeCell, effectiveWeatherCell, effectiveDetailCell));
         }
 
         private void LateUpdate()
@@ -300,14 +347,22 @@ namespace Galilego.Universe
                 }
             }
 
-             Vector3d windVelocity = new Vector3d(
+            Vector3d windVelocity = new Vector3d(
                 profile.WindVelocityMps.x,
                 profile.WindVelocityMps.y,
                 profile.WindVelocityMps.z);
+
+            ResolveNoiseCells(out float shapeCellMeters, out float weatherCellMeters, out float detailCellMeters);
+            float shapeFreq = 1f / Mathf.Max(1f, shapeCellMeters);
+            float detailFreq = 1f / Mathf.Max(1f, detailCellMeters);
+
+            Vector3d shapeWindOffset = WrapVector(windVelocity * Runner.TimeSeconds, shapeCellMeters);
+            Vector3d detailWindOffset = WrapVector(windVelocity * Runner.TimeSeconds, detailCellMeters);
+            // LegacyBands keeps its original three-band wind offsets.
             Vector3d mediumWindOffset = WrapVector(windVelocity * Runner.TimeSeconds, profile.MediumCloudCellMeters);
             Vector3d smallWindOffset = WrapVector(windVelocity * Runner.TimeSeconds, profile.SmallCloudCellMeters);
             Vector3d largeWindOffset = WrapVector(windVelocity * Runner.TimeSeconds, profile.LargeCloudCellMeters);
-            Vector3d detailWindOffset = WrapVector(windVelocity * Runner.TimeSeconds, profile.DetailCellMeters);
+            Vector3d legacyDetailWindOffset = WrapVector(windVelocity * Runner.TimeSeconds, profile.DetailCellMeters);
 
             double planetRadius = body.Radius;
             double bottomRadius = planetRadius + profile.BottomAltitudeMeters;
@@ -332,7 +387,27 @@ namespace Galilego.Universe
             Vector4 skyAmbientVector = foreignBody
                 ? Vector4.zero
                 : Shader.GetGlobalVector("_SkyAmbientColor");
-            Vector3 cloudSkyAmbient = new Vector3(skyAmbientVector.x, skyAmbientVector.y, skyAmbientVector.z);
+            float terrainRadianceScale = Shader.GetGlobalFloat("_TerrainRadianceScale");
+            if (!(terrainRadianceScale > 0f))
+            {
+                terrainRadianceScale = 1f;
+            }
+
+            Vector3 cloudSkyAmbient;
+            if (EarthStyle)
+            {
+                // Same hemispherical ambient the ground gets (albedo·ndl·TerrainRadianceScale):
+                // _SkyAmbientColor is only the tint, _SkyAmbient is the magnitude.
+                float ambientScale = foreignBody ? 0f : Mathf.Max(0f, Shader.GetGlobalFloat("_SkyAmbient")) * terrainRadianceScale;
+                cloudSkyAmbient = new Vector3(
+                    skyAmbientVector.x * ambientScale,
+                    skyAmbientVector.y * ambientScale,
+                    skyAmbientVector.z * ambientScale);
+            }
+            else
+            {
+                cloudSkyAmbient = new Vector3(skyAmbientVector.x, skyAmbientVector.y, skyAmbientVector.z);
+            }
 
             // The deck is lit by the STAR at THIS body, seen through the OBSERVER's
             // pupil: the same two factors the atmosphere and the ground use. _CldSunColor
@@ -353,21 +428,25 @@ namespace Galilego.Universe
 
             float cloudIntensity = (float)(profile.Intensity * bodyStarLight * eyeGain);
 
-            float shapeFreq = 1f / Mathf.Max(1f, profile.ShapeCellMeters);
+            float shapeTexelWorldSize = 1f / Mathf.Max(1f, shapeFreq * Mathf.Max(1, bakedShapeRes));
+            float detailTexelWorldSize = 1f / Mathf.Max(1f, detailFreq * Mathf.Max(1, bakedDetailRes));
+            // Cubemap face spans 90°; EarthClusters weather is a hemispheric-scale
+            // pattern, so use the true angular texel size at the cloud layer.
+            float weatherTexelWorldSize = EarthStyle
+                ? (float)((System.Math.PI * 0.5 * bottomRadius) / Mathf.Max(1f, bakedWeatherRes))
+                : (float)(2.0 * System.Math.PI * planetRadius) / Mathf.Max(1f, bakedWeatherRes);
+
             float smallFreq = 1f / Mathf.Max(1f, profile.SmallCloudCellMeters);
             float mediumFreq = 1f / Mathf.Max(1f, profile.MediumCloudCellMeters);
             float largeFreq = 1f / Mathf.Max(1f, profile.LargeCloudCellMeters);
-            float detailFreq = 1f / Mathf.Max(1f, profile.DetailCellMeters);
-            float shapeTexelWorldSize = 1f / Mathf.Max(1f, shapeFreq * Mathf.Max(1, bakedShapeRes));
-            float weatherTexelWorldSize = (float)(2.0 * System.Math.PI * planetRadius) /
-                Mathf.Max(1f, bakedWeatherRes);
+            float legacyDetailFreq = 1f / Mathf.Max(1f, profile.DetailCellMeters);
 
             Quaternion bodyRotation = FloatingOrigin.RenderRotation(body.GetVisualOrientation(Runner.TimeSeconds));
             Matrix4x4 worldToBody = Matrix4x4.Rotate(Quaternion.Inverse(bodyRotation));
 
             Shader.SetGlobalVector("_CldCameraWS", cameraPosition);
             Shader.SetGlobalVector("_CldCameraForwardWS", camera.transform.forward);
-             Shader.SetGlobalVector("_CldBodyCenterWS", bodyRenderPosition);
+            Shader.SetGlobalVector("_CldBodyCenterWS", bodyRenderPosition);
             Shader.SetGlobalVector("_CldSunDirWS", sunDirWorld);
             Shader.SetGlobalVector("_CldSunColor", cloudSunColor);
             Shader.SetGlobalVector("_CldSkyAmbient", cloudSkyAmbient);
@@ -376,21 +455,26 @@ namespace Galilego.Universe
             Shader.SetGlobalFloat("_CldTopRadius", (float)topRadius);
 
             Shader.SetGlobalMatrix("_CldWorldToBody", worldToBody);
-            Shader.SetGlobalVector("_CldWindOffset", new Vector3((float)mediumWindOffset.X, (float)mediumWindOffset.Y, (float)mediumWindOffset.Z));
+            Vector3d mainWindOffset = EarthStyle ? shapeWindOffset : mediumWindOffset;
+            Vector3d fineWindOffset = EarthStyle ? detailWindOffset : legacyDetailWindOffset;
+            Shader.SetGlobalVector("_CldWindOffset", new Vector3((float)mainWindOffset.X, (float)mainWindOffset.Y, (float)mainWindOffset.Z));
             Shader.SetGlobalVector("_CldSmallWindOffset", new Vector3((float)smallWindOffset.X, (float)smallWindOffset.Y, (float)smallWindOffset.Z));
             Shader.SetGlobalVector("_CldLargeWindOffset", new Vector3((float)largeWindOffset.X, (float)largeWindOffset.Y, (float)largeWindOffset.Z));
-            Shader.SetGlobalVector("_CldDetailWindOffset", new Vector3((float)detailWindOffset.X, (float)detailWindOffset.Y, (float)detailWindOffset.Z));
+            Shader.SetGlobalVector("_CldDetailWindOffset", new Vector3((float)fineWindOffset.X, (float)fineWindOffset.Y, (float)fineWindOffset.Z));
 
+            Shader.SetGlobalFloat("_CldShapeFreq", shapeFreq);
+            Shader.SetGlobalFloat("_CldDetailFreq", EarthStyle ? detailFreq : legacyDetailFreq);
             Shader.SetGlobalFloat("_CldSmallShapeFreq", smallFreq);
             Shader.SetGlobalFloat("_CldMediumShapeFreq", mediumFreq);
             Shader.SetGlobalFloat("_CldLargeShapeFreq", largeFreq);
-            Shader.SetGlobalFloat("_CldDetailFreq", detailFreq);
             Shader.SetGlobalFloat("_CldShapeTexelWorldSize", shapeTexelWorldSize);
+            Shader.SetGlobalFloat("_CldDetailTexelWorldSize", detailTexelWorldSize);
             Shader.SetGlobalFloat("_CldWeatherTexelWorldSize", weatherTexelWorldSize);
-             Shader.SetGlobalFloat("_CldSizeVariation", profile.SizeVariation);
-             Shader.SetGlobalFloat("_CldNoiseStyle", (float)profile.NoiseStyle);
-             materialCache.SetFloat("_CldNoiseStyle", (float)profile.NoiseStyle);
-             Shader.SetGlobalFloat("_CldShapeWarp", Mathf.Max(0f, profile.ShapeWarpMeters));
+            Shader.SetGlobalFloat("_CldSizeVariation", profile.SizeVariation);
+            Shader.SetGlobalFloat("_CldNoiseStyle", (float)profile.NoiseStyle);
+            materialCache.SetFloat("_CldNoiseStyle", (float)profile.NoiseStyle);
+            Shader.SetGlobalFloat("_CldShapeWarp", Mathf.Max(0f, profile.ShapeWarpMeters));
+            Shader.SetGlobalFloat("_CldRadianceScale", EarthStyle ? terrainRadianceScale : 1f);
 
             Shader.SetGlobalFloat("_CldCoverage", profile.Coverage);
             Shader.SetGlobalFloat("_CldDetailErosion", profile.DetailErosion);
@@ -414,19 +498,18 @@ namespace Galilego.Universe
             if (shapeTex != null) Shader.SetGlobalTexture("_CldShapeTex", shapeTex);
             if (detailTex != null) Shader.SetGlobalTexture("_CldDetailTex", detailTex);
             if (weatherTex != null) Shader.SetGlobalTexture("_CldWeatherTex", weatherTex);
-            if (earthMaskTex != null)
-            {
-                Shader.SetGlobalTexture("_CldEarthMaskTex", earthMaskTex);
-                Shader.SetGlobalFloat("_CldEarthMaskReady", 1f);
-            }
+            Shader.SetGlobalFloat("_CldEarthMaskReady", 0f);
 
             if (!loggedOnce)
             {
                 loggedOnce = true;
+                float logEarthScale = (float)(body.Radius / EarthMeanRadiusMeters);
                 Debug.Log(string.Format(
                     "[PlanetClouds] active=True, domeR={0:E2}, planetR={1}, bottomR={2}, topR={3}, " +
-                    "shapeCell={4}m, Intensity={5} (star={6:F4}, pupil={7:F2}, eff={8:F3}), dominant={9}",
-                    domeRadius, planetRadius, bottomRadius, topRadius, profile.ShapeCellMeters,
+                    "style={4}, earthScale={5:F4} (R={1} / 6371000), cells: cluster={6:F0}m, weather={7:F0}m, detail={8:F0}m, " +
+                    "cover={9:F2}, Intensity={10} (star={11:F4}, pupil={12:F2}, eff={13:F3}), dominant={14}",
+                    domeRadius, planetRadius, bottomRadius, topRadius, profile.NoiseStyle, logEarthScale,
+                    shapeCellMeters, weatherCellMeters, detailCellMeters, profile.Coverage,
                     profile.Intensity, bodyStarLight, eyeGain, cloudIntensity,
                     Runner.DominantBody != null ? Runner.DominantBody.Name : "null"));
             }

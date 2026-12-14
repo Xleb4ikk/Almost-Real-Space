@@ -40,11 +40,29 @@ namespace Galilego.Universe
          public CloudNoiseStyle NoiseStyle = CloudNoiseStyle.EarthClusters;
 
          [Header("Форма/покрытие")]
-        [Tooltip("Целевая доля неба под облаками (0 = чисто, 1 = сплошная облачность). Множитель поверх weather-шума.")]
+        [Tooltip("EarthClusters: целевая доля облачных колонок на сфере (реальная доля площади). " +
+                 "Среднегодовое покрытие Земли ≈ 0.67–0.70. LegacyBands: множитель поверх weather-шума.")]
         [Range(0f, 1f)]
-        public float Coverage = 0.45f;
+        public float Coverage = 0.68f;
 
-        [Header("Масштаб и распределение")]
+        [Header("EarthClusters — масштаб относительно реальной Земли")]
+        [Tooltip("Размер ячейки 3D-шума кластеров облаков в км НА РЕАЛЬНОЙ ЗЕМЛЕ (6371 км). " +
+                 "В игре умножается на body.Radius / 6371000: для Терры (R = 1143 км, 0.1794 R⊕) " +
+                 "22 км → ~3.95 км. Внутри ячейки 3×3 базисных облачных «кочки».")]
+        [Range(4f, 120f)]
+        public float EarthClusterCellKm = 22f;
+
+        [Tooltip("Размер ячейки мелкой эрозии/кучевых башенок в км на реальной Земле; " +
+                 "масштабируется тем же множителем радиуса тела.")]
+        [Range(0.5f, 20f)]
+        public float EarthDetailCellKm = 2.8f;
+
+        [Tooltip("Горизонтальный размер синоптической системы (фронты/циклоны) в км на реальной Земле; " +
+                 "масштабируется тем же множителем радиуса тела.")]
+        [Range(200f, 5000f)]
+        public float EarthWeatherCellKm = 1100f;
+
+        [Header("Масштаб и распределение (LegacyBands)")]
         [Min(50f)]
         public float SmallCloudCellMeters = 3500f;
 

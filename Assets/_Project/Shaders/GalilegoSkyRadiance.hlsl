@@ -219,12 +219,8 @@ float CloudShellCoverage(float3 dir, float3 bodyCenterWS, float radiusBottom, fl
     // Midpoint of the path through the layer, rather than the entry, so the height
     // doesn't land on the very edge of the shell where the feathers haven't grown in.
     float3 bodyPoint = (bodyCenterWS + (dir * (0.5 * (tEnter + tExit))));
-    float radius = length(bodyPoint - bodyCenterWS);
-    float heightFraction = saturate((radius - radiusBottom) / max(1.0, radiusTop - radiusBottom));
-    float bottomFeather = smoothstep(0.0, max(0.001, _CldBottomFeather), heightFraction);
-    float topFeather = 1.0 - smoothstep(1.0 - max(0.001, _CldTopFeather), 1.0, heightFraction);
-    return smoothstep(0.08, 0.78, SampleCloudEarthMask(bodyPoint))
-        * saturate(_CldCoverage * 1.35) * bottomFeather * topFeather;
+    float3 posRel = bodyPoint - bodyCenterWS;
+    return CldEarthSkyCoverage(posRel);
 }
 
 /// <summary>
