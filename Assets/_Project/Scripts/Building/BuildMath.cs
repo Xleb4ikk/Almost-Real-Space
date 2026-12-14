@@ -548,8 +548,73 @@ namespace Galilego.Building
                 return RayFloor(part, rayOrigin, rayDirection, out distance);
             }
 
+            if (part.Kind == PartKind.Ladder)
+            {
+                return RayLadder(part, rayOrigin, rayDirection, out distance);
+            }
+
             return RayFrustum(rayOrigin, rayDirection, baseCenter,
                 part.Metrics.Radius, part.Metrics.TopRadius, part.Metrics.Height, out distance);
+        }
+
+        /// <summary>
+        /// Ray against the M-10 ladder: its bounding box in the part frame, a few
+        /// centimetres fat. The rungs are 29 mm thin: a plain mesh test would make
+        /// the ladder impossible to aim at for deletion.
+        /// </summary>
+        private static bool RayLadder(PlacedPart part, Vector3 rayOrigin, Vector3 rayDirection,
+            out float distance)
+        {
+            distance = 0f;
+            Quaternion inverse = Quaternion.Inverse(part.Rotation);
+            Vector3 o = inverse * (rayOrigin - part.Pivot);
+            Vector3 d = inverse * rayDirection;
+            float half = LadderMesh.HalfWidth + 0.05f;
+            var min = new Vector3(-half, part.Metrics.Bottom - 0.02f, -0.06f);
+            var max = new Vector3(half, part.Metrics.Top + 0.02f, LadderMesh.FrontZ + 0.05f);
+
+            float tNear = 0f;
+            float tFar = float.MaxValue;
+            for (int axis = 0; axis < 3; axis++)
+            {
+                float origin = axis == 0 ? o.x : (axis == 1 ? o.y : o.z);
+                float dir = axis == 0 ? d.x : (axis == 1 ? d.y : d.z);
+                float lo = axis == 0 ? min.x : (axis == 1 ? min.y : min.z);
+                float hi = axis == 0 ? max.x : (axis == 1 ? max.y : max.z);
+                if (Mathf.Abs(dir) < 1e-8f)
+                {
+                    if (origin < lo || origin > hi)
+                    {
+                        return false;
+                    }
+
+                    continue;
+                }
+
+                float t0 = (lo - origin) / dir;
+                float t1 = (hi - origin) / dir;
+                if (t0 > t1)
+                {
+                    float swap = t0;
+                    t0 = t1;
+                    t1 = swap;
+                }
+
+                tNear = Mathf.Max(tNear, t0);
+                tFar = Mathf.Min(tFar, t1);
+                if (tNear > tFar)
+                {
+                    return false;
+                }
+            }
+
+            if (tNear < 1e-4f)
+            {
+                return false;
+            }
+
+            distance = tNear;
+            return true;
         }
 
         /// <summary>
@@ -878,6 +943,12 @@ namespace Galilego.Building
             bool has = false;
             for (int i = 0; i < parts.Count; i++)
             {
+                // A ladder hangs on the hull: it must not move the assembly bottom.
+                if (parts[i].Kind == PartKind.Ladder)
+                {
+                    continue;
+                }
+
                 Vector3 pivot = parts[i].Pivot;
                 float bottom = pivot.y + parts[i].Metrics.Bottom;
                 if (!has || bottom < best.y)
@@ -966,7 +1037,8 @@ namespace Galilego.Building
                 PlacedPart p = parts[i];
                 bool shelf = p.Kind == PartKind.Shelf;
                 bool floor = p.Kind == PartKind.Floor;
-                bool flat = shelf || floor;
+                bool ladder = p.Kind == PartKind.Ladder;
+                bool flat = shelf || floor || ladder;
                 bool box = p.Kind == PartKind.RcsBlock;
                 bool chair = p.Kind == PartKind.Chair;
                 Vector3 localCenter = new Vector3(0f, p.Metrics.Center, 0f) + p.PhysicsCenterLocal;
@@ -995,6 +1067,15 @@ namespace Galilego.Building
                     dimensions = template != null
                         ? new Vector3(template.Width, template.Metrics.Height, template.Depth)
                         : new Vector3(p.Metrics.Radius * 2f, p.Metrics.Height, p.Metrics.Radius * 2f);
+                }
+                else if (ladder)
+                {
+                    // A thin frame: the inertia is a box of its bounds (rails + standoff).
+                    // The contact zone builds no collider (InertiaOnly): the exact rail
+                    // boxes on the visual are what the player meets.
+                    shape = PartShape.Box;
+                    dimensions = new Vector3(2f * LadderMesh.HalfWidth, p.Metrics.Height,
+                        LadderMesh.FrontZ);
                 }
                 else if (floor)
                 {

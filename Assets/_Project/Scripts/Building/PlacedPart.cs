@@ -58,7 +58,15 @@ namespace Galilego.Building
         /// Operator_Chair model (1 unit = 1 m, pivot on the floor under the
         /// pedestal), not a stack node.
         /// </summary>
-        Chair = 11
+        Chair = 11,
+
+        /// <summary>
+        /// M-10 ladder: stands on a cylinder (skin of a ring/separator/tank, ring
+        /// bore) or hangs from the hole rim of an M-06 deck. The first click sets
+        /// the landing, the held drag pulls the foot down to the floor. Not a stack
+        /// node; the part rotation points the climber side away from the wall.
+        /// </summary>
+        Ladder = 12
     }
 
     /// <summary>
@@ -261,7 +269,7 @@ namespace Galilego.Building
         /// <summary>
         /// Glazed ring only: share of the circumference the two windows take
         /// (0.1–0.9, frames included; 0.30 = the default 2 × 54°). Set on an
-        /// installed ring with the empty-hand RMB drag. 0 on a plain ring.
+        /// installed ring with the empty-hand left drag. 0 on a plain ring.
         /// </summary>
         public float WindowShare;
 
@@ -289,6 +297,13 @@ namespace Galilego.Building
         /// part rotation carries the same angle; this field is what saves/history use.
         /// </summary>
         public float FloorAngle;
+
+        /// <summary>
+        /// Ladder only: what it stands on (LadderMount as int: 0 outer skin, 1 ring
+        /// bore, 2 deck-hole rim). Length, wall radius and the grab height live in
+        /// the part metrics (Height, Radius, Top); the rotation carries the facing.
+        /// </summary>
+        public int LadderMode;
 
         /// <summary>Something already sits on the top node.</summary>
         public bool TopOccupied;

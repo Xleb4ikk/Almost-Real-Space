@@ -23,6 +23,7 @@ namespace Galilego.Building
         private static Texture2D floor;
         private static Texture2D hullCap;
         private static Texture2D chair;
+        private static Texture2D ladder;
 
         private static readonly System.Collections.Generic.Dictionary<string, Texture2D> overrides =
             new System.Collections.Generic.Dictionary<string, Texture2D>();
@@ -105,6 +106,13 @@ namespace Galilego.Building
                     }
 
                     return chair;
+                case PartKind.Ladder:
+                    if (ladder == null)
+                    {
+                        ladder = DrawLadder();
+                    }
+
+                    return ladder;
                 default:
                     if (tank == null)
                     {
@@ -611,6 +619,70 @@ namespace Galilego.Building
         }
 
         // ─── Separator: solid ribbed disc seen from above ────────────────────
+
+        /// <summary>M-10 fallback icon: two rails, rungs, orange tips, dark brackets.</summary>
+        private static Texture2D DrawLadder()
+        {
+            var pixels = NewCanvas(new Color(0f, 0f, 0f, 0f));
+            const int railLeft = (Size / 2) - 15;
+            const int railRight = (Size / 2) + 15;
+            const int top = Size - 8;
+            const int bottom = 8;
+
+            for (int y = bottom; y <= top; y++)
+            {
+                for (int side = 0; side < 2; side++)
+                {
+                    int cx = side == 0 ? railLeft : railRight;
+                    for (int dx = -3; dx <= 3; dx++)
+                    {
+                        // Round tube: bright ridge a little off-centre.
+                        float t = (dx + 1f) / 4f;
+                        float shade = 0.55f + (0.40f * Mathf.Clamp01(1f - (t * t)));
+                        var rail = new Color(0.78f * shade, 0.80f * shade, 0.84f * shade);
+                        if (y > top - 14 && y < top - 8)
+                        {
+                            rail = new Color(0.92f * shade, 0.46f * shade, 0.06f * shade);
+                        }
+
+                        Set(pixels, cx + dx, y, rail);
+                    }
+                }
+            }
+
+            for (int y = bottom + 10; y < top - 16; y += 11)
+            {
+                for (int x = railLeft + 3; x <= railRight - 3; x++)
+                {
+                    Set(pixels, x, y, new Color(0.62f, 0.64f, 0.68f));
+                    Set(pixels, x, y + 1, new Color(0.84f, 0.86f, 0.90f));
+                    Set(pixels, x, y - 1, new Color(0.34f, 0.36f, 0.40f));
+                }
+            }
+
+            for (int y = bottom + 18; y < top - 20; y += 33)
+            {
+                for (int side = 0; side < 2; side++)
+                {
+                    int cx = side == 0 ? railLeft : railRight;
+                    int outward = side == 0 ? -1 : 1;
+                    for (int dx = 4; dx <= 9; dx++)
+                    {
+                        Set(pixels, cx + (outward * dx), y, new Color(0.16f, 0.17f, 0.20f));
+                        Set(pixels, cx + (outward * dx), y + 1, new Color(0.16f, 0.17f, 0.20f));
+                    }
+
+                    for (int py = -5; py <= 6; py++)
+                    {
+                        Set(pixels, cx + (outward * 10), y + py, new Color(0.20f, 0.21f, 0.24f));
+                        Set(pixels, cx + (outward * 11), y + py, new Color(0.13f, 0.14f, 0.16f));
+                    }
+                }
+            }
+
+            return Finish(pixels);
+        }
+
         private static Texture2D DrawSeparator()
         {
             var pixels = NewCanvas(new Color(0f, 0f, 0f, 0f));

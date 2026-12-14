@@ -56,6 +56,9 @@ namespace Galilego.Building
         public float ShelfAngle;
         public float FloorHole;
         public float FloorAngle;
+        /// <summary>M-10 ladder: what it stands on (0 skin, 1 ring bore, 2 deck-hole rim). Old files: 0.</summary>
+        public int LadderMode;
+
         public bool TopOccupied;
         public bool BottomOccupied;
         public string EngineId;

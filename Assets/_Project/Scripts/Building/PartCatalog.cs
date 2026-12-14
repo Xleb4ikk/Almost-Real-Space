@@ -16,7 +16,7 @@ namespace Galilego.Building
     /// calculations. Joint strengths are parameters (placeholders); the separator
     /// is the weakest: it is meant to break first.
     /// </summary>
-    public static class PartCatalog
+    public static partial class PartCatalog
     {
         // Tank
         public const float TankDefaultRadius = 1.5f;
@@ -192,6 +192,7 @@ namespace Galilego.Building
                 case PartKind.Floor: return "Пол корпуса M-07";
                 case PartKind.HullCap: return "Крышка корпуса M-08";
                 case PartKind.Chair: return "Кресло оператора M-09";
+                case PartKind.Ladder: return "Лестница M-10";
                 default: return "Отделитель";
             }
         }
@@ -253,6 +254,12 @@ namespace Galilego.Building
                     // Fixed by the model: the chair is not resizable.
                     radius = MeasureChair().Radius;
                     height = MeasureChair().Height;
+                    break;
+                case PartKind.Ladder:
+                    // The wall supplies the radius and the drag the length; the slot
+                    // value is only the demo size.
+                    radius = Mathf.Clamp(radius, LadderMesh.MinWallRadius, HullRingMaxRadius);
+                    height = LadderDefaultBelow + LadderMesh.GrabHeight;
                     break;
                 case PartKind.Capsule:
                     // Capsule sizes are fixed by the model — leave them alone.
@@ -345,6 +352,9 @@ namespace Galilego.Building
                 case PartKind.Chair:
                     // The chair's dimensions are fixed by the model.
                     return MeasureChair();
+
+                case PartKind.Ladder:
+                    return MeasureLadderDefault();
 
                 case PartKind.Capsule:
                     // Dimensions come from the model (CapsuleTemplate); input numbers are irrelevant.
@@ -1814,7 +1824,7 @@ namespace Galilego.Building
             Material tankSide, Material tankCap, Material separatorMaterial, Transform parent,
             bool withCollider = true, bool hullRingSealed = false,
             float hullRingWindowShare = HullRingWindowShareDefault,
-            float shelfArc = 0f, float shelfDepth = 0f, float floorHole = 0f)
+            float shelfArc = 0f, float shelfDepth = 0f, float floorHole = 0f, int ladderMode = 0)
         {
             var root = new GameObject(DisplayName(kind, engine != null ? engine.Spec : null));
             root.transform.SetParent(parent, false);
@@ -1950,6 +1960,19 @@ namespace Galilego.Building
                     break;
                 }
 
+                case PartKind.Ladder:
+                {
+                    EnsureLadderMaterials();
+                    var ladder = root.AddComponent<ProceduralLadder>();
+                    ladder.Length = metrics.Height;
+                    ladder.Above = metrics.Top;
+                    ladder.WallRadius = metrics.Radius;
+                    ladder.Mount = (LadderMount)Mathf.Clamp(ladderMode, 0, 2);
+                    ApplyLadderMaterials(ladder, tankCap != null ? tankCap : tankSide, tankSide);
+                    ladder.Rebuild();
+                    break;
+                }
+
                 case PartKind.Capsule:
                 {
                     if (Capsule == null || Capsule.Prefab == null)
@@ -2081,6 +2104,16 @@ namespace Galilego.Building
                     // than the seat anyway, and a walkable 1.4 m box would let
                     // them climb into the backrest).
                     root.AddComponent<PlayerObstacleOnly>();
+                }
+                else if (kind == PartKind.Ladder)
+                {
+                    ProceduralLadder ladder = root.GetComponent<ProceduralLadder>();
+                    if (ladder != null)
+                    {
+                        // Two thin rail boxes: the player cannot walk through the
+                        // ladder, the rungs and the gap to the wall stay open.
+                        BuildLadderColliders(root.transform, ladder);
+                    }
                 }
                 else if (kind == PartKind.Capsule)
                 {

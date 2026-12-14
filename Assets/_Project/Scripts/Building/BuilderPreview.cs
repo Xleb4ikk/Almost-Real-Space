@@ -239,6 +239,9 @@ namespace Galilego.Building
 
             // M-09 operator chair: fixed model; the card shows it standing.
             AddIconJob(PartKind.Chair, null, PartCatalog.MeasureChair(), null);
+
+            // M-10 ladder: the default demo ladder (outer skin, 2.4 m under the landing).
+            AddIconJob(PartKind.Ladder, null, PartCatalog.MeasureLadderDefault(), null);
         }
 
         /// <summary>
