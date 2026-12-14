@@ -11,13 +11,23 @@ is the rounded well.
 * Pick **Пол корпуса M-07** from the inventory and aim at the **inner wall** of a
   placed hull ring. A plain RMB click installs the default plate with a
   **Ø 0.72 m** hatch.
-* Hold RMB to size it live:
-  * **←/→** turns the hatch around the ring in **exact 45° steps** (the plate is
-    rotation symmetric; the whole part turns). The first position snaps to the
-    nearest 45° grid line, so the HUD reads 0/45/90/135…°, never 172°;
-  * **↑/↓** grows or shrinks the round head (the straight slot stays tangent, so
-    the mouth width is always the head diameter).
-  Release places it.
+* Hold **LEFT** to resize the hatch: **↑/↓** grows or shrinks the round head
+  (the straight slot stays tangent, so the mouth width is always the head
+  diameter). The release **keeps the size** — the plate stays in hand while the
+  aim picks the height and the ring — and the right click installs it.
+* Hold the **MIDDLE mouse button** and drag **←/→** to turn the hatch around the
+  ring in **exact 90° steps** (the plate is rotation symmetric; the whole part
+  turns). The aimed wall spot chooses the nearest **quarter** (0/90/180/270°)
+  with deterministic half-up rounding, so the HUD never shows an arbitrary 172°
+  and a 45° aim never skips a quarter; the drag adds whole quarter turns relative
+  to that base. Dragging **right** turns the hatch to the player's right
+  (clockwise seen from above). The base quarter is locked for the whole drag, so
+  aim jitter cannot jump it; the step threshold has hysteresis so the hatch
+  cannot flutter around the midpoint. A short middle click (no drag) still picks
+  the aimed part. Shaping/rotation starts even when the aimed level is blocked
+  (red ghost): the hatch can be turned before stepping to a free level. The
+  build plate beside the reticle shows the live hatch Ø and its position on the
+  ring.
 * The plate is placed at the height the aim hits on the wall (0.36 m above the
   ring base upward), just like the shelf. It can also be put near the bottom or
   top of a tall ring.
@@ -159,6 +169,11 @@ procedural `PartIcons.DrawFloor` is the fallback top-down icon.
   radius; a 0.6 m ring has a much smaller bore).
 * **Angle is rotation, radius is mesh.** Changing the hatch angle must not
   rebuild the mesh; changing the radius must.
+* **Quarter snapping must not use `Mathf.Round`.** It rounds .5 to the even
+  neighbour, so an aim angle sitting on 45° walked the quarters
+  0° → 180° → 180° → 0° — a quarter turn that skipped every other step. Use
+  half-up (`FloorToInt(x + 0.5)`) and add whole quarter offsets to the locked
+  base turn; never re-snap the total angle while dragging.
 * `FloorHole` / `FloorAngle` are saved in blueprints and history; do not drop
   them when adding another radial part.
 * The floor's collision is a decomposition into flat boxes, not one solid body.
@@ -261,5 +276,13 @@ procedural `PartIcons.DrawFloor` is the fallback top-down icon.
   still of the edge without entering Play.
 * `AgentScripts/FloorSceneProbe.cs` — a temporary lit ring + floor above the pad
   for a Play-mode `capture_game_view` shot; `Build`/`Cleanup`.
+* `AgentScripts/FloorTurnProbe.cs` — the hatch-turn contract in Play mode: every
+  aim angle (including the 45° boundary) snaps to a quarter and turns exactly
+  +90° per step, the HUD angle matches the ghost, the step quantiser hysteresis
+  holds, a right drag turns the hatch clockwise, and the shape drag still starts
+  on a blocked level. `AgentScripts/RotateProbe.cs` covers the middle-button
+  wiring across the part kinds. `unity command run_script --file
+  AgentScripts/FloorTurnProbe.cs --entry FloorTurnProbe.Run --mode ephemeral`.
 * In game: place a ring, take the floor from the catalog, aim at the inner wall,
-  click for the default plate, then hold RMB and drag left/right and up/down.
+  click for the default plate, hold the LEFT button ↑/↓ to size the hatch, hold
+  the MIDDLE button ←/→ to turn it; the right click installs the shaped plate.
