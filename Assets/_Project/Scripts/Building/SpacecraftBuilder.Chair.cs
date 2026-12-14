@@ -92,6 +92,8 @@ namespace Galilego.Building
             float deck;
             float yaw;
             Vector3 pivot;
+            float visualYaw;
+            Vector3 visualPivot;
             string target;
             if (deckHit)
             {
@@ -109,6 +111,8 @@ namespace Galilego.Building
                 angle = Mathf.Abs(dx) + Mathf.Abs(dz) > 1e-4f ? Mathf.Atan2(dz, dx) : 0f;
                 // Middle-button rotation spins the chair in place on the deck.
                 yaw = hit.Yaw + rotatePendingDeg;
+                visualYaw = hit.Yaw + rotateVisualYawDeg;
+                visualPivot = pivot;
                 target = hit.FromShelf ? "Полка M-06" : "Пол M-07";
             }
             else
@@ -126,6 +130,12 @@ namespace Galilego.Building
                     deck,
                     ring.Pivot.z + (Mathf.Sin(angle) * rho));
                 yaw = ChairYawFacingAxis(angle);
+                float visualAngle = mount.Angle - (rotateVisualYawDeg * Mathf.Deg2Rad);
+                visualYaw = ChairYawFacingAxis(visualAngle);
+                visualPivot = new Vector3(
+                    ring.Pivot.x + (Mathf.Cos(visualAngle) * rho),
+                    ChairDeckY(ring, mount.Pivot.y, visualAngle),
+                    ring.Pivot.z + (Mathf.Sin(visualAngle) * rho));
                 target = ring.Kind == PartKind.HullRingWindow ? "Кольцо M-05W" : "Кольцо M-05";
             }
 
@@ -159,8 +169,8 @@ namespace Galilego.Building
             EnsureGhost(PartKind.Chair, metrics, null);
             if (ghost != null && ghost.Root != null)
             {
-                ghost.Root.transform.localPosition = pivot;
-                ghost.Root.transform.localRotation = Quaternion.Euler(0f, yaw, 0f);
+                ghost.Root.transform.localPosition = visualPivot;
+                ghost.Root.transform.localRotation = Quaternion.Euler(0f, visualYaw, 0f);
                 ghost.Root.SetActive(true);
                 ghost.SetMaterial(chairCandidateValid ? ghostMaterial : invalidMaterial);
             }
@@ -580,7 +590,7 @@ namespace Galilego.Building
             }
 
             CancelPartDrag();
-            ResetPartShape();
+            FinishPlacementKeepShape();
             HideGhost();
             feedback.Hide();
             Debug.Log(string.Format(

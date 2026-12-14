@@ -422,7 +422,7 @@ namespace Galilego.Building
             Debug.Log(string.Format(
                 "[Build] лестница M-10 ({0}): {1:F2} м, ступеней {2}, {3:F0} кг",
                 mount.Mode, metrics.Height, LadderMesh.RungCount(below), metrics.MassKg));
-            ResetPartShape();
+            FinishPlacementKeepShape();
         }
 
         private void CancelLadderAim()

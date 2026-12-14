@@ -315,7 +315,7 @@ namespace Galilego.Building
                 Mathf.Repeat(floorCandidateAngle * Mathf.Rad2Deg, 360f), metrics.MassKg));
 
             CancelPartDrag();
-            ResetPartShape();
+            FinishPlacementKeepShape();
         }
 
         // ─── Validation ─────────────────────────────────────────────────────

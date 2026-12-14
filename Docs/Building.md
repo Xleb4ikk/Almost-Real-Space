@@ -26,39 +26,82 @@ The three mouse buttons do one job each (`SpacecraftBuilder.UpdatePartDrag` /
 * **LMB hold — size** (the parts that have sizes). ←/→ and ↑/↓ drive the part's
   own parameters; the **release keeps the shape**: the part stays in hand, the
   aim keeps choosing the position, the next RMB installs what the ghost shows.
-* **MMB hold — rotate, for every part in hand.** ←/→ turns the part (15° steps;
-  M-07 hatch in its 90° quarter grid). The release keeps the angle. A **short
-  MMB click** (no drag) still picks the aimed part into a hotbar slot — the
-  pick is resolved on release so the same button can do both.
+* **MMB hold — rotate, for every part in hand.** One drag step is a FULL 90°,
+  four positions around each axis: ←/→ yaws about the vertical axis, ↑/↓ tilts
+  about the part's horizontal (local X) axis — the part really lies on its side.
+  The commit distance is 4 axis units (40 px at 1080p) per quarter, scaled with
+  screen height, so one comfortable swipe turns the part. A small movement
+  before the commit does NOT change the strict pose: the ghost leans visually
+  toward the next quarter (dead zone 8 %, then 0..8° ease-out) so the player
+  sees the direction; releasing earlier settles the ghost back to the old
+  strict pose. Crossing the threshold commits the quarter and the ghost animates
+  smoothly to it (exponential settle, ~0.15 s). The ghost rotates about its
+  visual centre, which stays anchored over the reticle cell / node; a pitched
+  commit changes only the resting height, never the horizontal centre. The
+  ghost stays the blue hologram until installation. A tilted free stack part is
+  placed off the node grid (its rotated footprint and lowest side rest on the
+  slab/air), while upright parts keep node snapping. M-07 hatch and
+  host-mounted furniture/RCS use the 90° step around their host axis (vertical
+  tilt applies to free stack parts: tank, separator, engine, capsule, hull
+  ring, hull cap, fairing base). A **short MMB click** (no drag) still picks the
+  aimed part into a hotbar slot — the pick is resolved on release so the same
+  button can do both.
 
-| Part in hand | LMB ←/→ | LMB ↑/↓ | MMB ←/→ (rotation) |
-| --- | --- | --- | --- |
-| M-05 / M-05W hull ring | diameter (locked on a ring) | height | yaw about the axis, 15° (windows turn too) |
-| M-06 shelf | arc length | depth from the wall | turn around the ring axis, 15° |
-| M-07 floor | — | hatch size | hatch around the ring, 90° quarter steps |
-| M-11 fuel tank | diameter (0.1 m) | length (0.1 m) | yaw about the axis, 15° |
-| separator | diameter (0.1 m) | — | yaw about the axis, 15° |
-| engine / Orion capsule / M-08 hull cap | — | — | yaw about the axis, 15° |
-| fairing plate | — | — | yaw about the axis, 15° |
-| RCS ring | — | — | ring around the tank, 15° |
-| chair | — | — | around the ring (wall) / in place (deck), 15° |
-| M-10 ladder | — | — | around the aimed part's axis, 15° |
-| M-05W glazing (empty hand, aimed at the pane) | window share, 10 % | — | — |
+| Part in hand | LMB ←/→ | LMB ↑/↓ | MMB ←/→ (yaw) | MMB ↑/↓ (tilt) |
+| --- | --- | --- | --- | --- |
+| M-05 / M-05W hull ring | diameter (locked on a ring) | height | 90° about the axis (windows turn too) | 90° to the side (4 positions) |
+| M-06 shelf | arc length | depth from the wall | 90° around the ring axis | — |
+| M-07 floor | — | hatch size | hatch around the ring, 90° quarter steps | — |
+| M-11 fuel tank | diameter (0.1 m) | length (0.1 m) | 90° about the axis | 90° to the side (4 positions) |
+| separator | diameter (0.1 m) | — | 90° about the axis | 90° to the side (4 positions) |
+| engine / Orion capsule / M-08 hull cap | — | — | 90° about the axis | 90° to the side (4 positions) |
+| fairing plate | — | — | 90° about the axis | 90° to the side (4 positions) |
+| RCS ring | — | — | 90° around the tank | — |
+| chair | — | — | 90° around the ring (wall) / in place (deck) | — |
+| M-10 ladder | — | — | 90° around the aimed part's axis | — |
+| M-05W glazing (empty hand, aimed at the pane) | window share, 10 % | — | — | — |
 
 The stack sizes use `SpacecraftBuilder.StackShape.cs`: pending tank/separator
 sizes go through `MetricsForInHand()` so the ghost, the placement test and the
 installed part see the dragged numbers. The rotation lives in
-`SpacecraftBuilder.Rotate.cs`: `rotatePendingDeg` is a clockwise yaw captured by
-`InHandRotation()` for stack parts, hull rings and the fairing (stored in
-`PlacedPart.Rotation`, blueprints and history); shelf/chair/ladder/RCS shift their
-host angle by the same offset (their stored angle/pose is recomputed from the
-rotated aim). The base quarter of the M-07 hatch is locked for the rotation drag
-and snapped half-up (never `Mathf.Round`: banker's rounding at 45° skipped every
-other quarter); the step threshold has hysteresis. Both drags start as soon as
-the ghost is on screen — a red (blocked) node does not stop resizing or turning —
-and installation resets the pending shape and angle back to the slot preset.
-HUD readouts appear while a drag runs (`ДЛИНА`/`Ø`/`ПОВОРОТ`), and the build plate
-only promises `ЛКМ — форма` for the kinds that actually have a left-drag size.
+`SpacecraftBuilder.Rotate.cs`: `rotatePendingDeg` is the strict yaw quarter and
+`rotatePendingPitchDeg` the strict horizontal tilt quarter; preview offsets and
+the animated visual angles (`rotateVisualYawDeg`/`rotateVisualPitchDeg`) are
+separate, so previews never leak into placement. `InHandRotation()` builds the
+strict `Quaternion.Euler(pitch, yaw, 0)` for stack parts, hull rings and the
+fairing base (stored in `PlacedPart.Rotation`, blueprints and history);
+`VisualHandRotation()` drives ghosts. Free placement pivots the part so its
+visual centre sits over the aimed grid cell (`FreePlacementPivot`), the ghost
+root is positioned as `anchor − visualRotation·center` (`VisualGhostPosition`)
+and the ground ring is centred on the same anchor. Installation snaps to the
+strict pose and stores the exact pivot/metrics the ghost was validated with;
+`FinishPlacementKeepShape` keeps the pending size, rotation and hatch/shelf
+shape for the NEXT part in hand, while changing the selected slot still calls
+`ResetPartShape` and returns to the slot preset. `EnsureOverlayMaterials`
+recreates the runtime ghost paint if a script reload during Play dropped it, and
+`PartVisual.SetMaterial` verifies the renderer still carries the paint before
+skipping a repaint (a procedural ghost rebuilds itself in `OnEnable` and
+rewrites natural materials when reactivated after a slot switch), so the ghost
+stays blue until installed. shelf/chair/RCS shift their host angle by
+the yaw offset (their ghost pose follows the animated visual yaw, their stored
+angle/pose stays strict). A tilted rotation is not upright
+(`BuildMath.IsUprightRotation`): placement skips node/proximity snapping and uses
+the rotated bounds (`RotatedLocalMinY/MaxY`, `RotatedFootprintInside`), overlap
+tests with a tilted part use OBB SAT (`BuildMath.OverlapsAny`), the vessel bottom
+and HUD height use the rotated bounds, and a tilted hull ring does not weld/join
+a vertical tube or take a launch lid. The base quarter of the M-07 hatch is
+locked for the rotation drag and snapped half-up (never `Mathf.Round`: banker's
+rounding at 45° skipped every other quarter); the step threshold has hysteresis.
+Both drags start as soon as the ghost is on screen — a red (blocked) node does
+not stop resizing or turning — and installation keeps the pending shape and
+angle for the next part in hand (only a selection change resets them to the
+slot preset; `FinishPlacementKeepShape`). HUD readouts appear while a drag runs
+(`ДЛИНА`/`Ø`/`ПОВОРОТ`, the stack readout shows `yaw / pitch`), and the build
+plate only promises `ЛКМ — форма` for the kinds that actually have a left-drag
+size. `AgentScripts/RotateProbe.cs` checks the 40 px quarter threshold, the
+visual preview/animation, the tilted tank lying centred and blue on the pad,
+size/pose preserved by installation and the next-part handover, and the
+mounted-part quarter turns in Play mode.
 
 **The M-10 ladder is the one exception to "RMB never drags".** Its length is not
 a size but a position — the ends stand on the floor and the deck — so the aim
@@ -71,8 +114,9 @@ classification, the chain across parts, the hatch turn, the refusals) is in
 The M-07 hatch turn is a rotation like any other, on the **held middle mouse
 button**: the hatch has its own 90° quarter grid (the aimed wall spot chooses
 the nearest quarter with deterministic half-up rounding, the base quarter is
-locked for the drag; dragging right turns the hatch clockwise) while every other
-part turns in 15° steps. LMB on the floor only sizes the hatch. The shelf and floor
+locked for the drag; dragging right turns the hatch clockwise) and every other
+part turns in 90° steps too (free stack parts also tilt by 90° on ↑/↓). LMB on
+the floor only sizes the hatch. The shelf and floor
 start their shape drag as soon as the host wall is aimed, even on a blocked (red)
 level. Shapes and angles are dropped when the selection changes
 (`SelectedPreset` setter → `ResetPartShape`) and after the part is installed.

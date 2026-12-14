@@ -219,26 +219,33 @@ namespace Galilego.Building
             PartMetrics metrics = preset;
             Vector3 pivot;
             bool valid;
+            Quaternion rotation = InHandRotation();
+            bool upright = BuildMath.IsUprightRotation(rotation);
+            float localMinY = BuildMath.RotatedLocalMinY(metrics, rotation);
+            float localMaxY = BuildMath.RotatedLocalMaxY(metrics, rotation);
 
-            bool hasSnap = BuildMath.TryFindSnap(parts, preset, rayOrigin, rayDirection, coneTangent, out BuildMath.SnapHit snap);
+            BuildMath.SnapHit snap = default;
+            bool hasSnap = upright
+                && BuildMath.TryFindSnap(parts, preset, rayOrigin, rayDirection, coneTangent, out snap);
             if (hasSnap)
             {
                 metrics = FairingFitMetrics(snap, preset);
                 pivot = snap.Pivot;
-                valid = CheckPlacement(pivot, metrics, snap.PartIndex, PartKind.Fairing);
+                valid = CheckPlacement(pivot, metrics, snap.PartIndex, PartKind.Fairing, rotation);
             }
             else if (TryRayToSurface(camera, out Vector3 hitPoint, out bool onPad))
             {
                 Vector3 cell = BuildGrid.SnapXZ(hitPoint);
-                pivot = new Vector3(cell.x, hitPoint.y - metrics.Bottom, cell.z);
-                valid = onPad && CheckPlacement(pivot, metrics, -1, PartKind.Fairing);
-                if (onPad && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near))
+                pivot = FreePlacementPivot(metrics, rotation, cell.x, cell.z, hitPoint.y);
+                valid = onPad && CheckPlacement(pivot, metrics, -1, PartKind.Fairing, rotation);
+                if (onPad && upright
+                    && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near))
                 {
                     snap = near;
                     hasSnap = true;
                     metrics = FairingFitMetrics(near, preset);
                     pivot = near.Pivot;
-                    valid = CheckPlacement(pivot, metrics, near.PartIndex, PartKind.Fairing);
+                    valid = CheckPlacement(pivot, metrics, near.PartIndex, PartKind.Fairing, rotation);
                 }
             }
             else
@@ -246,17 +253,18 @@ namespace Galilego.Building
                 Vector3 air = BuildGrid.SnapXZ(rayOrigin + (rayDirection * BuildMath.AirFallbackDistance));
                 float padTop = Zone.PadTopYAt(new Vector2(air.x, air.z));
                 air.y = BuildGrid.SnapFrom(padTop, air.y);
-                pivot = new Vector3(air.x, air.y - metrics.Bottom, air.z);
-                bool above = (pivot.y + metrics.Bottom) >= (padTop - 0.05f);
-                bool notTooHigh = (pivot.y + metrics.Bottom) - padTop <= MaxBuildHeight;
-                valid = above && notTooHigh && CheckPlacement(pivot, metrics, -1, PartKind.Fairing);
-                if (valid && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near))
+                pivot = FreePlacementPivot(metrics, rotation, air.x, air.z, air.y);
+                bool above = (pivot.y + localMinY) >= (padTop - 0.05f);
+                bool notTooHigh = (pivot.y + localMaxY) - padTop <= MaxBuildHeight;
+                valid = above && notTooHigh && CheckPlacement(pivot, metrics, -1, PartKind.Fairing, rotation);
+                if (valid && upright
+                    && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near))
                 {
                     snap = near;
                     hasSnap = true;
                     metrics = FairingFitMetrics(near, preset);
                     pivot = near.Pivot;
-                    valid = CheckPlacement(pivot, metrics, near.PartIndex, PartKind.Fairing);
+                    valid = CheckPlacement(pivot, metrics, near.PartIndex, PartKind.Fairing, rotation);
                 }
             }
 
@@ -268,10 +276,10 @@ namespace Galilego.Building
             ghostVisible = true;
             ghostValid = valid;
 
-            lastRotation = InHandRotation();
+            lastRotation = rotation;
             ghost.Root.SetActive(true);
-            ghost.Root.transform.localPosition = pivot;
-            ghost.Root.transform.localRotation = lastRotation;
+            ghost.Root.transform.localPosition = VisualGhostPosition(pivot, metrics, rotation);
+            ghost.Root.transform.localRotation = VisualHandRotation();
             ghost.SetMaterial(valid ? ghostMaterial : invalidMaterial);
         }
 
@@ -284,6 +292,13 @@ namespace Galilego.Building
             {
                 PlacedPart p = parts[i];
                 if (p.Kind != PartKind.Fairing)
+                {
+                    continue;
+                }
+
+                // A tilted base plate lies on its side: the shell is vertical, so it
+                // cannot be continued from a rotated plate.
+                if (!BuildMath.IsUprightRotation(p.Rotation))
                 {
                     continue;
                 }
@@ -406,10 +421,14 @@ namespace Galilego.Building
             part.Fairing = new FairingShell { Petals = petals };
             part.Fairing.Rings.Add(new FairingRing(fairingGhostMetrics.Radius, 0f));
             RefreshFairingPart(part);
+            bool upright = BuildMath.IsUprightRotation(part.Rotation);
             CancelPartDrag();
-            ResetPartShape();
+            FinishPlacementKeepShape();
             Debug.Log("[Build] обтекатель: плита Ø " + (fairingGhostMetrics.Radius * 2f).ToString("F1") + " м, " + FairingShell.PetalsLabel(petals));
-            BeginFairingBuild(parts.Count - 1);
+            if (upright)
+            {
+                BeginFairingBuild(parts.Count - 1);
+            }
         }
 
         // ─── Shell building ──────────────────────────────────────────────────

@@ -103,7 +103,8 @@ namespace Galilego.Building
                 }
 
                 ProceduralHullCap cap = ProceduralHullCap.Find(ring);
-                bool needed = wanted && !ring.JoinTop && IsHullRingTopFree(i);
+                bool needed = wanted && BuildMath.IsUprightRotation(part.Rotation)
+                    && !ring.JoinTop && IsHullRingTopFree(i);
                 if (needed && cap == null)
                 {
                     ProceduralHullCap.Mount(ring, true);
@@ -125,7 +126,7 @@ namespace Galilego.Building
         private bool IsHullRingTopFree(int index)
         {
             PlacedPart ring = parts[index];
-            if (ring.TopOccupied)
+            if (ring.TopOccupied || !BuildMath.IsUprightRotation(ring.Rotation))
             {
                 return false;
             }

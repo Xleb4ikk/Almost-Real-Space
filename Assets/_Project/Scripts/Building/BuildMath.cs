@@ -121,6 +121,20 @@ namespace Galilego.Building
         public static bool OverlapsAny(
             IReadOnlyList<PlacedPart> parts, Vector3 pivot, PartMetrics probe, int ignoreIndex)
         {
+            return OverlapsAny(parts, pivot, probe, Quaternion.identity, ignoreIndex);
+        }
+
+        /// <summary>
+        /// Whether the probe part, rotated by <paramref name="rotation"/> in its
+        /// pivot frame, overlaps the placed ones. Upright bodies of revolution
+        /// (yaw-only rotation) keep the exact analytic test; a tilted probe or host
+        /// falls back to oriented bounding boxes with the same contact skin.
+        /// </summary>
+        public static bool OverlapsAny(
+            IReadOnlyList<PlacedPart> parts, Vector3 pivot, PartMetrics probe,
+            Quaternion rotation, int ignoreIndex)
+        {
+            bool probeUpright = IsUprightRotation(rotation);
             for (int i = 0; i < parts.Count; i++)
             {
                 if (i == ignoreIndex)
@@ -135,13 +149,162 @@ namespace Galilego.Building
                     continue;
                 }
 
-                if (CylindersOverlap(pivot, probe, parts[i].Pivot, parts[i].Metrics))
+                PlacedPart other = parts[i];
+                if (probeUpright && IsUprightRotation(other.Rotation))
+                {
+                    if (CylindersOverlap(pivot, probe, other.Pivot, other.Metrics))
+                    {
+                        return true;
+                    }
+                }
+                else if (TiltedPartsOverlap(pivot, probe, rotation,
+                    other.Pivot, other.Metrics, other.Rotation))
                 {
                     return true;
                 }
             }
 
             return false;
+        }
+
+        /// <summary>Rotation keeps the part's own +Y axis up (yaw-only quarter turn).</summary>
+        public static bool IsUprightRotation(Quaternion rotation)
+        {
+            return (rotation * Vector3.up).y > 0.999f;
+        }
+
+        /// <summary>
+        /// Lowest local Y of a body of revolution rotated by <paramref name="rotation"/>.
+        /// The shape has flat end rings; a tilted ring reaches radius·sin(tilt)
+        /// below its centre, which is what makes a part lie on its side.
+        /// </summary>
+        public static float RotatedLocalMinY(PartMetrics m, Quaternion rotation)
+        {
+            Vector3 up = rotation * Vector3.up;
+            float tilt = Mathf.Sqrt(Mathf.Max(0f, 1f - (up.y * up.y)));
+            float bottom = (m.Bottom * up.y) - (m.Radius * tilt);
+            float top = (m.Top * up.y) - (m.TopRadius * tilt);
+            return Mathf.Min(bottom, top);
+        }
+
+        /// <summary>Highest local Y of a body of revolution rotated by <paramref name="rotation"/>.</summary>
+        public static float RotatedLocalMaxY(PartMetrics m, Quaternion rotation)
+        {
+            Vector3 up = rotation * Vector3.up;
+            float tilt = Mathf.Sqrt(Mathf.Max(0f, 1f - (up.y * up.y)));
+            float bottom = (m.Bottom * up.y) + (m.Radius * tilt);
+            float top = (m.Top * up.y) + (m.TopRadius * tilt);
+            return Mathf.Max(bottom, top);
+        }
+
+        /// <summary>
+        /// Whole footprint of a rotated body of revolution inside the pad polygon:
+        /// the axis points and 8 points on each end ring. A tilted tank lies on its
+        /// side, so its length joins its diameter in the footprint.
+        /// </summary>
+        public static bool RotatedFootprintInside(
+            IReadOnlyList<Vector2> polygon, Vector3 pivot, PartMetrics m, Quaternion rotation)
+        {
+            Vector3 axisBottom = pivot + (rotation * new Vector3(0f, m.Bottom, 0f));
+            Vector3 axisTop = pivot + (rotation * new Vector3(0f, m.Top, 0f));
+            if (!InsidePolygon(polygon, new Vector2(axisBottom.x, axisBottom.z))
+                || !InsidePolygon(polygon, new Vector2(axisTop.x, axisTop.z)))
+            {
+                return false;
+            }
+
+            const int samples = 8;
+            for (int ring = 0; ring < 2; ring++)
+            {
+                float y = ring == 0 ? m.Bottom : m.Top;
+                float radius = ring == 0 ? m.Radius : m.TopRadius;
+                for (int i = 0; i < samples; i++)
+                {
+                    float angle = (2f * Mathf.PI * i) / samples;
+                    Vector3 local = new Vector3(radius * Mathf.Cos(angle), y, radius * Mathf.Sin(angle));
+                    Vector3 world = pivot + (rotation * local);
+                    if (!InsidePolygon(polygon, new Vector2(world.x, world.z)))
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>Conservative overlap of two bodies where at least one is tilted: OBB SAT.</summary>
+        private static bool TiltedPartsOverlap(
+            Vector3 pivotA, PartMetrics a, Quaternion rotA,
+            Vector3 pivotB, PartMetrics b, Quaternion rotB)
+        {
+            float midA = 0.5f * (a.Bottom + a.Top);
+            float midB = 0.5f * (b.Bottom + b.Top);
+            Vector3 centerA = pivotA + (rotA * new Vector3(0f, midA, 0f));
+            Vector3 centerB = pivotB + (rotB * new Vector3(0f, midB, 0f));
+            float radiusA = Mathf.Max(a.Radius, a.TopRadius);
+            float radiusB = Mathf.Max(b.Radius, b.TopRadius);
+            var halfA = new Vector3(radiusA, 0.5f * Mathf.Abs(a.Top - a.Bottom), radiusA);
+            var halfB = new Vector3(radiusB, 0.5f * Mathf.Abs(b.Top - b.Bottom), radiusB);
+            Vector3[] axesA =
+            {
+                rotA * Vector3.right, rotA * Vector3.up, rotA * Vector3.forward,
+            };
+            Vector3[] axesB =
+            {
+                rotB * Vector3.right, rotB * Vector3.up, rotB * Vector3.forward,
+            };
+
+            for (int i = 0; i < 3; i++)
+            {
+                if (ObbSeparated(axesA[i], centerA, halfA, axesA, centerB, halfB, axesB))
+                {
+                    return false;
+                }
+            }
+
+            for (int j = 0; j < 3; j++)
+            {
+                if (ObbSeparated(axesB[j], centerA, halfA, axesA, centerB, halfB, axesB))
+                {
+                    return false;
+                }
+            }
+
+            for (int i = 0; i < 3; i++)
+            {
+                for (int j = 0; j < 3; j++)
+                {
+                    Vector3 axis = Vector3.Cross(axesA[i], axesB[j]);
+                    if (ObbSeparated(axis, centerA, halfA, axesA, centerB, halfB, axesB))
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        private static bool ObbSeparated(
+            Vector3 axis, Vector3 centerA, Vector3 halfA, Vector3[] axesA,
+            Vector3 centerB, Vector3 halfB, Vector3[] axesB)
+        {
+            float length = axis.magnitude;
+            if (length < 1e-6f)
+            {
+                return false;
+            }
+
+            axis /= length;
+            float reachA = (Mathf.Abs(Vector3.Dot(axis, axesA[0])) * halfA.x)
+                + (Mathf.Abs(Vector3.Dot(axis, axesA[1])) * halfA.y)
+                + (Mathf.Abs(Vector3.Dot(axis, axesA[2])) * halfA.z);
+            float reachB = (Mathf.Abs(Vector3.Dot(axis, axesB[0])) * halfB.x)
+                + (Mathf.Abs(Vector3.Dot(axis, axesB[1])) * halfB.y)
+                + (Mathf.Abs(Vector3.Dot(axis, axesB[2])) * halfB.z);
+            float distance = Mathf.Abs(Vector3.Dot(axis, centerB - centerA));
+            return distance >= reachA + reachB - ContactSkin;
         }
 
         // ─── Snapping ────────────────────────────────────────────────────────────
@@ -529,15 +692,6 @@ namespace Galilego.Building
         private static bool RayPart(
             PlacedPart part, Vector3 rayOrigin, Vector3 rayDirection, out float distance)
         {
-            Vector3 baseCenter = part.Pivot + new Vector3(0f, part.Metrics.Bottom, 0f);
-            if (PartCatalog.IsHullRing(part.Kind))
-            {
-                float inner = Mathf.Max(0.05f,
-                    part.Metrics.Radius - PartCatalog.HullRingWallThickness(part.Kind));
-                return RayHollowCylinder(rayOrigin, rayDirection, baseCenter,
-                    part.Metrics.Radius, inner, part.Metrics.Height, out distance);
-            }
-
             if (part.Kind == PartKind.Shelf)
             {
                 return RayShelf(part, rayOrigin, rayDirection, out distance);
@@ -553,7 +707,21 @@ namespace Galilego.Building
                 return RayLadder(part, rayOrigin, rayDirection, out distance);
             }
 
-            return RayFrustum(rayOrigin, rayDirection, baseCenter,
+            // Work in the part's own frame so a tilted (pitched) stack part is hit
+            // where it is drawn, not where its upright metrics would have been.
+            Quaternion inverse = Quaternion.Inverse(part.Rotation);
+            Vector3 localOrigin = inverse * (rayOrigin - part.Pivot);
+            Vector3 localDirection = inverse * rayDirection;
+            Vector3 baseCenter = new Vector3(0f, part.Metrics.Bottom, 0f);
+            if (PartCatalog.IsHullRing(part.Kind))
+            {
+                float inner = Mathf.Max(0.05f,
+                    part.Metrics.Radius - PartCatalog.HullRingWallThickness(part.Kind));
+                return RayHollowCylinder(localOrigin, localDirection, baseCenter,
+                    part.Metrics.Radius, inner, part.Metrics.Height, out distance);
+            }
+
+            return RayFrustum(localOrigin, localDirection, baseCenter,
                 part.Metrics.Radius, part.Metrics.TopRadius, part.Metrics.Height, out distance);
         }
 
@@ -936,6 +1104,22 @@ namespace Galilego.Building
 
         // ─── Assembly for physics ───────────────────────────────────────────────
 
+        /// <summary>Lowest site Y of a placed part (a tilted stack part reaches below its pivot).</summary>
+        public static float PartMinY(PlacedPart part)
+        {
+            return part.Radial
+                ? part.Pivot.y + part.Metrics.Bottom
+                : part.Pivot.y + RotatedLocalMinY(part.Metrics, part.Rotation);
+        }
+
+        /// <summary>Highest site Y of a placed part.</summary>
+        public static float PartMaxY(PlacedPart part)
+        {
+            return part.Radial
+                ? part.Pivot.y + part.Metrics.Top
+                : part.Pivot.y + RotatedLocalMaxY(part.Metrics, part.Rotation);
+        }
+
         /// <summary>Lowest point of the assembly (bottom of the lowest part), site axes.</summary>
         public static Vector3 VesselBottom(IReadOnlyList<PlacedPart> parts)
         {
@@ -950,7 +1134,7 @@ namespace Galilego.Building
                 }
 
                 Vector3 pivot = parts[i].Pivot;
-                float bottom = pivot.y + parts[i].Metrics.Bottom;
+                float bottom = PartMinY(parts[i]);
                 if (!has || bottom < best.y)
                 {
                     best = new Vector3(pivot.x, bottom, pivot.z);
@@ -1051,7 +1235,8 @@ namespace Galilego.Building
 
                 Vector3 center = p.Pivot + p.Rotation * localCenter;
                 float centerY = center.y - bottom.y;
-                float bottomY = p.Pivot.y + p.Metrics.Bottom - bottom.y;
+                Vector3 localBottom = p.Rotation * new Vector3(0f, p.Metrics.Bottom, 0f);
+                float bottomY = p.Pivot.y + localBottom.y - bottom.y;
                 bool frustum = !box && !flat && !chair && p.Metrics.TopRadius > 0.01f
                     && Mathf.Abs(p.Metrics.TopRadius - p.Metrics.Radius) > 1e-3f;
 

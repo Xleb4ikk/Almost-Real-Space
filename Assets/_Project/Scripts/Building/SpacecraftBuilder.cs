@@ -366,10 +366,7 @@ namespace Galilego.Building
             RegisterFairingMaterials();
             RegisterHullRingMaterials();
 
-            ghostMaterial = CreateOverlayMaterial(new Color(0.25f, 0.55f, 1f, 0.38f), "GhostBlue");
-            invalidMaterial = CreateOverlayMaterial(new Color(1f, 0.25f, 0.2f, 0.38f), "GhostRed");
-            deleteMaterial = CreateOverlayMaterial(new Color(1f, 0.15f, 0.12f, 1f), "DeleteRed");
-            selectMaterial = CreateOverlayMaterial(new Color(1f, 0.62f, 0.15f, 1f), "SelectAmber");
+            EnsureOverlayMaterials();
 
             if (Zone != null && Runner != null)
             {
@@ -385,6 +382,35 @@ namespace Galilego.Building
                 // the frame time advanced and consistent with player/anchor time.
                 frameHook = OnBuildModeFrame;
                 Runner.BuildModeFrameHook = frameHook;
+            }
+        }
+
+        /// <summary>
+        /// Lazily (re)create the runtime ghost/invalid/delete/select paint. A
+        /// script reload during Play drops these non-serialized materials while a
+        /// ghost or a selected part may still exist; without this the hologram
+        /// falls back to natural metal instead of staying blue until installed.
+        /// </summary>
+        private void EnsureOverlayMaterials()
+        {
+            if (ghostMaterial == null)
+            {
+                ghostMaterial = CreateOverlayMaterial(new Color(0.25f, 0.55f, 1f, 0.38f), "GhostBlue");
+            }
+
+            if (invalidMaterial == null)
+            {
+                invalidMaterial = CreateOverlayMaterial(new Color(1f, 0.25f, 0.2f, 0.38f), "GhostRed");
+            }
+
+            if (deleteMaterial == null)
+            {
+                deleteMaterial = CreateOverlayMaterial(new Color(1f, 0.15f, 0.12f, 1f), "DeleteRed");
+            }
+
+            if (selectMaterial == null)
+            {
+                selectMaterial = CreateOverlayMaterial(new Color(1f, 0.62f, 0.15f, 1f), "SelectAmber");
             }
         }
 
@@ -592,14 +618,28 @@ namespace Galilego.Building
             shelfDrag = null;
             floorDrag = null;
             stackShapeDrag = null;
-            rotateDrag = null;
+            CancelRotateDrag();
             CancelHullRingGlassDrag();
         }
 
         /// <summary>
+        /// After a successful installation: stop every in-flight gesture and settle
+        /// the ghost on the strict pose, but KEEP the pending size / rotation so the
+        /// next part in hand is placed with the same dimensions and quarter turns.
+        /// Changing the selected slot still calls ResetPartShape and drops them.
+        /// </summary>
+        private void FinishPlacementKeepShape()
+        {
+            CancelPartDrag();
+            CancelLadderAim();
+            SnapRotationVisualToStrict();
+        }
+
+        /// <summary>
         /// Drop the shape the left drag set on the part in hand: the ghost goes back
-        /// to the slot preset / catalog default. Called when the selection changes
-        /// and after a part is installed.
+        /// to the slot preset / catalog default. Called when the selection changes.
+        /// Installation keeps the shape and rotation for the next part
+        /// (FinishPlacementKeepShape).
         /// </summary>
         private void ResetPartShape()
         {
@@ -615,12 +655,17 @@ namespace Galilego.Building
             stackPendingTopRadius = 0f;
             stackPendingHeight = 0f;
             rotatePendingDeg = 0f;
+            rotatePendingPitchDeg = 0f;
+            SnapRotationVisualToStrict();
+            ghostDisplayInit = false;
             lastRotation = Quaternion.identity;
         }
 
         private void Update()
         {
             SyncCatalog();
+            EnsureOverlayMaterials();
+            AdvanceRotationVisual();
 
             // The shape drags are exclusive and their state is set below, so the
             // hold is re-checked at the end of the frame as well — pressing the left
@@ -2622,6 +2667,7 @@ namespace Galilego.Building
 
             PartMetrics metrics = MetricsForInHand();
             Quaternion partRotation = InHandRotation();
+            bool upright = BuildMath.IsUprightRotation(partRotation);
             PartCatalog.EngineTemplate selectedEngine = SelectedPreset.Kind == PartKind.Engine
                 ? EngineFor(SelectedPreset)
                 : null;
@@ -2641,28 +2687,31 @@ namespace Galilego.Building
             Vector3 rayDirection = Zone.transform.InverseTransformDirection(camera.transform.forward);
             float coneTangent = AimCone.Tangent(camera);
 
-            bool hasSnap;
-            BuildMath.SnapHit snap;
-            if (SelectedPreset.Kind == PartKind.HullCap)
+            bool hasSnap = false;
+            BuildMath.SnapHit snap = default;
+            if (upright)
             {
-                // A lid is a universal cap: aim anywhere at the top of the stack.
-                // The generous top aim catches a wide ring's opening (the strict
-                // node cone needs the crosshair on the axis point in empty air);
-                // the ring/tank below then dictates the lid's diameter.
-                hasSnap = BuildMath.TryFindTopNodeAim(
-                        parts, rayOrigin, rayDirection, HullCapAimScale, out snap)
-                    || (BuildMath.TryFindSnap(parts, metrics, rayOrigin, rayDirection, coneTangent, out snap)
-                        && snap.OnTop);
-                if (hasSnap)
+                if (SelectedPreset.Kind == PartKind.HullCap)
                 {
-                    metrics = PartCatalog.MeasureHullCap(
-                        Mathf.Max(0.05f, parts[snap.PartIndex].Metrics.TopRadius));
+                    // A lid is a universal cap: aim anywhere at the top of the stack.
+                    // The generous top aim catches a wide ring's opening (the strict
+                    // node cone needs the crosshair on the axis point in empty air);
+                    // the ring/tank below then dictates the lid's diameter.
+                    hasSnap = BuildMath.TryFindTopNodeAim(
+                            parts, rayOrigin, rayDirection, HullCapAimScale, out snap)
+                        || (BuildMath.TryFindSnap(parts, metrics, rayOrigin, rayDirection, coneTangent, out snap)
+                            && snap.OnTop);
+                    if (hasSnap)
+                    {
+                        metrics = PartCatalog.MeasureHullCap(
+                            Mathf.Max(0.05f, parts[snap.PartIndex].Metrics.TopRadius));
+                    }
                 }
-            }
-            else
-            {
-                hasSnap = BuildMath.TryFindSnap(
-                    parts, metrics, rayOrigin, rayDirection, coneTangent, out snap);
+                else
+                {
+                    hasSnap = BuildMath.TryFindSnap(
+                        parts, metrics, rayOrigin, rayDirection, coneTangent, out snap);
+                }
             }
 
             // Shift — fit the contacting diameter to the node. This is the
@@ -2680,27 +2729,33 @@ namespace Galilego.Building
             bool valid;
             string reason = null;
 
+            float localMinY = BuildMath.RotatedLocalMinY(metrics, partRotation);
+            float localMaxY = BuildMath.RotatedLocalMaxY(metrics, partRotation);
+
             if (hasSnap)
             {
                 pivot = snap.Pivot;
-                valid = CheckPlacement(pivot, metrics, snap.PartIndex, SelectedPreset.Kind, out reason);
+                valid = CheckPlacement(pivot, metrics, snap.PartIndex, SelectedPreset.Kind, partRotation, out reason);
             }
             else if (TryRayToSurface(camera, out Vector3 hitPoint, out bool onPad))
             {
                 // Free placement is on the 0.1 m lattice: X/Z jump between cells,
-                // Y stays exactly on the surface the ray hit (the part rests on
-                // it instead of hovering half a cell above the slab).
+                // Y stays exactly on the surface the ray hit (a tilted part rests
+                // on its side: its lowest rotated point touches the slab). The
+                // part's visual centre sits over the aimed cell so rotation stays
+                // under the crosshair and never swings sideways.
                 Vector3 cell = BuildGrid.SnapXZ(hitPoint);
-                pivot = new Vector3(cell.x, hitPoint.y - metrics.Bottom, cell.z);
-                valid = onPad && CheckPlacement(pivot, metrics, -1, SelectedPreset.Kind, out reason);
+                pivot = FreePlacementPivot(metrics, partRotation, cell.x, cell.z, hitPoint.y);
+                valid = onPad && CheckPlacement(pivot, metrics, -1, SelectedPreset.Kind, partRotation, out reason);
                 if (!onPad)
                 {
                     reason = "нужна верхняя площадка";
                 }
 
                 // Second pass: the point is in free space but maybe a couple of
-                // centimetres above a part node — snap edge to edge.
-                if (onPad && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near))
+                // centimetres above a part node — snap edge to edge (upright only).
+                if (onPad && upright
+                    && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near))
                 {
                     snap = near;
                     hasSnap = true;
@@ -2711,7 +2766,7 @@ namespace Galilego.Building
                     }
 
                     pivot = near.Pivot;
-                    valid = CheckPlacement(pivot, metrics, near.PartIndex, SelectedPreset.Kind, out reason);
+                    valid = CheckPlacement(pivot, metrics, near.PartIndex, SelectedPreset.Kind, partRotation, out reason);
                 }
             }
             else
@@ -2722,10 +2777,10 @@ namespace Galilego.Building
                 Vector3 air = BuildGrid.SnapXZ(rayOrigin + (rayDirection * BuildMath.AirFallbackDistance));
                 float padTop = Zone.PadTopYAt(new Vector2(air.x, air.z));
                 air.y = BuildGrid.SnapFrom(padTop, air.y);
-                pivot = new Vector3(air.x, air.y - metrics.Bottom, air.z);
-                bool above = (pivot.y + metrics.Bottom) >= (padTop - 0.05f);
-                bool notTooHigh = (pivot.y + metrics.Bottom) - padTop <= MaxBuildHeight;
-                valid = above && notTooHigh && CheckPlacement(pivot, metrics, -1, SelectedPreset.Kind, out reason);
+                pivot = FreePlacementPivot(metrics, partRotation, air.x, air.z, air.y);
+                bool above = (pivot.y + localMinY) >= (padTop - 0.05f);
+                bool notTooHigh = (pivot.y + localMaxY) - padTop <= MaxBuildHeight;
+                valid = above && notTooHigh && CheckPlacement(pivot, metrics, -1, SelectedPreset.Kind, partRotation, out reason);
                 if (!above)
                 {
                     reason = "ниже площадки";
@@ -2735,7 +2790,8 @@ namespace Galilego.Building
                     reason = "выше предела стройки";
                 }
 
-                if (valid && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near))
+                if (valid && upright
+                    && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near))
                 {
                     snap = near;
                     hasSnap = true;
@@ -2746,7 +2802,7 @@ namespace Galilego.Building
                     }
 
                     pivot = near.Pivot;
-                    valid = CheckPlacement(pivot, metrics, near.PartIndex, SelectedPreset.Kind, out reason);
+                    valid = CheckPlacement(pivot, metrics, near.PartIndex, SelectedPreset.Kind, partRotation, out reason);
                 }
             }
 
@@ -2771,28 +2827,41 @@ namespace Galilego.Building
             ghostVisible = true;
             ghostValid = valid;
 
-            // The ghost glides to the point instead of teleporting, but the
-            // placement itself still uses the exact pivot: the short lag is
-            // visual only and makes the aim feel physical.
-            Vector3 desired = pivot;
-            if (!ghostDisplayInit || snapChanged || (desired - ghostDisplayPosition).sqrMagnitude > 25f)
+            // The ghost rotates about its visual centre: ghostDisplayPosition is
+            // that centre's anchor (crosshair cell / node), not the bottom pivot.
+            // During rotation the horizontal anchor is locked exactly under the
+            // reticle; only the height glides when a pitch commit changes the
+            // resting pose. Ordinary aim movement keeps its short glide.
+            Vector3 centerLocal = RotationCenterLocal(metrics);
+            Vector3 anchor = pivot + (partRotation * centerLocal);
+            bool rotationMoving = rotateDrag != null || !RotationVisualSettled();
+            if (!ghostDisplayInit || snapChanged || (anchor - ghostDisplayPosition).sqrMagnitude > 25f)
             {
-                ghostDisplayPosition = desired;
+                ghostDisplayPosition = anchor;
                 ghostDisplayInit = true;
             }
             else
             {
                 float blend = 1f - Mathf.Exp(-26f * Time.unscaledDeltaTime);
-                ghostDisplayPosition = Vector3.Lerp(ghostDisplayPosition, desired, blend);
+                if (rotationMoving)
+                {
+                    ghostDisplayPosition.x = anchor.x;
+                    ghostDisplayPosition.z = anchor.z;
+                    ghostDisplayPosition.y = Mathf.Lerp(ghostDisplayPosition.y, anchor.y, blend);
+                }
+                else
+                {
+                    ghostDisplayPosition = Vector3.Lerp(ghostDisplayPosition, anchor, blend);
+                }
             }
 
             ghost.Root.SetActive(true);
-            ghost.Root.transform.localPosition = ghostDisplayPosition;
-            ghost.Root.transform.localRotation = partRotation;
+            ghost.Root.transform.localPosition = ghostDisplayPosition - (VisualHandRotation() * centerLocal);
+            ghost.Root.transform.localRotation = VisualHandRotation();
             ghost.SetMaterial(valid ? ghostMaterial : invalidMaterial);
 
             UpdateAim(metrics, selectedEngine, hasSnap, snap, fitted, valid, reason);
-            UpdatePlacementFeedback(metrics, pivot, hasSnap, snap, valid);
+            UpdatePlacementFeedback(metrics, pivot, partRotation, hasSnap, snap, valid);
         }
 
         /// <summary>Kinds whose contacting diameter can be fitted to the node (Shift).</summary>
@@ -2890,7 +2959,8 @@ namespace Galilego.Building
 
         /// <summary>Socket collar on the target node, or a footprint ring on the slab.</summary>
         private void UpdatePlacementFeedback(
-            PartMetrics metrics, Vector3 pivot, bool hasSnap, BuildMath.SnapHit snap, bool valid)
+            PartMetrics metrics, Vector3 pivot, Quaternion rotation,
+            bool hasSnap, BuildMath.SnapHit snap, bool valid)
         {
             if (Zone == null)
             {
@@ -2908,7 +2978,10 @@ namespace Galilego.Building
                 return;
             }
 
-            Vector2 xz = new Vector2(pivot.x, pivot.z);
+            // The footprint ring sits under the part's visual centre — which is the
+            // reticle cell for a freely placed (possibly tilted) part.
+            Vector3 center = pivot + (rotation * RotationCenterLocal(metrics));
+            Vector2 xz = new Vector2(center.x, center.z);
             if (!BuildMath.FootprintInside(Zone.Polygon, xz, Mathf.Max(metrics.Radius, 0.15f)))
             {
                 feedback.Hide();
@@ -2917,7 +2990,7 @@ namespace Galilego.Building
 
             float padTop = Zone.PadTopYAt(xz);
             feedback.ShowGround(
-                new Vector3(pivot.x, padTop, pivot.z),
+                new Vector3(center.x, padTop, center.z),
                 Mathf.Max(metrics.Radius, 0.15f), valid, now);
         }
 
@@ -2976,13 +3049,13 @@ namespace Galilego.Building
 
             // Ring start angle: from the aimed point; aiming at a flat cap, face the player.
             Vector3 offset = new Vector3(hit.x - host.Pivot.x, 0f, hit.z - host.Pivot.z);
-            float angle = offset.sqrMagnitude > 1e-4f
+            float rawAimAngle = offset.sqrMagnitude > 1e-4f
                 ? Mathf.Atan2(offset.z, offset.x)
                 : Mathf.Atan2(-rayDirection.z, -rayDirection.x);
 
             // Middle-button rotation turns the whole ring around the tank axis
             // (a right drag moves the blocks clockwise: the site angle drops).
-            angle -= rotatePendingDeg * Mathf.Deg2Rad;
+            float angle = rawAimAngle - (rotatePendingDeg * Mathf.Deg2Rad);
 
             // Right after placing, keep the ghost hidden while the aim stays put.
             if (rcsPlacedAim && tankIndex == rcsPlacedTank && count == rcsPlacedCount
@@ -3029,7 +3102,8 @@ namespace Galilego.Building
             ghost.Root.SetActive(true);
             ghost.Root.transform.localPosition = host.Pivot;
             ghost.Root.transform.localRotation = Quaternion.identity;
-            UpdateRcsGhostBlocks(host, count);
+            float visualAngle = rawAimAngle - (rotateVisualYawDeg * Mathf.Deg2Rad);
+            UpdateRcsGhostBlocks(host, count, visualAngle);
             ghost.SetMaterial(blocked ? invalidMaterial : ghostMaterial);
 
             aim.Visible = true;
@@ -3094,7 +3168,7 @@ namespace Galilego.Building
         }
 
         /// <summary>Pose the ghost blocks around the host (site axes, ghost root at the host pivot).</summary>
-        private void UpdateRcsGhostBlocks(PlacedPart host, int count)
+        private void UpdateRcsGhostBlocks(PlacedPart host, int count, float angle)
         {
             if (rcsGhostBlocks == null || rcsGhostBlocks.Length != count)
             {
@@ -3105,7 +3179,7 @@ namespace Galilego.Building
             for (int i = 0; i < count; i++)
             {
                 RcsBlockPlacement.Pose(
-                    host.Metrics, host.Pivot, rcsAimHeight, rcsAimAngle + (step * i),
+                    host.Metrics, host.Pivot, rcsAimHeight, angle + (step * i),
                     out Vector3 pivot, out Quaternion rotation);
                 Transform block = rcsGhostBlocks[i];
                 if (block == null)
@@ -3142,18 +3216,16 @@ namespace Galilego.Building
             }
 
             // Remember where the ring went: the ghost stays hidden until the aim moves.
-            // The shape reset clears the pending rotation; store the UNROTATED aim
-            // angle so the next frame still recognises the same aim and keeps the
-            // ghost hidden.
-            float rawAimAngle = rcsAimAngle + (rotatePendingDeg * Mathf.Deg2Rad);
+            // The pending rotation is KEPT after placement (the next ring inherits
+            // it), so store the placed angle with that offset already applied.
             rcsPlacedAim = true;
             rcsPlacedTank = rcsAimTank;
             rcsPlacedCount = count;
             rcsPlacedHeight = rcsAimHeight;
-            rcsPlacedAngle = rawAimAngle;
+            rcsPlacedAngle = rcsAimAngle;
 
             CancelPartDrag();
-            ResetPartShape();
+            FinishPlacementKeepShape();
 
             Debug.Log("[Build] РСУ: " + count + " блок(ов) на баке " + host.Kind + ", всего " + parts.Count);
         }
@@ -3164,45 +3236,67 @@ namespace Galilego.Building
         /// </summary>
         private bool CheckPlacement(Vector3 pivot, PartMetrics metrics, int ignoreIndex, PartKind kind)
         {
-            return CheckPlacement(pivot, metrics, ignoreIndex, kind, out _);
+            return CheckPlacement(pivot, metrics, ignoreIndex, kind, Quaternion.identity, out _);
+        }
+
+        private bool CheckPlacement(
+            Vector3 pivot, PartMetrics metrics, int ignoreIndex, PartKind kind, out string reason)
+        {
+            return CheckPlacement(pivot, metrics, ignoreIndex, kind, Quaternion.identity, out reason);
+        }
+
+        private bool CheckPlacement(
+            Vector3 pivot, PartMetrics metrics, int ignoreIndex, PartKind kind, Quaternion rotation)
+        {
+            return CheckPlacement(pivot, metrics, ignoreIndex, kind, rotation, out _);
         }
 
         /// <summary>
         /// Same check, but tells the HUD why a spot is blocked. The reason is
-        /// only meaningful when false; it is null on success.
+        /// only meaningful when false; it is null on success. A tilted rotation
+        /// checks the rotated footprint and vertical bounds (a part lying on its
+        /// side reaches sideways along its length).
         /// </summary>
         private bool CheckPlacement(
-            Vector3 pivot, PartMetrics metrics, int ignoreIndex, PartKind kind, out string reason)
+            Vector3 pivot, PartMetrics metrics, int ignoreIndex, PartKind kind,
+            Quaternion rotation, out string reason)
         {
             reason = null;
+            bool upright = BuildMath.IsUprightRotation(rotation);
 
-            if (!BuildMath.FootprintInside(Zone.Polygon, new Vector2(pivot.x, pivot.z), metrics.Radius))
+            bool footprintOk = upright
+                ? BuildMath.FootprintInside(Zone.Polygon, new Vector2(pivot.x, pivot.z), metrics.Radius)
+                : BuildMath.RotatedFootprintInside(Zone.Polygon, pivot, metrics, rotation);
+            if (!footprintOk)
             {
                 reason = "деталь выходит за площадку";
                 return false;
             }
 
             float padTop = Zone.PadTopYAt(new Vector2(pivot.x, pivot.z));
-            float bottom = pivot.y + metrics.Bottom;
+            float localMin = upright ? metrics.Bottom : BuildMath.RotatedLocalMinY(metrics, rotation);
+            float localMax = upright ? metrics.Top : BuildMath.RotatedLocalMaxY(metrics, rotation);
+            float bottom = pivot.y + localMin;
+            float top = pivot.y + localMax;
             if (bottom < padTop - 0.05f)
             {
                 reason = "ниже площадки";
                 return false;
             }
 
-            if (bottom - padTop > MaxBuildHeight)
+            if (top - padTop > MaxBuildHeight)
             {
                 reason = "выше предела стройки";
                 return false;
             }
 
-            if (OverlapsSiteStructure(pivot, metrics))
+            if (OverlapsSiteStructure(pivot, metrics, rotation))
             {
                 reason = "мешает конструкция площадки";
                 return false;
             }
 
-            if (BuildMath.OverlapsAny(parts, pivot, metrics, ignoreIndex))
+            if (BuildMath.OverlapsAny(parts, pivot, metrics, rotation, ignoreIndex))
             {
                 reason = "пересекается с другой деталью";
                 return false;
@@ -3242,7 +3336,7 @@ namespace Galilego.Building
         /// away from its ends and capped at half its height (so wide flat parts
         /// cannot reach below their own bottom).
         /// </summary>
-        private bool OverlapsSiteStructure(Vector3 pivot, PartMetrics metrics)
+        private bool OverlapsSiteStructure(Vector3 pivot, PartMetrics metrics, Quaternion rotation)
         {
             if (metrics.Height < 0.5f || metrics.Radius <= 0.01f)
             {
@@ -3256,10 +3350,11 @@ namespace Galilego.Building
                 return false;
             }
 
-            Vector3 centerLocal = pivot + new Vector3(0f, metrics.Center, 0f);
+            Vector3 up = BuildMath.IsUprightRotation(rotation) ? Vector3.up : rotation * Vector3.up;
+            Vector3 centerLocal = pivot + (rotation * new Vector3(0f, metrics.Center, 0f));
             float inner = Mathf.Max(0f, (metrics.Height * 0.5f) - radius);
-            Vector3 lower = Zone.SiteToRender(centerLocal - new Vector3(0f, inner - 0.06f, 0f));
-            Vector3 upper = Zone.SiteToRender(centerLocal + new Vector3(0f, inner - 0.06f, 0f));
+            Vector3 lower = Zone.SiteToRender(centerLocal - (up * (inner - 0.06f)));
+            Vector3 upper = Zone.SiteToRender(centerLocal + (up * (inner - 0.06f)));
 
             Collider[] hits = Physics.OverlapCapsule(
                 lower, upper, radius, ~0, QueryTriggerInteraction.Ignore);
@@ -3328,6 +3423,9 @@ namespace Galilego.Building
 
         private void PlaceGhostedPart()
         {
+            // Installed parts always take the strict quarter pose, never a preview
+            // lean or an in-flight animation frame.
+            SnapRotationVisualToStrict();
             if (fairingBuild != null)
             {
                 PlaceFairingSection();
@@ -3394,7 +3492,7 @@ namespace Galilego.Building
             {
                 Debug.Log("[Build] поставлена деталь " + part.Kind + ", всего " + parts.Count);
                 CancelPartDrag();
-                ResetPartShape();
+                FinishPlacementKeepShape();
             }
         }
 

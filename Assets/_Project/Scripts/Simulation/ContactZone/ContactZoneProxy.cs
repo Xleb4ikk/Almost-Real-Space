@@ -710,16 +710,42 @@ namespace Galilego.Simulation.ContactZone
         }
 
         // Half-height of the shape along the ship's Y axis (up): used to seat the bottom
-        // of the assembly on the ship point. Cylinder/box/frustum — Dimensions.y/2,
-        // sphere — radius, point — 0.
+        // of the assembly on the ship point. Respects the part orientation so a tilted
+        // tank lies on its side with its radius below the axis, not half its length.
         private static float PartHalfHeight(PartDefinition d)
         {
+            Quaternion q = new Quaternion(d.Orientation.x, d.Orientation.y, d.Orientation.z, d.Orientation.w);
+            if (q.x == 0f && q.y == 0f && q.z == 0f)
+            {
+                switch (d.Shape)
+                {
+                    case PartShape.Box:
+                    case PartShape.Cylinder:
+                    case PartShape.Frustum:
+                        return 0.5f * d.Dimensions.y;
+                    case PartShape.Sphere:
+                        return d.Dimensions.x;
+                    default:
+                        return 0f;
+                }
+            }
+
+            Vector3 up = q * Vector3.up;
             switch (d.Shape)
             {
                 case PartShape.Box:
+                    return (Mathf.Abs((q * Vector3.right).y) * 0.5f * d.Dimensions.x)
+                        + (Mathf.Abs(up.y) * 0.5f * d.Dimensions.y)
+                        + (Mathf.Abs((q * Vector3.forward).y) * 0.5f * d.Dimensions.z);
                 case PartShape.Cylinder:
                 case PartShape.Frustum:
-                    return 0.5f * d.Dimensions.y;
+                {
+                    float tilt = Mathf.Sqrt(Mathf.Max(0f, 1f - (up.y * up.y)));
+                    float radius = d.Shape == PartShape.Frustum
+                        ? Mathf.Max(d.Dimensions.x, d.Dimensions.z)
+                        : d.Dimensions.x;
+                    return (Mathf.Abs(up.y) * 0.5f * d.Dimensions.y) + (tilt * radius);
+                }
                 case PartShape.Sphere:
                     return d.Dimensions.x;
                 default:

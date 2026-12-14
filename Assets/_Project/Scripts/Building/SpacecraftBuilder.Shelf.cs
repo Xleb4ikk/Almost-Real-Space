@@ -140,7 +140,10 @@ namespace Galilego.Building
             bool free = ShelfSpotFree(placed, arc, depth);
 
             EnsureShelfGhost(inner, arc, depth);
-            UpdateShelfGhostPose(mount.Pivot, angle, free ? ghostMaterial : invalidMaterial);
+            // The ghost follows the animated angle (direction preview/settle); the
+            // candidate angle above stays on the strict quarter for placement.
+            float visualAngle = mount.Angle - (rotateVisualYawDeg * Mathf.Deg2Rad);
+            UpdateShelfGhostPose(mount.Pivot, visualAngle, free ? ghostMaterial : invalidMaterial);
 
             shelfCandidateHost = mount.RingIndex;
             shelfCandidatePivot = mount.Pivot;
@@ -403,7 +406,7 @@ namespace Galilego.Building
                 metrics.MassKg));
 
             CancelPartDrag();
-            ResetPartShape();
+            FinishPlacementKeepShape();
         }
 
         // ─── Validation ─────────────────────────────────────────────────────

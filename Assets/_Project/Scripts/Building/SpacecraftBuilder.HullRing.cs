@@ -441,6 +441,22 @@ namespace Galilego.Building
                     continue;
                 }
 
+                // A tilted ring lies on its side: it does not weld into a vertical tube.
+                if (!BuildMath.IsUprightRotation(a.Rotation))
+                {
+                    ProceduralHullRing tilted = a.Visual.Root.GetComponent<ProceduralHullRing>();
+                    if (tilted != null && tilted.SetJoins(false, false))
+                    {
+                        a.Visual.CaptureNatural();
+                        if (a.Visual == selectedVisual)
+                        {
+                            a.Visual.SetMaterial(selectMaterial);
+                        }
+                    }
+
+                    continue;
+                }
+
                 float aBottom = a.Pivot.y + a.Metrics.Bottom;
                 float aTop = a.Pivot.y + a.Metrics.Top;
                 bool joinBottom = false;
@@ -448,7 +464,8 @@ namespace Galilego.Building
                 for (int j = 0; j < parts.Count; j++)
                 {
                     PlacedPart b = parts[j];
-                    if (j == i || !PartCatalog.IsHullRing(b.Kind))
+                    if (j == i || !PartCatalog.IsHullRing(b.Kind)
+                        || !BuildMath.IsUprightRotation(b.Rotation))
                     {
                         continue;
                     }
@@ -524,12 +541,18 @@ namespace Galilego.Building
             bool hasSnap = false;
             BuildMath.SnapHit snap = default;
             int host = -1;
+            Quaternion rotation = InHandRotation();
+            bool upright = BuildMath.IsUprightRotation(rotation);
+            float localMinY = BuildMath.RotatedLocalMinY(metrics, rotation);
+            float localMaxY = BuildMath.RotatedLocalMaxY(metrics, rotation);
 
             // A free node of a stack part under the reticle: the ring sits on it
             // (or hangs under it), concentric with its axis. On another ring the
             // diameter follows it and is locked — a hull stack must stay one
-            // tube; any other host uses the preset's.
-            if (BuildMath.TryFindSnap(parts, fallback, rayOrigin, rayDirection, coneTangent,
+            // tube; any other host uses the preset's. A tilted ring lies free
+            // (its length joins the footprint; nodes stay upright).
+            if (upright
+                && BuildMath.TryFindSnap(parts, fallback, rayOrigin, rayDirection, coneTangent,
                     out BuildMath.SnapHit hit)
                 && parts[hit.PartIndex].Kind != PartKind.Capsule)
             {
@@ -538,16 +561,18 @@ namespace Galilego.Building
                 metrics = HullRingMetricsOn(kind, host, hit.OnTop, fallback);
                 hasSnap = true;
                 snap = hit;
-                valid = CheckPlacement(pivot, metrics, host, kind);
+                valid = CheckPlacement(pivot, metrics, host, kind, rotation);
             }
             else if (TryRayToSurface(camera, out Vector3 hitPoint, out bool onPad))
             {
-                // Free placement on the 0.1 m lattice; Y rests exactly on the surface.
+                // Free placement on the 0.1 m lattice; the visual centre sits over
+                // the aimed cell and the lowest rotated point rests on the surface.
                 Vector3 cell = BuildGrid.SnapXZ(hitPoint);
-                pivot = new Vector3(cell.x, hitPoint.y - metrics.Bottom, cell.z);
-                valid = onPad && CheckPlacement(pivot, metrics, -1, kind);
+                pivot = FreePlacementPivot(metrics, rotation, cell.x, cell.z, hitPoint.y);
+                valid = onPad && CheckPlacement(pivot, metrics, -1, kind, rotation);
 
-                if (onPad && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near)
+                if (onPad && upright
+                    && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near)
                     && near.OnTop && parts[near.PartIndex].Kind != PartKind.Capsule)
                 {
                     pivot = near.Pivot;
@@ -555,7 +580,7 @@ namespace Galilego.Building
                     metrics = HullRingMetricsOn(kind, host, near.OnTop, fallback);
                     hasSnap = true;
                     snap = near;
-                    valid = CheckPlacement(pivot, metrics, host, kind);
+                    valid = CheckPlacement(pivot, metrics, host, kind, rotation);
                 }
             }
             else
@@ -563,12 +588,13 @@ namespace Galilego.Building
                 Vector3 air = BuildGrid.SnapXZ(rayOrigin + (rayDirection * BuildMath.AirFallbackDistance));
                 float padTop = Zone.PadTopYAt(new Vector2(air.x, air.z));
                 air.y = BuildGrid.SnapFrom(padTop, air.y);
-                pivot = new Vector3(air.x, air.y - metrics.Bottom, air.z);
-                bool above = (pivot.y + metrics.Bottom) >= (padTop - 0.05f);
-                bool notTooHigh = (pivot.y + metrics.Bottom) - padTop <= MaxBuildHeight;
-                valid = above && notTooHigh && CheckPlacement(pivot, metrics, -1, kind);
+                pivot = FreePlacementPivot(metrics, rotation, air.x, air.z, air.y);
+                bool above = (pivot.y + localMinY) >= (padTop - 0.05f);
+                bool notTooHigh = (pivot.y + localMaxY) - padTop <= MaxBuildHeight;
+                valid = above && notTooHigh && CheckPlacement(pivot, metrics, -1, kind, rotation);
 
-                if (valid && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near)
+                if (valid && upright
+                    && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near)
                     && near.OnTop && parts[near.PartIndex].Kind != PartKind.Capsule)
                 {
                     pivot = near.Pivot;
@@ -576,7 +602,7 @@ namespace Galilego.Building
                     metrics = HullRingMetricsOn(kind, host, near.OnTop, fallback);
                     hasSnap = true;
                     snap = near;
-                    valid = CheckPlacement(pivot, metrics, host, kind);
+                    valid = CheckPlacement(pivot, metrics, host, kind, rotation);
                 }
             }
 
@@ -585,7 +611,7 @@ namespace Galilego.Building
             lastSnap = snap;
             lastSnapFound = hasSnap;
             lastMetrics = metrics;
-            lastRotation = InHandRotation();
+            lastRotation = rotation;
             hullRingCandidateKind = kind;
             hullRingCandidateHost = host;
             hullRingCandidateRadius = metrics.Radius;
@@ -596,8 +622,8 @@ namespace Galilego.Building
             if (ghost != null)
             {
                 ghost.Root.SetActive(true);
-                ghost.Root.transform.localPosition = pivot;
-                ghost.Root.transform.localRotation = lastRotation;
+                ghost.Root.transform.localPosition = VisualGhostPosition(pivot, metrics, rotation);
+                ghost.Root.transform.localRotation = VisualHandRotation();
                 ghost.SetMaterial(valid ? ghostMaterial : invalidMaterial);
             }
         }
@@ -774,10 +800,12 @@ namespace Galilego.Building
                 PartCatalog.HullRingMinHeight, PartCatalog.HullRingMaxHeight);
 
             PartMetrics metrics = PartCatalog.MeasureHullRingKind(kind, radius, height, false);
+            bool upright = BuildMath.IsUprightRotation(lastRotation);
             bool valid = hullRingCandidateHost < parts.Count
-                && CheckPlacement(lastPivot, metrics, hullRingCandidateHost, kind);
+                && CheckPlacement(lastPivot, metrics, hullRingCandidateHost, kind, lastRotation);
 
-            if (!valid && TryFitHullRingHeight(kind, lastPivot, hullRingCandidateHost, radius, ref height))
+            if (!valid && upright
+                && TryFitHullRingHeight(kind, lastPivot, hullRingCandidateHost, radius, ref height))
             {
                 metrics = PartCatalog.MeasureHullRingKind(kind, radius, height, false);
                 valid = true;
@@ -810,7 +838,7 @@ namespace Galilego.Building
                 metrics.MassKg));
 
             CancelPartDrag();
-            ResetPartShape();
+            FinishPlacementKeepShape();
         }
 
         /// <summary>Shrink the ring until it fits under the parts above (if the minimum fits at all).</summary>

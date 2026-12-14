@@ -1466,7 +1466,18 @@ namespace Galilego.Building
             {
                 // Called every frame by the placement ghost: skip the repaint when
                 // the paint has not changed (a placed ring has ~90 renderers).
-                if (painted == material)
+                // A procedural visual rebuilds itself in OnEnable and writes its
+                // natural sharedMaterials back: re-activating a hidden ghost would
+                // leave it grey while "painted" still names the ghost material, so
+                // verify the first renderer really carries that paint.
+                bool stillPainted = painted == material;
+                if (stillPainted && Renderers != null && Renderers.Length > 0 && Renderers[0] != null)
+                {
+                    Material[] first = Renderers[0].sharedMaterials;
+                    stillPainted = first.Length > 0 && first[0] == material;
+                }
+
+                if (stillPainted)
                 {
                     return;
                 }
