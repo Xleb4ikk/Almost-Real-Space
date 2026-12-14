@@ -107,7 +107,8 @@ namespace Galilego.Building
                 float dx = pivot.x - ring.Pivot.x;
                 float dz = pivot.z - ring.Pivot.z;
                 angle = Mathf.Abs(dx) + Mathf.Abs(dz) > 1e-4f ? Mathf.Atan2(dz, dx) : 0f;
-                yaw = hit.Yaw;
+                // Middle-button rotation spins the chair in place on the deck.
+                yaw = hit.Yaw + rotatePendingDeg;
                 target = hit.FromShelf ? "Полка M-06" : "Пол M-07";
             }
             else
@@ -116,7 +117,8 @@ namespace Galilego.Building
                 ringIndex = mount.RingIndex;
                 ring = parts[ringIndex];
                 inner = mount.InnerRadius;
-                angle = mount.Angle;
+                // Middle-button rotation moves the wall-mounted chair around the ring.
+                angle = mount.Angle - (rotatePendingDeg * Mathf.Deg2Rad);
                 deck = ChairDeckY(ring, mount.Pivot.y, angle);
                 float rho = Mathf.Max(0f, PartCatalog.ChairTangentRadius(inner));
                 pivot = new Vector3(
@@ -577,6 +579,8 @@ namespace Galilego.Building
                 return;
             }
 
+            CancelPartDrag();
+            ResetPartShape();
             HideGhost();
             feedback.Hide();
             Debug.Log(string.Format(

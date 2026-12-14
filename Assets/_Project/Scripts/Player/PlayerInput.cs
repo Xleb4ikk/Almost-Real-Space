@@ -165,12 +165,20 @@ namespace Galilego.Universe
 
         /// <summary>
         /// Middle mouse click, unbound by the action table: the build mode uses
-        /// it as the "take the part under the reticle" picker.
+        /// it as the "take the part under the reticle" picker (a short click) and
+        /// as the held rotation gesture for the part in hand.
         /// </summary>
         public static bool MouseMiddleDown()
         {
             Mouse mouse = Mouse.current;
             return !Blocked && mouse != null && mouse.middleButton.wasPressedThisFrame;
+        }
+
+        /// <summary>Middle mouse button held (the build rotation gesture).</summary>
+        public static bool MouseMiddleHeld()
+        {
+            Mouse mouse = Mouse.current;
+            return !Blocked && mouse != null && mouse.middleButton.isPressed;
         }
 
         /// <summary>Wheel scroll for this frame (positive is away from the user).</summary>
@@ -193,6 +201,8 @@ namespace Galilego.Universe
         /// it as the "take the part under the reticle" picker.
         /// </summary>
         public static bool MouseMiddleDown() => !Blocked && Input.GetMouseButtonDown(2);
+
+        public static bool MouseMiddleHeld() => !Blocked && Input.GetMouseButton(2);
 
         public static float MouseScroll() => Blocked ? 0f : Input.mouseScrollDelta.y;
 #endif
