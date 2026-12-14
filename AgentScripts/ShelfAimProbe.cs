@@ -45,10 +45,10 @@ public static class ShelfAimProbe
         sb.Append(" arc=").Append(Field<float>(builder, "shelfCandidateArc").ToString("F2"));
         sb.Append(" depth=").Append(Field<float>(builder, "shelfCandidateDepth").ToString("F2"));
 
-        Invoke(builder, "BeginShelfAim");
-        object aim = Field<object>(builder, "shelfAim");
-        sb.Append(" aim=").Append(aim != null);
-        Invoke(builder, "CommitShelfAim");
+        Invoke(builder, "TryBeginPartDrag");
+        object drag = Field<object>(builder, "shelfDrag");
+        sb.Append(" drag=").Append(drag != null);
+        Invoke(builder, "PlaceGhostedPart");
         sb.Append(" parts=").Append(builder.Parts.Count);
         if (builder.Parts.Count == 2)
         {

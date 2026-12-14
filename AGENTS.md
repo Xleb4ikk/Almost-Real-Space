@@ -273,8 +273,11 @@ and is **one undo step**. Full write-up: **[`Docs/Blueprints.md`](Docs/Blueprint
 ## M-06 arc shelf — interior furniture that is still a real part
 
 From the inventory, aim at the **inner wall** of an installed hull ring and press RMB:
-a click places a 2 m × 1 m arc, holding RMB drags ←/→ for the arc length (up to the
-full ring) and ↑/↓ for the depth from the wall. Depth is capped so the central hole
+a click places the ghost exactly as shown (a fresh shelf is a 2 m × 1 m arc). The
+**left button** shapes it live: ←/→ the arc length (up to the full ring), ↑/↓ the
+depth from the wall. The release keeps the shape — the shelf stays in hand and the
+aim keeps choosing the wall spot — and the next right click installs it. Depth is
+capped so the central hole
 never gets narrower than Ø 1 m. `PartKind.Shelf` is `Radial = true` (not a stack
 node); its `PartMetrics.Radius` is the **bore radius**, the mass centre is carried by
 `PhysicsCenterLocal` (the annular-sector centroid), and `PartDefinition.InertiaOnly`
@@ -326,6 +329,48 @@ above the rim; `RefreshHullCaps` then leaves the launch lid off that ring, and
 an M-08 on it is refused. The seven HDRP materials and the prefab are made by
 `Galilego → Building → Chair M-09 → Install` (`ChairSetupTool`), which also binds
 `SpacecraftBuilder.ChairPrefab`. Full write-up: **[`Docs/Chair.md`](Docs/Chair.md)**.
+
+## M-10 ladder — a fitted part, and the one RMB drag left
+
+`PartKind.Ladder` is a real part (mass, ΔV, blueprints, history) bolted to a
+**cylinder**: the outer skin of a ring/tank/separator, the **bore** of a hull
+ring, or the **rim of an M-06 deck's hole**. `LadderRules.Chain` lets one ladder
+run across contiguous same-radius parts (ring → separator → tank); engines,
+conical tanks, the capsule, fairings and floors-as-surfaces end the chain. Its
+length is a **position** (the foot stands on the floor), so it is the only part
+that still uses a held drag on RMB. The drag resolves **two aimed heights**: the
+higher is the landing, the lower the foot (`LadderRules.Refit` re-snaps the
+landing onto a deck), so the ladder grows both ways and any length is a drag
+away. Do not "fix" that into an LMB size drag — the view is frozen during an LMB
+drag (`SyncDragLook`), so the ends could not follow the floor.
+
+* Aiming is classification, not a node: `TryClassify` reads the hit radius against
+  the outer skin / liner / deck rim. The **landing snaps onto a deck** within
+  0.3 m, else the 0.1 m lattice anchored to the chain bottom; the **foot snaps
+  onto a deck** only when it is solid under both foot plates and **never goes
+  below** the first such deck (aiming lower stops on the floor instead of burying
+  the rails), and an interior ladder at a floor landing **turns itself onto the
+  keyhole hatch** (±0.45 rad).
+* A ladder is `Radial = true` with **both nodes occupied**: it is not a stack
+  node, `OverlapsAny`/`TryFindSnap`/`TryFindTopNodeAim` skip it, and
+  **`VesselBottom` skips it** — a hanging ladder must not move the assembly
+  bottom.
+* Aim ray: a frustum of the metrics would be a metre-wide cylinder inside the
+  ring, so `BuildMath.RayLadder` tests a fat AABB in the part frame. Without it a
+  ladder both blocks the aim at everything behind it and cannot itself be picked
+  for deletion.
+* The ladder is `InertiaOnly` in the contact zone (box inertia, no proxy
+  collider); the visual's two thin rail boxes are the player's collision and stay
+  out of `VisualCovered`. The part is removed with its host (`RemoveAt` removes
+  `ParentIndex == index` ladders first), and `LadderMode` (0 skin, 1 bore, 2 rim)
+  is stored in blueprints, the undo snapshot and its hash.
+* Mesh: rails are lathed tubes with domed tips, rungs are evenly distributed
+  (~0.30 m) whatever the length, and the **wall plates follow the wall curvature**
+  (`LadderMesh.WallZ`, sign flips between a skin and a bore) — that is what keeps
+  the ladder straight on a 1.5 m tank. It builds 5 submeshes; width 0.54 m,
+  standoff 0.20 m, grab rails 0.80 m. Full write-up:
+  **[`Docs/Ladder.md`](Docs/Ladder.md)**; probes `AgentScripts/LadderProbe.cs`
+  and `AgentScripts/LadderPlayProbe.cs`.
 
 ## Debugging rendering at altitude
 

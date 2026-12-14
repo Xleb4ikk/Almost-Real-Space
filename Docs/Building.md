@@ -15,6 +15,68 @@ tank size, and undoing a mistake by deleting parts one at a time.
 * `CheckPlacement` is still the single validity gate: pad footprint, height
   limit, site structures, part intersections, fairing shell.
 
+## Controls — RMB installs, LMB sizes, MMB rotates
+
+The three mouse buttons do one job each (`SpacecraftBuilder.UpdatePartDrag` /
+`UpdateRotateDrag`):
+
+* **RMB — install.** Places the part exactly as the ghost shows it (Alt+RMB
+  deletes the aimed part, an empty hand seals/unseals an installed ring, a
+  fairing section is added per click). It never drags anything any more.
+* **LMB hold — size** (the parts that have sizes). ←/→ and ↑/↓ drive the part's
+  own parameters; the **release keeps the shape**: the part stays in hand, the
+  aim keeps choosing the position, the next RMB installs what the ghost shows.
+* **MMB hold — rotate, for every part in hand.** ←/→ turns the part (15° steps;
+  M-07 hatch in its 90° quarter grid). The release keeps the angle. A **short
+  MMB click** (no drag) still picks the aimed part into a hotbar slot — the
+  pick is resolved on release so the same button can do both.
+
+| Part in hand | LMB ←/→ | LMB ↑/↓ | MMB ←/→ (rotation) |
+| --- | --- | --- | --- |
+| M-05 / M-05W hull ring | diameter (locked on a ring) | height | yaw about the axis, 15° (windows turn too) |
+| M-06 shelf | arc length | depth from the wall | turn around the ring axis, 15° |
+| M-07 floor | — | hatch size | hatch around the ring, 90° quarter steps |
+| M-11 fuel tank | diameter (0.1 m) | length (0.1 m) | yaw about the axis, 15° |
+| separator | diameter (0.1 m) | — | yaw about the axis, 15° |
+| engine / Orion capsule / M-08 hull cap | — | — | yaw about the axis, 15° |
+| fairing plate | — | — | yaw about the axis, 15° |
+| RCS ring | — | — | ring around the tank, 15° |
+| chair | — | — | around the ring (wall) / in place (deck), 15° |
+| M-10 ladder | — | — | around the aimed part's axis, 15° |
+| M-05W glazing (empty hand, aimed at the pane) | window share, 10 % | — | — |
+
+The stack sizes use `SpacecraftBuilder.StackShape.cs`: pending tank/separator
+sizes go through `MetricsForInHand()` so the ghost, the placement test and the
+installed part see the dragged numbers. The rotation lives in
+`SpacecraftBuilder.Rotate.cs`: `rotatePendingDeg` is a clockwise yaw captured by
+`InHandRotation()` for stack parts, hull rings and the fairing (stored in
+`PlacedPart.Rotation`, blueprints and history); shelf/chair/ladder/RCS shift their
+host angle by the same offset (their stored angle/pose is recomputed from the
+rotated aim). The base quarter of the M-07 hatch is locked for the rotation drag
+and snapped half-up (never `Mathf.Round`: banker's rounding at 45° skipped every
+other quarter); the step threshold has hysteresis. Both drags start as soon as
+the ghost is on screen — a red (blocked) node does not stop resizing or turning —
+and installation resets the pending shape and angle back to the slot preset.
+HUD readouts appear while a drag runs (`ДЛИНА`/`Ø`/`ПОВОРОТ`), and the build plate
+only promises `ЛКМ — форма` for the kinds that actually have a left-drag size.
+
+**The M-10 ladder is the one exception to "RMB never drags".** Its length is not
+a size but a position — the ends stand on the floor and the deck — so the aim
+has to travel while the button is held: RMB on the wall starts it, the held drag
+moves the other end (the higher of the two aimed heights is the landing, the
+lower the foot), the release installs. Everything else (the wall/tank/deck
+classification, the chain across parts, the hatch turn, the refusals) is in
+[`Ladder.md`](Ladder.md).
+
+The M-07 hatch turn is a rotation like any other, on the **held middle mouse
+button**: the hatch has its own 90° quarter grid (the aimed wall spot chooses
+the nearest quarter with deterministic half-up rounding, the base quarter is
+locked for the drag; dragging right turns the hatch clockwise) while every other
+part turns in 15° steps. LMB on the floor only sizes the hatch. The shelf and floor
+start their shape drag as soon as the host wall is aimed, even on a blocked (red)
+level. Shapes and angles are dropped when the selection changes
+(`SelectedPreset` setter → `ResetPartShape`) and after the part is installed.
+
 ## Build lattice — everything in 0.1 m cells (`BuildGrid`)
 
 The player cannot place or size a part off the **0.1 m grid**. `BuildGrid.Step`
@@ -30,9 +92,11 @@ is the only step constant; everything below reads it.
   a round Y; anchoring the vertical lattice to the pad top means the first part
   still has exact contact and every 0.1 m part above it lands on a cell.
 * **Sizes.** The size editors step 0.1 m (and 1 m on the coarse arrows), and
-  now every RMB drag does too: hull ring height/diameter 0.1 m
-  (`HullRingStepMeters`), shelf arc and depth 0.1 m, fairing shell ring radius
-  and height 0.1 m. `BuilderUI.Nudge` keeps the typed/arrowed value on the same
+  now every left drag does too: hull ring height/diameter 0.1 m
+  (`HullRingStepMeters`), shelf arc and depth 0.1 m, tank/separator diameter and
+  tank length 0.1 m. M-07 hatch turn is 90° (middle-button rotation) and the
+  fairing shell ring radius/height are 0.1 m. `BuilderUI.Nudge` keeps the
+  typed/arrowed value on the same
   lattice. A size carried over from a fit or a blueprint is snapped on the
   first step, so a "1.37 m" ring becomes 1.4 m once the player touches it.
 * **Furniture.** Shelf/floor deck height is a whole 0.1 m above the host ring's
@@ -112,7 +176,7 @@ non-ring host the preset's diameter is used and stays editable, so the field is
 still the way to size the first ring of a new hull. `preset.DiameterSet` never
 overrides a ring below; it only matters off-ring.
 
-On a ring, the RMB size drag responds only to ↑/↓ (height): ←/→ is dead and the
+On a ring, the left-button size drag responds only to ↑/↓ (height): ←/→ is dead and the
 reticle readout says `Ø 2,50 м · от кольца`. The size editors (`Диаметр кольца`
 in the slot menu and the stats column) draw the inherited number with every
 arrow disabled and `от кольца` in the range slot; the stats pill says
@@ -143,9 +207,9 @@ The two windows take a **share of the circumference**:
   follows the share live and hides as soon as the aim leaves. Aim and visual
   cannot disagree: `FindAimedHullRingIndex(out onGlass)` asks
   `HullRingMesh.IsGlassAt` with the same window layout the mesh was built from.
-* **Drag.** RMB held + ←/→ stretches or narrows the panes live in 10 % steps
+* **Drag.** LEFT held + ←/→ stretches or narrows the panes live in 10 % steps
   (same `MouseDelta` accumulation as the ring size drag); the reticle readout
-  shows `СТЕКЛО 30 %` / `ДУГА 108°`. Release keeps the value.
+  shows `СТЕКЛО 30 %` / `ДУГА 108°`. The release keeps the value.
 * **The wall still seals.** Aiming at the metal and pressing RMB toggles the
   liner exactly as before — the glass is the only part that became a handle.
 
@@ -158,23 +222,26 @@ share)` keeps a ≥ 12° metal bridge between the panes, so 90 % never merges th
   `CylindersOverlap` treats the shared node plane as contact, not intersection,
   so the mismatch never blocks placement.
 
-While the aim is dragged (RMB held) both sizes are set in whole 0.1 m steps:
+While the aim is dragged (LEFT held) both sizes are set in whole 0.1 m steps:
 ←/→ the diameter, ↑/↓ the height (`HullRingStepMeters`), starting from what the
 ghost shows. On a ring ←/→ does nothing: the diameter is the host's and stays
 the host's, so only the height changes. The drag accumulates
 `PlayerInput.MouseDelta()` — the cursor is **locked** in build mode, so a cursor
 position would never move — and shows `H 1,00 м` above the reticle and
-`Ø 3,00 м` below it (`· от кольца` added while the diameter is locked).
+`Ø 3,00 м` below it (`· от кольца` added while the diameter is locked). The
+release keeps the size in `hullRingPendingDiameter` / `hullRingPendingHeight`;
+the right click installs it and the next ring starts from the slot preset again.
 
 **The view holds still while any of these drags runs.** The same delta that
 sizes the part would otherwise turn the camera, and the aimed spot would swing
 away from under the ghost mid-drag. `SpacecraftBuilder.SyncDragLook` takes a
-`FirstPersonCamera` look hold for as long as `hullRingAim`, `hullRingGlassAim`
-or `shelfAim` is alive; the hold skips only `ApplyMouse`, the cursor stays
-locked and `PlayerInput.MouseDelta()` keeps feeding the part. It is one
-ref-counted claim (`SetLookHold`, sibling of the cursor claims) and it is
-re-evaluated every frame, so any cancel path — physics on, inventory opened,
-Alt, part removed, builder disabled — releases it on its own.
+`FirstPersonCamera` look hold while the LEFT button is held and `hullRingDrag`,
+`hullRingGlassDrag`, `shelfDrag` or `floorDrag` is alive; the hold skips only
+`ApplyMouse`, the cursor stays locked and `PlayerInput.MouseDelta()` keeps
+feeding the part. It is one ref-counted claim (`SetLookHold`, sibling of the
+cursor claims) and it is re-evaluated every frame, so any cancel path — physics
+on, inventory opened, Alt, part removed, builder disabled — releases it on its
+own, and the view resumes the moment the button comes up.
 
 Do not extend the inheritance past rings: on a tank, a separator or the pad the
 menu's number is the only way to size the first ring of a hull, and a silent
@@ -234,10 +301,10 @@ the order the parts were placed.
 7. RMB a hull-ring slot: `Диаметр кольца` (0.6–10 m) and `Высота кольца`. Set
    Ø5 m and aim at a Ø3 m tank top — the ghost is a collar; set Ø3 m — the ghost
    is flush and the placed pair loses its flanges.
-8. Hold RMB on a valid ring ghost and drag: ←/→ changes the diameter, ↑/↓ the
+8. Hold LEFT on a valid ring ghost and drag: ←/→ changes the diameter, ↑/↓ the
    height, each by 0.1 m from the number the ghost shows; `H` above the reticle
-   and `Ø` below must tick with it. Release — the ring is placed with exactly
-   those numbers.
+   and `Ø` below must tick with it. Release — the ghost keeps the size; a plain
+   RMB now places the ring with exactly those numbers.
 9. Set the slot to Ø5 m, place a ring on the pad, set the slot to Ø2 m and aim
    at the top of the placed ring: the ghost must be Ø5 m (inherited), while a
    ring placed on the pad still comes out Ø2 m.
@@ -247,8 +314,8 @@ the order the parts were placed.
 11. Aim at the *bottom* edge of the stack: the ghost hangs under it and the
     placement is valid, so a hull can grow downwards.
 12. Aim a tank at empty pad: the ghost jumps in 0.1 m steps and its base stays
-    on the slab; hold RMB on a ring ghost and drag — `H` / `Ø` move by exactly
-    0.1 m from the first step on.
+    on the slab; hold LEFT on a ring ghost and drag — `H` / `Ø` move by exactly
+    0.1 m from the first step on, and a right click installs that size.
 
 The feedback state is readable from code as `SpacecraftBuilder.Aim`
 (`Visible/Connected/Valid/Fitted/CanFit/Name/TargetName/Diameter/NodeDiameter/

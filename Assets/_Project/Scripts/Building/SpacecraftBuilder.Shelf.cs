@@ -10,11 +10,14 @@ namespace Galilego.Building
     ///
     /// The shelf is interior furniture, not a stack node: it is installed on the
     /// INNER WALL of an already placed hull ring. The player takes the part into
-    /// the hotbar, aims at the wall from inside the ring and presses RMB:
-    ///   * a plain click places the default arc — 2 m long, 1 m deep;
-    ///   * holding RMB starts a live drag: ←/→ changes the arc length (up to the
-    ///     full circumference), ↑/↓ changes the depth from the wall (the central
-    ///     service hole shrinks to Ø 1 m), release places it.
+    /// the hotbar and aims at the wall from inside the ring:
+    ///   * RMB installs the shelf exactly as the ghost shows it; a plain click of
+    ///     a fresh shelf is the default 2 m arc, 1 m deep;
+    ///   * LEFT button held: ←/→ changes the arc length (up to the full
+    ///     circumference), ↑/↓ changes the depth from the wall (the central
+    ///     service hole shrinks to Ø 1 m);
+    ///   * the release KEEPS the shape; the aim keeps choosing the wall spot until
+    ///     the right click installs it.
     ///
     /// The deck is built in the ring's centre at the aimed height, with local +X
     /// through the aimed wall spot. Mass/inertia are a real part of the vessel;
@@ -22,19 +25,18 @@ namespace Galilego.Building
     /// </summary>
     public sealed partial class SpacecraftBuilder
     {
-        private sealed class ShelfAimState
+        /// <summary>
+        /// The left-button session: where the drag started and the accumulated
+        /// mouse. The shape itself lives in shelfPendingArc / shelfPendingDepth, so
+        /// the ghost keeps it after the release.
+        /// </summary>
+        private sealed class ShelfDragState
         {
             public int HostIndex = -1;
-            public Vector3 Pivot;           // ring centre at the deck height
-            public float Angle;             // centre angle, radians in the site frame
-            public float InnerRadius;       // host bore radius
-            public float RingHeight;
+            public float InnerRadius;
             public float StartArc;
             public float StartDepth;
-            public float Arc;
-            public float Depth;
             public Vector2 Drag;
-            public bool Valid;
         }
 
         private readonly struct ShelfMount
@@ -64,15 +66,21 @@ namespace Galilego.Building
         /// <summary>Mouse travel per step, in Mouse X/Y axis units (cursor locked).</summary>
         private const float ShelfStepAxis = 3f;
 
-        private ShelfAimState shelfAim;
+        private ShelfDragState shelfDrag;
         private ProceduralShelf shelfPlacementGhost;
         private Material shelfGhostPaint;
         private readonly Material[] shelfGhostMaterials = new Material[ProceduralShelf.SubmeshCount];
 
-        // Candidate from UpdateShelfPlacement, read by BeginShelfAim.
+        // The shape the left drag set on the shelf in hand. 0 — the catalog
+        // default; kept until the part is installed or the selection changes.
+        private float shelfPendingArc;
+        private float shelfPendingDepth;
+
+        // The shelf the ghost shows this frame, read by PlaceShelf.
         private int shelfCandidateHost = -1;
         private Vector3 shelfCandidatePivot;
         private float shelfCandidateAngle;
+        private float shelfCandidateInner;
         private float shelfCandidateArc;
         private float shelfCandidateDepth;
 
@@ -80,8 +88,8 @@ namespace Galilego.Building
 
         /// <summary>
         /// The shelf in hand: find the inner wall under the reticle, show the
-        /// default sector as a ghost. Invalid (but still visible) when the wall
-        /// spot is not a hull ring — the build HUD tells the player why.
+        /// sector with the shape the drag set. Invalid (but still visible) when the
+        /// wall spot is not a hull ring — the build HUD tells the player why.
         /// </summary>
         private void UpdateShelfPlacement()
         {
@@ -117,16 +125,27 @@ namespace Galilego.Building
             float maxDepth = PartCatalog.ShelfMaxDepth(inner);
             float minDepth = PartCatalog.ShelfMinDepth(inner);
             float maxArc = PartCatalog.ShelfMaxArc(inner);
-            float arc = Mathf.Clamp(PartCatalog.ShelfDefaultArc, PartCatalog.ShelfMinArc, maxArc);
-            float depth = Mathf.Clamp(PartCatalog.ShelfDefaultDepth, minDepth, maxDepth);
-            bool free = ShelfSpotFree(mount, arc, depth);
+            float arc = shelfPendingArc > 0f
+                ? Mathf.Clamp(shelfPendingArc, PartCatalog.ShelfMinArc, maxArc)
+                : Mathf.Clamp(PartCatalog.ShelfDefaultArc, PartCatalog.ShelfMinArc, maxArc);
+            float depth = shelfPendingDepth > 0f
+                ? Mathf.Clamp(shelfPendingDepth, minDepth, maxDepth)
+                : Mathf.Clamp(PartCatalog.ShelfDefaultDepth, minDepth, maxDepth);
+            // Middle-button rotation turns the whole sector around the ring axis:
+            // clockwise (a right drag, positive rotatePendingDeg) lowers the site
+            // angle, matching the ghost's Euler(0, -angle) pose.
+            float angle = mount.Angle - (rotatePendingDeg * Mathf.Deg2Rad);
+            ShelfMount placed = new ShelfMount(mount.RingIndex, mount.Pivot, angle,
+                mount.InnerRadius, mount.RingHeight);
+            bool free = ShelfSpotFree(placed, arc, depth);
 
             EnsureShelfGhost(inner, arc, depth);
-            UpdateShelfGhostPose(mount.Pivot, mount.Angle, free ? ghostMaterial : invalidMaterial);
+            UpdateShelfGhostPose(mount.Pivot, angle, free ? ghostMaterial : invalidMaterial);
 
             shelfCandidateHost = mount.RingIndex;
             shelfCandidatePivot = mount.Pivot;
-            shelfCandidateAngle = mount.Angle;
+            shelfCandidateAngle = angle;
+            shelfCandidateInner = inner;
             shelfCandidateArc = arc;
             shelfCandidateDepth = depth;
 
@@ -259,7 +278,9 @@ namespace Galilego.Building
             return true;
         }
 
-        private void BeginShelfAim()
+        // ─── Left-button shape drag ─────────────────────────────────────────
+
+        private void BeginShelfDrag()
         {
             if (!ghostVisible || shelfCandidateHost < 0 || shelfCandidateHost >= parts.Count)
             {
@@ -271,30 +292,14 @@ namespace Galilego.Building
                 return;
             }
 
-            float inner = shelfCandidateHost < parts.Count
-                ? Mathf.Max(0.05f, parts[shelfCandidateHost].Metrics.Radius
-                    - PartCatalog.HullRingWallThickness(parts[shelfCandidateHost].Kind))
-                : shelfCandidateArc;
-            shelfAim = new ShelfAimState
+            shelfDrag = new ShelfDragState
             {
                 HostIndex = shelfCandidateHost,
-                Pivot = shelfCandidatePivot,
-                Angle = shelfCandidateAngle,
-                InnerRadius = inner,
-                RingHeight = parts[shelfCandidateHost].Metrics.Height,
+                InnerRadius = shelfCandidateInner,
                 StartArc = shelfCandidateArc,
                 StartDepth = shelfCandidateDepth,
-                Arc = shelfCandidateArc,
-                Depth = shelfCandidateDepth,
                 Drag = Vector2.zero,
-                Valid = true,
             };
-
-            HideGhost();
-            ghostVisible = false;
-            ghostValid = false;
-            EnsureShelfGhost(inner, shelfAim.Arc, shelfAim.Depth);
-            UpdateShelfAimGhost(shelfAim);
         }
 
         /// <summary>Mouse travel per step at the current resolution.</summary>
@@ -303,24 +308,25 @@ namespace Galilego.Building
             return ShelfStepAxis * Mathf.Max(0.6f, Screen.height / 1080f);
         }
 
-        private void UpdateShelfAim()
+        private void UpdateShelfDrag()
         {
-            ShelfAimState st = shelfAim;
+            ShelfDragState st = shelfDrag;
             if (st == null)
             {
                 return;
             }
 
-            if (PlayerInput.Up(GameAction.BuildPlace) || !PlayerInput.Held(GameAction.BuildPlace))
+            // The release keeps the shape: the right click installs it.
+            if (!PlayerInput.MouseLeftHeld())
             {
-                CommitShelfAim();
+                shelfDrag = null;
                 return;
             }
 
             if (st.HostIndex < 0 || st.HostIndex >= parts.Count
                 || !PartCatalog.IsHullRing(parts[st.HostIndex].Kind))
             {
-                CancelShelfAim();
+                CancelShelfDrag();
                 return;
             }
 
@@ -337,65 +343,67 @@ namespace Galilego.Building
             float maxArc = PartCatalog.ShelfMaxArc(inner);
             float maxDepth = PartCatalog.ShelfMaxDepth(inner);
             float minDepth = PartCatalog.ShelfMinDepth(inner);
-            st.Arc = BuildGrid.ClampToGrid(
-                st.StartArc + (stepsX * ShelfArcStepMeters),
-                PartCatalog.ShelfMinArc, maxArc);
-            st.Depth = BuildGrid.ClampToGrid(
-                st.StartDepth + (stepsY * ShelfDepthStepMeters),
-                minDepth, maxDepth);
             st.InnerRadius = inner;
 
-            UpdateShelfAimGhost(st);
+            shelfPendingArc = BuildGrid.ClampToGrid(
+                st.StartArc + (stepsX * ShelfArcStepMeters),
+                PartCatalog.ShelfMinArc, maxArc);
+            shelfPendingDepth = BuildGrid.ClampToGrid(
+                st.StartDepth + (stepsY * ShelfDepthStepMeters),
+                minDepth, maxDepth);
         }
 
-        private void CommitShelfAim()
+        private void CancelShelfDrag()
         {
-            ShelfAimState st = shelfAim;
-            if (st == null)
+            shelfDrag = null;
+        }
+
+        /// <summary>Back to the catalog shelf: the default 2 m arc, 1 m deep.</summary>
+        private void ResetShelfShape()
+        {
+            shelfPendingArc = 0f;
+            shelfPendingDepth = 0f;
+        }
+
+        /// <summary>Install the shelf the ghost shows (right click).</summary>
+        private void PlaceShelf()
+        {
+            if (shelfCandidateHost < 0 || shelfCandidateHost >= parts.Count
+                || !PartCatalog.IsHullRing(parts[shelfCandidateHost].Kind))
             {
                 return;
             }
 
-            if (st.HostIndex < 0 || st.HostIndex >= parts.Count
-                || !PartCatalog.IsHullRing(parts[st.HostIndex].Kind))
-            {
-                CancelShelfAim();
-                return;
-            }
-
-            PartMetrics metrics = PartCatalog.MeasureShelf(st.InnerRadius, st.Arc, st.Depth);
-            if (!ShelfSpotFree(new ShelfMount(st.HostIndex, st.Pivot, st.Angle, st.InnerRadius,
-                    parts[st.HostIndex].Metrics.Height), st.Arc, st.Depth))
+            PartMetrics metrics = PartCatalog.MeasureShelf(
+                shelfCandidateInner, shelfCandidateArc, shelfCandidateDepth);
+            if (!ShelfSpotFree(new ShelfMount(shelfCandidateHost, shelfCandidatePivot,
+                    shelfCandidateAngle, shelfCandidateInner,
+                    parts[shelfCandidateHost].Metrics.Height),
+                shelfCandidateArc, shelfCandidateDepth))
             {
                 Debug.LogWarning("[Build] полка M-06: место занято, установка отменена");
-                CancelShelfAim();
                 return;
             }
 
             PlacedPart part = AddPart(
-                PartKind.Shelf, metrics, st.Pivot, st.HostIndex, false,
+                PartKind.Shelf, metrics, shelfCandidatePivot, shelfCandidateHost, false,
                 null, default, radial: true, group: 0,
                 hullRingSealed: false, hullRingWindowShare: PartCatalog.HullRingWindowShareDefault,
-                shelfArc: st.Arc, shelfDepth: st.Depth, shelfAngle: st.Angle);
+                shelfArc: shelfCandidateArc, shelfDepth: shelfCandidateDepth,
+                shelfAngle: shelfCandidateAngle);
             if (part == null)
             {
-                CancelShelfAim();
                 return;
             }
 
             Debug.Log(string.Format(
                 "[Build] полка M-06: дуга {0:F2} м ({1:F0}°), глубина {2:F2} м, дыра Ø {3:F2} м, {4:F0} кг",
-                st.Arc, st.Arc / Mathf.Max(0.05f, st.InnerRadius) * Mathf.Rad2Deg,
-                st.Depth, 2f * Mathf.Max(0f, st.InnerRadius - st.Depth), metrics.MassKg));
-            CancelShelfAim();
-        }
+                shelfCandidateArc, shelfCandidateArc / Mathf.Max(0.05f, shelfCandidateInner) * Mathf.Rad2Deg,
+                shelfCandidateDepth, 2f * Mathf.Max(0f, shelfCandidateInner - shelfCandidateDepth),
+                metrics.MassKg));
 
-        private void CancelShelfAim()
-        {
-            shelfAim = null;
-            HideShelfGhost();
-            ghostVisible = false;
-            ghostValid = false;
+            CancelPartDrag();
+            ResetPartShape();
         }
 
         // ─── Validation ─────────────────────────────────────────────────────
@@ -502,15 +510,6 @@ namespace Galilego.Building
             ApplyShelfGhostPaint(material);
         }
 
-        private void UpdateShelfAimGhost(ShelfAimState st)
-        {
-            EnsureShelfGhost(st.InnerRadius, st.Arc, st.Depth);
-            st.Valid = ShelfSpotFree(new ShelfMount(st.HostIndex, st.Pivot, st.Angle,
-                st.InnerRadius, st.RingHeight), st.Arc, st.Depth);
-            UpdateShelfGhostPose(st.Pivot, st.Angle, st.Valid ? ghostMaterial : invalidMaterial);
-            hullRingHudValid = st.Valid;
-        }
-
         private void ApplyShelfGhostPaint(Material material)
         {
             if (shelfPlacementGhost == null)
@@ -550,11 +549,10 @@ namespace Galilego.Building
 
         // ─── HUD ────────────────────────────────────────────────────────────
 
-        /// <summary>Arc and central hole while the RMB drag runs.</summary>
+        /// <summary>Arc and central hole while the left-button drag runs.</summary>
         private void DrawShelfHud()
         {
-            ShelfAimState st = shelfAim;
-            if (st == null)
+            if (shelfDrag == null || shelfCandidateHost < 0 || !ghostVisible)
             {
                 return;
             }
@@ -563,13 +561,13 @@ namespace Galilego.Building
             float scale = Mathf.Max(0.5f, Screen.height / 1080f);
             float centerX = Screen.width * 0.5f;
             float centerY = Screen.height * 0.5f;
-            float angleDeg = st.Arc / Mathf.Max(0.05f, st.InnerRadius) * Mathf.Rad2Deg;
+            float angleDeg = shelfCandidateArc / Mathf.Max(0.05f, shelfCandidateInner) * Mathf.Rad2Deg;
             bool full = angleDeg >= 359.5f;
 
-            float hole = 2f * Mathf.Max(0f, st.InnerRadius - st.Depth);
-            hullRingHudValid = st.Valid;
+            float hole = 2f * Mathf.Max(0f, shelfCandidateInner - shelfCandidateDepth);
+            hullRingHudValid = ghostValid;
             DrawHullRingReadout(new Vector2(centerX, centerY - (76f * scale)),
-                "ДУГА", st.Arc.ToString("F2") + " м · "
+                "ДУГА", shelfCandidateArc.ToString("F2") + " м · "
                     + Mathf.RoundToInt(angleDeg) + "°" + (full ? " · круг" : string.Empty), scale);
             DrawHullRingReadout(new Vector2(centerX, centerY + (76f * scale)),
                 "ДЫРА Ø", hole.ToString("F2") + " м", scale);
@@ -588,11 +586,11 @@ namespace Galilego.Building
 
             hullRingSealStyle.fontSize = UiFonts.FitSize(Mathf.RoundToInt(15f * scale));
             Color previous = GUI.color;
-            GUI.color = st.Valid ? new Color(0.78f, 0.90f, 1f, 0.95f) : new Color(1f, 0.62f, 0.58f, 1f);
+            GUI.color = ghostValid ? new Color(0.78f, 0.90f, 1f, 0.95f) : new Color(1f, 0.62f, 0.58f, 1f);
             GUI.Label(new Rect(centerX - (360f * scale), centerY + (104f * scale),
                 720f * scale, 24f * scale),
-                "от стены " + st.Depth.ToString("F2") + " м   ·   ←/→ дуга   ·   ↑/↓ глубина"
-                    + "   ·   отпустите ПКМ — поставить", hullRingSealStyle);
+                "от стены " + shelfCandidateDepth.ToString("F2") + " м   ·   ←/→ дуга   ·   ↑/↓ глубина"
+                    + "   ·   ПКМ — поставить", hullRingSealStyle);
             GUI.color = previous;
         }
     }

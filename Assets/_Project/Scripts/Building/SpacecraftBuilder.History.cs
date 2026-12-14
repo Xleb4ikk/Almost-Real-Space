@@ -50,6 +50,7 @@ namespace Galilego.Building
             public float ShelfAngle;
             public float FloorHole;
             public float FloorAngle;
+            public int LadderMode;
             public bool TopOccupied;
             public bool BottomOccupied;
             public string EngineId;
@@ -77,23 +78,18 @@ namespace Galilego.Building
                 return;
             }
 
-            // Dragging a hull ring is a gesture, not a draft change: Ctrl+Z
-            // cancels the drag exactly like it did before history existed.
-            if (hullRingAim != null)
+            // Dragging the shape of the part in hand is a gesture, not a draft
+            // change: Ctrl+Z cancels the drag exactly like it did before history.
+            if (hullRingDrag != null || shelfDrag != null || floorDrag != null
+                || hullRingGlassDrag != null || stackShapeDrag != null || rotateDrag != null)
             {
-                CancelHullRingAim();
+                CancelPartDrag();
                 return;
             }
 
-            if (shelfAim != null)
+            if (ladderAim != null)
             {
-                CancelShelfAim();
-                return;
-            }
-
-            if (floorAim != null)
-            {
-                CancelFloorAim();
+                CancelLadderAim();
                 return;
             }
 
@@ -208,6 +204,7 @@ namespace Galilego.Building
                     ShelfAngle = p.ShelfAngle,
                     FloorHole = p.FloorHole,
                     FloorAngle = p.FloorAngle,
+                    LadderMode = p.LadderMode,
                     TopOccupied = p.TopOccupied,
                     BottomOccupied = p.BottomOccupied,
                     EngineId = p.EngineSpec != null ? p.EngineSpec.Id : null,
@@ -234,9 +231,8 @@ namespace Galilego.Building
                 ClearDeleteHighlight();
                 ClearSelection();
                 HideGhost();
-                CancelHullRingAim();
-                CancelShelfAim();
-                CancelFloorAim();
+                CancelPartDrag();
+                CancelLadderAim();
                 fairingBuild = null;
                 fairingContinueTarget = -1;
                 HideFairingSectionGhost();
@@ -260,7 +256,7 @@ namespace Galilego.Building
                         s.Kind, s.Metrics, s.Pivot, s.ParentIndex, s.ParentOnTop,
                         EngineFor(s.EngineId), s.Rotation, s.Radial, s.Group, s.Sealed,
                         s.WindowShare, s.ShelfArc, s.ShelfDepth, s.ShelfAngle,
-                        s.FloorHole, s.FloorAngle);
+                        s.FloorHole, s.FloorAngle, s.LadderMode);
                     if (part == null)
                     {
                         continue;
@@ -324,6 +320,7 @@ namespace Galilego.Building
                 hash = (hash * 31) + Mathf.RoundToInt(p.ShelfAngle * 10000f);
                 hash = (hash * 31) + Mathf.RoundToInt(p.FloorHole * 10000f);
                 hash = (hash * 31) + Mathf.RoundToInt(p.FloorAngle * 10000f);
+                hash = (hash * 31) + p.LadderMode;
                 hash = (hash * 31) + p.Group;
                 hash = (hash * 31) + (p.EngineSpec != null ? p.EngineSpec.Id.GetHashCode() : 0);
                 if (p.Fairing != null)

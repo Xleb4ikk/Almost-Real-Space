@@ -48,6 +48,10 @@ namespace Galilego.Building
             public float Diameter;
             public float NodeDiameter;
             public string Reason;
+
+            /// <summary>M-07 floor ghost: hatch diameter (m) and position around the ring (deg).</summary>
+            public float FloorHole;
+            public float FloorAngleDeg;
         }
 
         [Header("Ссылки сцены")]
@@ -139,9 +143,21 @@ namespace Galilego.Building
 
         /// <summary>
         /// Preset of the selected panel slot (set by BuildUI): part kind and its
-        /// sizes. Each slot has its own sizes — see PartPreset.
+        /// sizes. Each slot has its own sizes — see PartPreset. The shape the
+        /// left-button drag set on the previous part in hand belongs to THAT part:
+        /// a new selection drops it and the ghost starts from the slot preset.
         /// </summary>
-        public PartPreset SelectedPreset { get; set; }
+        public PartPreset SelectedPreset
+        {
+            get { return selectedPreset; }
+            set
+            {
+                selectedPreset = value;
+                ResetPartShape();
+            }
+        }
+
+        private PartPreset selectedPreset;
 
         // Initial part sizes: the build panel creates slot presets (PartPreset)
         // from them; the player then edits sizes per slot.
@@ -433,6 +449,7 @@ namespace Galilego.Building
             // Never leave the view frozen behind: the drag state outlives a disabled
             // builder but the camera would stay locked for the rest of the session.
             FirstPersonCamera.SetLookHold(ref lookHeld, false, "SpacecraftBuilder");
+            CancelLadderAim();
 
             if (Runner != null && ReferenceEquals(Runner.BuildModeFrameHook, frameHook))
             {
@@ -446,24 +463,169 @@ namespace Galilego.Building
         }
 
         /// <summary>
-        /// Hold the view for the running part drag. Idempotent and called every frame,
-        /// so any cancel path (physics toggle, inventory opened, Alt, part removed)
-        /// releases the hold on its own — no per-branch bookkeeping to forget.
+        /// Hold the view while the LEFT button shapes the part in hand: the same
+        /// mouse delta then drives the size/turn instead of the look. Idempotent and
+        /// called every frame, so any cancel path (physics toggle, inventory opened,
+        /// Alt, part removed) releases the hold on its own — no per-branch bookkeeping
+        /// to forget.
         /// </summary>
         private void SyncDragLook()
         {
-            bool dragging = hullRingAim != null || hullRingGlassAim != null
-                || shelfAim != null || floorAim != null;
-            FirstPersonCamera.SetLookHold(ref lookHeld, dragging, "SpacecraftBuilder");
+            bool sizing = PlayerInput.MouseLeftHeld()
+                && (hullRingDrag != null || hullRingGlassDrag != null
+                    || shelfDrag != null || floorDrag != null || stackShapeDrag != null);
+            bool rotating = PlayerInput.MouseMiddleHeld() && rotateDrag != null;
+            FirstPersonCamera.SetLookHold(ref lookHeld, sizing || rotating, "SpacecraftBuilder");
+        }
+
+        // ─── Left-button shape (turn / size) ────────────────────────────────
+
+        /// <summary>
+        /// The left button shapes the part in hand: ←/→ turns it in 90° steps where
+        /// a turn means something (the M-07 hatch around the ring), ↑/↓ is a size;
+        /// for a tube (the M-05 hull ring) and the M-06 shelf ←/→ stays a size, so
+        /// their full size editing survives. A press starts the drag on the aimed
+        /// ghost and the release KEEPS the result — the right click then installs
+        /// exactly what the ghost shows. The view is held by SyncDragLook.
+        /// </summary>
+        private void UpdatePartDrag()
+        {
+            if (PlayerInput.MouseLeftDown())
+            {
+                TryBeginPartDrag();
+            }
+
+            if (hullRingDrag != null)
+            {
+                UpdateHullRingDrag();
+            }
+
+            if (hullRingGlassDrag != null)
+            {
+                UpdateHullRingGlassDrag();
+            }
+
+            if (shelfDrag != null)
+            {
+                UpdateShelfDrag();
+            }
+
+            if (floorDrag != null)
+            {
+                UpdateFloorDrag();
+            }
+
+            if (stackShapeDrag != null)
+            {
+                UpdateStackShapeDrag();
+            }
+        }
+
+        private void TryBeginPartDrag()
+        {
+            if (!HasSelection)
+            {
+                // Empty hand on the pane of an installed glazed ring: its width.
+                if (hullRingSealTarget >= 0 && hullRingSealTarget < parts.Count
+                    && hullRingAimOnGlass
+                    && parts[hullRingSealTarget].Kind == PartKind.HullRingWindow)
+                {
+                    BeginHullRingGlassDrag(hullRingSealTarget);
+                }
+
+                return;
+            }
+
+            // Shelf and floor are shaped as soon as their host wall is aimed, even
+            // when the current spot is blocked (a red ghost): the player may want
+            // to turn the hatch or size the deck before picking a free level.
+            // The placement itself still refuses a blocked spot.
+            if (SelectedPreset.Kind == PartKind.Floor)
+            {
+                if (ghostVisible)
+                {
+                    BeginFloorDrag();
+                }
+
+                return;
+            }
+
+            if (SelectedPreset.Kind == PartKind.Shelf)
+            {
+                if (ghostVisible)
+                {
+                    BeginShelfDrag();
+                }
+
+                return;
+            }
+
+            // Stack parts with a left-drag shape (tank, separator) or turn axis
+            // (engine, capsule, hull cap): the ghost is shaped as soon as it is
+            // on screen, even when the spot is blocked (red ghost), so the size
+            // or angle can be set before moving to a free node.
+            if (HasLeftShapeDrag(SelectedPreset.Kind))
+            {
+                if (ghostVisible)
+                {
+                    BeginStackShapeDrag();
+                }
+
+                return;
+            }
+
+            if (!ghostVisible || !ghostValid)
+            {
+                return;
+            }
+
+            if (PartCatalog.IsHullRing(SelectedPreset.Kind))
+            {
+                BeginHullRingDrag();
+            }
+        }
+
+        /// <summary>End every shape drag without placing. The shape itself stays.</summary>
+        private void CancelPartDrag()
+        {
+            hullRingDrag = null;
+            shelfDrag = null;
+            floorDrag = null;
+            stackShapeDrag = null;
+            rotateDrag = null;
+            CancelHullRingGlassDrag();
+        }
+
+        /// <summary>
+        /// Drop the shape the left drag set on the part in hand: the ghost goes back
+        /// to the slot preset / catalog default. Called when the selection changes
+        /// and after a part is installed.
+        /// </summary>
+        private void ResetPartShape()
+        {
+            CancelPartDrag();
+            CancelLadderAim();
+            hullRingPendingDiameter = 0f;
+            hullRingPendingHeight = 0f;
+            shelfPendingArc = 0f;
+            shelfPendingDepth = 0f;
+            floorTurn = 0;
+            floorPendingHole = 0f;
+            stackPendingRadius = 0f;
+            stackPendingTopRadius = 0f;
+            stackPendingHeight = 0f;
+            rotatePendingDeg = 0f;
+            lastRotation = Quaternion.identity;
         }
 
         private void Update()
         {
             SyncCatalog();
 
-            // The drags are exclusive and their state is set below, so the hold is
-            // re-checked at the end of the frame as well — pressing RMB must freeze
-            // the view in the SAME frame the drag starts, before the camera's LateUpdate.
+            // The shape drags are exclusive and their state is set below, so the
+            // hold is re-checked at the end of the frame as well — pressing the left
+            // button must freeze the view in the SAME frame the drag starts, before
+            // the camera's LateUpdate.
             SyncDragLook();
 
             if (Runner == null || Zone == null)
@@ -495,9 +657,8 @@ namespace Galilego.Building
 
             if (PhysicsOn)
             {
-                CancelShelfAim();
-                CancelFloorAim();
-                CancelHullRingAim();
+                CancelPartDrag();
+                CancelLadderAim();
                 UpdateStaging();
                 UpdateFairingJettison();
                 return;
@@ -505,9 +666,8 @@ namespace Galilego.Building
 
             if (UiOpen)
             {
-                CancelShelfAim();
-                CancelFloorAim();
-                CancelHullRingAim();
+                CancelPartDrag();
+                CancelLadderAim();
                 HideShelfGhost();
                 HideFloorGhost();
                 feedback.Hide();
@@ -520,9 +680,8 @@ namespace Galilego.Building
             // is being built, Alt+RMB drops the last section instead of the whole part.
             if (!UiOpen && PlayerInput.Held(GameAction.BuildDelete))
             {
-                CancelHullRingAim();
-                CancelShelfAim();
-                CancelFloorAim();
+                CancelPartDrag();
+                CancelLadderAim();
                 if (fairingBuild != null)
                 {
                     // Editing a shell: Alt is "remove the last section", the red part
@@ -540,12 +699,18 @@ namespace Galilego.Building
             {
                 ClearDeleteHighlight();
 
-                // Empty hand + RMB on an installed ring: seal it (or unseal it
-                // again on the next click). The target also drives the prompt;
-                // aiming straight into the glazing turns the pane into a slider.
-                if (!UiOpen && !HasSelection
-                    && fairingBuild == null && hullRingAim == null && hullRingGlassAim == null
-                    && shelfAim == null && floorAim == null)
+                // Empty hand: the installed ring under the crosshair answers the
+                // right click (seal / unseal) and a left drag on its glazing (the
+                // window width). The target also drives the prompt.
+                bool ladderDragging = ladderAim != null;
+                if (ladderDragging)
+                {
+                    // The look stays FREE during the ladder drag (not in SyncDragLook):
+                    // the foot follows where the player looks.
+                    SetHullRingGlassHighlight(-1);
+                    UpdateLadderAim();
+                }
+                else if (!UiOpen && !HasSelection && fairingBuild == null)
                 {
                     hullRingSealTarget = FindAimedHullRingIndex(out hullRingAimOnGlass);
                 }
@@ -554,53 +719,42 @@ namespace Galilego.Building
                 // placement are pad-limited. Far away (noclip above the planet) the
                 // air fallback would park a multi-metre part ghost 6 m from the eye,
                 // where it covers the whole view as a dark polygon and hides the sky,
-                // the stars and the atmosphere behind it. The ring height aim is a
-                // drag in progress: it keeps following the aim even if the player
-                // drifts away from the pad.
-                if (floorAim != null)
+                // the stars and the atmosphere behind it.
+                if (!ladderDragging)
                 {
-                    SetHullRingGlassHighlight(-1);
-                    UpdateFloorAim();
-                }
-                else if (shelfAim != null)
-                {
-                    SetHullRingGlassHighlight(-1);
-                    UpdateShelfAim();
-                }
-                else if (hullRingGlassAim != null)
-                {
-                    SetHullRingGlassHighlight(hullRingGlassAim.Index);
-                    UpdateHullRingGlassAim();
-                }
-                else if (hullRingSealTarget >= 0)
-                {
-                    // Empty hand and a ring under the aim: the same RMB handler
-                    // that continues fairings toggles the liner (seal/unseal) or
-                    // starts the glazing width drag.
-                    SetHullRingGlassHighlight(hullRingAimOnGlass ? hullRingSealTarget : -1);
-                    UpdateEmptyHand();
-                }
-                else if (hullRingAim != null)
-                {
-                    SetHullRingGlassHighlight(-1);
-                    UpdateHullRingAim();
-                }
-                else if (IsNearBuildSite(MaxGhostPadDistanceMeters))
-                {
-                    SetHullRingGlassHighlight(-1);
-                    if (fairingBuild != null)
+                    if (hullRingSealTarget >= 0)
                     {
-                        UpdateFairingSection();
+                        // Empty hand and a ring under the aim: the same RMB handler
+                        // that continues fairings toggles the liner (seal/unseal).
+                        SetHullRingGlassHighlight(hullRingAimOnGlass ? hullRingSealTarget : -1);
+                        UpdateEmptyHand();
+                    }
+                    else if (IsNearBuildSite(MaxGhostPadDistanceMeters))
+                    {
+                        SetHullRingGlassHighlight(-1);
+                        if (fairingBuild != null)
+                        {
+                            UpdateFairingSection();
+                        }
+                        else
+                        {
+                            UpdatePlacement();
+                        }
                     }
                     else
                     {
-                        UpdatePlacement();
+                        SetHullRingGlassHighlight(-1);
+                        HideGhost();
                     }
                 }
-                else
+
+                // Left mouse sizes the supported parts; the held middle mouse
+                // button rotates the part in hand (every kind). Both run after
+                // the placement so a press starts from the ghost drawn this frame.
+                if (!UiOpen)
                 {
-                    SetHullRingGlassHighlight(-1);
-                    HideGhost();
+                    UpdatePartDrag();
+                    UpdateRotateDrag();
                 }
             }
 
@@ -627,9 +781,7 @@ namespace Galilego.Building
                         }
                     }
                 }
-                else if (ghostVisible && (ghostValid || SelectedPreset.Kind == PartKind.Shelf
-                    || SelectedPreset.Kind == PartKind.Floor)
-                    && PlayerInput.Down(GameAction.BuildPlace))
+                else if (ghostVisible && ghostValid && PlayerInput.Down(GameAction.BuildPlace))
                 {
                     PlaceGhostedPart();
                 }
@@ -645,7 +797,7 @@ namespace Galilego.Building
                 }
             }
 
-            // A drag may have started earlier in THIS frame (the RMB-down handler
+            // A shape drag may have started earlier in THIS frame (UpdatePartDrag
             // runs above) — the camera's LateUpdate comes after Update, so the view
             // is already frozen on the click frame itself.
             SyncDragLook();
@@ -1701,7 +1853,7 @@ namespace Galilego.Building
                 case PartKind.Shelf:
                     // The host ring supplies the wall radius; the aim supplies the
                     // angle and height. Arc and depth start at 2 m / 1 m and are
-                    // adjusted with the RMB drag at installation. The preset has
+                    // adjusted with the left drag at installation. The preset has
                     // no sizes of its own.
                     return new PartPreset
                     {
@@ -1736,6 +1888,15 @@ namespace Galilego.Building
                         Kind = kind,
                         Radius = PartCatalog.MeasureChair().Radius,
                         Height = PartCatalog.MeasureChair().Height,
+                    };
+                case PartKind.Ladder:
+                    // The surface supplies the wall radius and the landing; the held
+                    // drag supplies the length. The preset has no sizes of its own.
+                    return new PartPreset
+                    {
+                        Kind = kind,
+                        Radius = 1.5f,
+                        Height = PartCatalog.LadderDefaultBelow + LadderMesh.GrabHeight,
                     };
                 default:
                     PartCatalog.EngineTemplate engine = DefaultEngine;
@@ -1801,6 +1962,19 @@ namespace Galilego.Building
                 return PartCatalog.MeasureChair();
             }
 
+            if (preset.Kind == PartKind.Ladder)
+            {
+                // The wall supplies the radius and the drag the length; a picked
+                // ladder keeps the length it had in the draft.
+                float length = preset.Height > LadderMesh.GrabHeight + (LadderMesh.MinBelow * 0.5f)
+                    ? preset.Height
+                    : PartCatalog.LadderDefaultBelow + LadderMesh.GrabHeight;
+                return PartCatalog.MeasureLadder(
+                    Mathf.Max(LadderMesh.MinBelow, length - LadderMesh.GrabHeight),
+                    LadderMesh.GrabHeight,
+                    Mathf.Max(LadderMesh.MinWallRadius, preset.Radius), LadderMount.Exterior);
+            }
+
             return PartCatalog.Measure(preset.Kind, preset.Radius, 0f, DefaultEngine);
         }
 
@@ -1823,7 +1997,7 @@ namespace Galilego.Building
             bool hullRingSealed = false,
             float hullRingWindowShare = PartCatalog.HullRingWindowShareDefault,
             float shelfArc = 0f, float shelfDepth = 0f, float shelfAngle = 0f,
-            float floorHole = 0f, float floorAngle = 0f)
+            float floorHole = 0f, float floorAngle = 0f, int ladderMode = 0)
         {
             PartCatalog.EngineTemplate visualEngine = kind == PartKind.Engine
                 ? (engineTemplate != null ? engineTemplate : DefaultEngine)
@@ -1848,7 +2022,7 @@ namespace Galilego.Building
             else if (kind == PartKind.Floor)
             {
                 // The floor's local +X is the keyhole: the disc itself is rotation
-                // symmetric, so the live wheel drag turns the whole part. The mesh
+                // symmetric, so the left drag turns the whole part. The mesh
                 // is rebuilt only when the hatch radius changes.
                 if (floorHole <= 0f)
                 {
@@ -1881,9 +2055,12 @@ namespace Galilego.Building
                             PartCatalog.ShelfMeshCenterRadius(metrics.Radius, shelfDepth, shelfArc), 0f, 0f)
                         : kind == PartKind.Chair
                             ? Vector3.zero          // pedestal on the pivot, not a hull saddle
-                            : radial
-                                ? new Vector3(0f, 0f, RcsBlockPlacement.BodyCenterOutward)
-                                : Vector3.zero,
+                            : kind == PartKind.Ladder
+                                // The frame's mass centre sits between the wall line and the rails.
+                                ? new Vector3(0f, 0f, LadderMesh.Standoff * 0.5f)
+                                : radial
+                                    ? new Vector3(0f, 0f, RcsBlockPlacement.BodyCenterOutward)
+                                    : Vector3.zero,
                 EngineSpec = visualEngine != null ? visualEngine.Spec : null,
                 Sealed = PartCatalog.IsHullRing(kind) && hullRingSealed,
                 WindowShare = kind == PartKind.HullRingWindow ? hullRingWindowShare : 0f,
@@ -1892,12 +2069,14 @@ namespace Galilego.Building
                 ShelfAngle = kind == PartKind.Shelf ? shelfAngle : 0f,
                 FloorHole = kind == PartKind.Floor ? floorHole : 0f,
                 FloorAngle = kind == PartKind.Floor ? floorAngle : 0f,
+                LadderMode = kind == PartKind.Ladder ? Mathf.Clamp(ladderMode, 0, 2) : 0,
             };
 
             part.Visual = PartCatalog.CreateVisual(
                 kind, metrics, visualEngine, TankSideMaterial, TankCapMaterial, SeparatorMaterial,
                 ShipTransform, hullRingSealed: part.Sealed, hullRingWindowShare: part.WindowShare,
-                shelfArc: part.ShelfArc, shelfDepth: part.ShelfDepth, floorHole: part.FloorHole);
+                shelfArc: part.ShelfArc, shelfDepth: part.ShelfDepth, floorHole: part.FloorHole,
+                ladderMode: part.LadderMode);
 
             // The lid was built for the plain M-05 wall; on a glazed M-05W the
             // spigot and the ceiling liner follow the 10 mm thicker wall.
@@ -1959,24 +2138,18 @@ namespace Galilego.Building
         /// <summary>Remove the last placed part (Ctrl+Z); an RCS ring goes as a whole.</summary>
         public void RemoveLast()
         {
-            if (hullRingAim != null)
+            if (hullRingDrag != null || shelfDrag != null || floorDrag != null
+                || hullRingGlassDrag != null || stackShapeDrag != null || rotateDrag != null)
             {
-                // Ctrl+Z during the ring height drag cancels the drag, not the ring.
-                CancelHullRingAim();
+                // Ctrl+Z during a shape drag cancels the drag, not a part.
+                CancelPartDrag();
                 return;
             }
 
-            if (shelfAim != null)
+            if (ladderAim != null)
             {
-                // Ctrl+Z during the shelf drag cancels the drag, not the shelf.
-                CancelShelfAim();
-                return;
-            }
-
-            if (floorAim != null)
-            {
-                // Ctrl+Z during the floor drag cancels the drag, not the floor.
-                CancelFloorAim();
+                // Ctrl+Z during the ladder drag cancels the drag, not the ladder.
+                CancelLadderAim();
                 return;
             }
 
@@ -2020,6 +2193,25 @@ namespace Galilego.Building
 
             PlacedPart part = parts[index];
 
+            // A ladder hangs on its host (ring, tank, deck): it goes with it.
+            for (int i = parts.Count - 1; i >= 0; i--)
+            {
+                if (i != index && parts[i].Kind == PartKind.Ladder && parts[i].ParentIndex == index)
+                {
+                    RemoveAt(i);
+                    if (i < index)
+                    {
+                        index--;
+                    }
+                }
+            }
+
+            index = parts.IndexOf(part);
+            if (index < 0)
+            {
+                return;
+            }
+
             // Interior shelves, floors and the top lid belong to their ring:
             // removing the ring removes them too. Removing the ring alone would
             // leave a floating ledge, a sealed deck or a lid in the air.
@@ -2049,19 +2241,12 @@ namespace Galilego.Building
                 }
             }
 
-            if (shelfAim != null && (shelfAim.HostIndex == index || shelfAim.HostIndex >= parts.Count))
+            if ((shelfDrag != null && shelfDrag.HostIndex == index)
+                || (floorDrag != null && floorDrag.HostIndex == index)
+                || (hullRingDrag != null && hullRingDrag.HostIndex == index)
+                || (hullRingGlassDrag != null && hullRingGlassDrag.Index == index))
             {
-                CancelShelfAim();
-            }
-
-            if (floorAim != null && (floorAim.HostIndex == index || floorAim.HostIndex >= parts.Count))
-            {
-                CancelFloorAim();
-            }
-
-            if (hullRingAim != null && hullRingAim.HostIndex == index)
-            {
-                CancelHullRingAim();
+                CancelPartDrag();
             }
 
             for (int i = 0; i < parts.Count; i++)
@@ -2246,9 +2431,10 @@ namespace Galilego.Building
             parts.Clear();
             fairingBuild = null;
             HideFairingSectionGhost();
-            CancelHullRingAim();
-            CancelShelfAim();
-            CancelFloorAim();
+            rcsPlacedAim = false;
+            rcsAimValid = false;
+            CancelPartDrag();
+            CancelLadderAim();
         }
 
         /// <summary>
@@ -2304,6 +2490,7 @@ namespace Galilego.Building
                         && part.Kind != PartKind.Capsule
                         && part.Kind != PartKind.Shelf
                         && part.Kind != PartKind.Floor
+                        && part.Kind != PartKind.Ladder
                         && !PartCatalog.IsHullRing(part.Kind);
                 }
 
@@ -2379,6 +2566,11 @@ namespace Galilego.Building
                 HideFloorGhost();
             }
 
+            if (SelectedPreset.Kind != PartKind.Ladder)
+            {
+                HideLadderGhost();
+            }
+
             if (!HasSelection)
             {
                 // Empty hand: RMB on a fairing still continues it.
@@ -2416,13 +2608,20 @@ namespace Galilego.Building
                 return;
             }
 
+            if (SelectedPreset.Kind == PartKind.Ladder)
+            {
+                UpdateLadderPlacement();
+                return;
+            }
+
             if (PartCatalog.IsHullRing(SelectedPreset.Kind))
             {
                 UpdateHullRingPlacement();
                 return;
             }
 
-            PartMetrics metrics = MetricsFor(SelectedPreset);
+            PartMetrics metrics = MetricsForInHand();
+            Quaternion partRotation = InHandRotation();
             PartCatalog.EngineTemplate selectedEngine = SelectedPreset.Kind == PartKind.Engine
                 ? EngineFor(SelectedPreset)
                 : null;
@@ -2568,6 +2767,7 @@ namespace Galilego.Building
             lastSnap = snap;
             lastSnapFound = hasSnap;
             lastMetrics = metrics;
+            lastRotation = partRotation;
             ghostVisible = true;
             ghostValid = valid;
 
@@ -2588,7 +2788,7 @@ namespace Galilego.Building
 
             ghost.Root.SetActive(true);
             ghost.Root.transform.localPosition = ghostDisplayPosition;
-            ghost.Root.transform.localRotation = Quaternion.identity;
+            ghost.Root.transform.localRotation = partRotation;
             ghost.SetMaterial(valid ? ghostMaterial : invalidMaterial);
 
             UpdateAim(metrics, selectedEngine, hasSnap, snap, fitted, valid, reason);
@@ -2780,6 +2980,10 @@ namespace Galilego.Building
                 ? Mathf.Atan2(offset.z, offset.x)
                 : Mathf.Atan2(-rayDirection.z, -rayDirection.x);
 
+            // Middle-button rotation turns the whole ring around the tank axis
+            // (a right drag moves the blocks clockwise: the site angle drops).
+            angle -= rotatePendingDeg * Mathf.Deg2Rad;
+
             // Right after placing, keep the ghost hidden while the aim stays put.
             if (rcsPlacedAim && tankIndex == rcsPlacedTank && count == rcsPlacedCount
                 && Mathf.Abs(height - rcsPlacedHeight) < 0.12f
@@ -2938,11 +3142,18 @@ namespace Galilego.Building
             }
 
             // Remember where the ring went: the ghost stays hidden until the aim moves.
+            // The shape reset clears the pending rotation; store the UNROTATED aim
+            // angle so the next frame still recognises the same aim and keeps the
+            // ghost hidden.
+            float rawAimAngle = rcsAimAngle + (rotatePendingDeg * Mathf.Deg2Rad);
             rcsPlacedAim = true;
             rcsPlacedTank = rcsAimTank;
             rcsPlacedCount = count;
             rcsPlacedHeight = rcsAimHeight;
-            rcsPlacedAngle = rcsAimAngle;
+            rcsPlacedAngle = rawAimAngle;
+
+            CancelPartDrag();
+            ResetPartShape();
 
             Debug.Log("[Build] РСУ: " + count + " блок(ов) на баке " + host.Kind + ", всего " + parts.Count);
         }
@@ -3125,19 +3336,25 @@ namespace Galilego.Building
 
             if (SelectedPreset.Kind == PartKind.Shelf)
             {
-                BeginShelfAim();
+                PlaceShelf();
                 return;
             }
 
             if (SelectedPreset.Kind == PartKind.Floor)
             {
-                BeginFloorAim();
+                PlaceFloor();
                 return;
             }
 
             if (SelectedPreset.Kind == PartKind.Chair)
             {
                 PlaceChair();
+                return;
+            }
+
+            if (SelectedPreset.Kind == PartKind.Ladder)
+            {
+                BeginLadderAim();
                 return;
             }
 
@@ -3155,7 +3372,7 @@ namespace Galilego.Building
 
             if (PartCatalog.IsHullRing(SelectedPreset.Kind))
             {
-                BeginHullRingAim();
+                PlaceHullRing();
                 return;
             }
 
@@ -3171,10 +3388,13 @@ namespace Galilego.Building
                 lastPivot,
                 lastSnapFound ? lastSnap.PartIndex : -1,
                 lastSnapFound && lastSnap.OnTop,
-                selectedEngine);
+                selectedEngine,
+                lastRotation);
             if (part != null)
             {
                 Debug.Log("[Build] поставлена деталь " + part.Kind + ", всего " + parts.Count);
+                CancelPartDrag();
+                ResetPartShape();
             }
         }
 

@@ -268,9 +268,10 @@ namespace Galilego.Building
             ghostVisible = true;
             ghostValid = valid;
 
+            lastRotation = InHandRotation();
             ghost.Root.SetActive(true);
             ghost.Root.transform.localPosition = pivot;
-            ghost.Root.transform.localRotation = Quaternion.identity;
+            ghost.Root.transform.localRotation = lastRotation;
             ghost.SetMaterial(valid ? ghostMaterial : invalidMaterial);
         }
 
@@ -395,7 +396,8 @@ namespace Galilego.Building
             int petals = FairingShell.ClampPetals(SelectedPreset.Count);
             PlacedPart part = AddPart(
                 PartKind.Fairing, fairingGhostMetrics, lastPivot,
-                lastSnapFound ? lastSnap.PartIndex : -1, lastSnapFound && lastSnap.OnTop);
+                lastSnapFound ? lastSnap.PartIndex : -1, lastSnapFound && lastSnap.OnTop,
+                null, lastRotation);
             if (part == null)
             {
                 return;
@@ -404,6 +406,8 @@ namespace Galilego.Building
             part.Fairing = new FairingShell { Petals = petals };
             part.Fairing.Rings.Add(new FairingRing(fairingGhostMetrics.Radius, 0f));
             RefreshFairingPart(part);
+            CancelPartDrag();
+            ResetPartShape();
             Debug.Log("[Build] обтекатель: плита Ø " + (fairingGhostMetrics.Radius * 2f).ToString("F1") + " м, " + FairingShell.PetalsLabel(petals));
             BeginFairingBuild(parts.Count - 1);
         }
@@ -611,8 +615,9 @@ namespace Galilego.Building
         /// <summary>
         /// Empty hand: aiming at a fairing and pressing RMB continues building it — no fairing
         /// item has to be selected in the hotbar. An installed hull ring under the
-        /// same click is sealed/unsealed instead. Only the fairing start is handled
-        /// here; the section ghost then follows the aim through UpdateFairingSection.
+        /// same click is sealed/unsealed instead (its glazing width is the LEFT
+        /// button drag). Only the fairing start is handled here; the section ghost
+        /// then follows the aim through UpdateFairingSection.
         /// </summary>
         private void UpdateEmptyHand()
         {
@@ -628,19 +633,12 @@ namespace Galilego.Building
                 return;
             }
 
-            // Hull ring: empty-hand RMB toggles the liner (seal / unseal);
-            // straight into the glazing it grabs the window width instead.
+            // Hull ring: empty-hand RMB toggles the liner (seal / unseal).
             int ring = hullRingSealTarget >= 0
                 ? hullRingSealTarget
-                : FindAimedHullRingIndex(out hullRingAimOnGlass);
+                : FindAimedHullRingIndex(out _);
             if (ring >= 0)
             {
-                if (hullRingAimOnGlass && parts[ring].Kind == PartKind.HullRingWindow)
-                {
-                    BeginHullRingGlassAim(ring);
-                    return;
-                }
-
                 ToggleHullRingSeal(ring);
                 return;
             }
@@ -1002,7 +1000,7 @@ namespace Galilego.Building
             FairingRing c = st.Candidate;
             Transform t = fairingSectionGhost.transform;
             t.localPosition = new Vector3(part.Pivot.x, FairingBaseY(part) + last.Y, part.Pivot.z);
-            t.localRotation = Quaternion.identity;
+            t.localRotation = part.Rotation;
             fairingSectionGhost.gameObject.SetActive(true);
             fairingSectionGhost.GetComponent<MeshRenderer>().enabled = false;
 
@@ -1070,6 +1068,9 @@ namespace Galilego.Building
             DrawHullRingHud();
             DrawShelfHud();
             DrawFloorHud();
+            DrawStackShapeHud();
+            DrawRotateHud();
+            DrawLadderHud();
             DrawHullRingSealPrompt();
         }
 

@@ -10,11 +10,13 @@ The full-disc sibling with a keyhole hatch is the M-07 floor:
 * Take the shelf from the inventory (hotbar slot 9 by default) and aim at the
   inner wall from inside the ring. A plain RMB click places the default **2 m arc,
   1 m deep** sector.
-* Hold RMB to size it live: **←/→** changes the arc length up to the complete
-  ring; **↑/↓** changes the depth from the wall. Release places it. The view
-  holds still for the whole drag (a `FirstPersonCamera` look hold, like the
-  ring and glazing drags): the camera keeps the locked cursor, so the part is
-  sized by the mouse without the aim swinging away.
+* Hold **LEFT** to size it live: **←/→** changes the arc length up to the complete
+  ring; **↑/↓** changes the depth from the wall. The release **keeps the shape**
+  (the shelf stays in hand and the aim keeps choosing the wall spot); the right
+  click installs it. The view holds still for the whole drag (a
+  `FirstPersonCamera` look hold, like the ring and glazing drags): the camera
+  keeps the locked cursor, so the part is sized by the mouse without the aim
+  swinging away.
 * Depth is capped so the central service hole never becomes narrower than
   **Ø 1 m**. The HUD shows both the depth from the wall and the resulting hole.
 * The host ring supplies the bore radius and the height comes from the aim point;

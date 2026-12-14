@@ -73,6 +73,7 @@ namespace Galilego.Building
             entries.Add(new CatalogEntry(PartKind.Floor, null));
             entries.Add(new CatalogEntry(PartKind.HullCap, null));
             entries.Add(new CatalogEntry(PartKind.Chair, null));
+            entries.Add(new CatalogEntry(PartKind.Ladder, null));
             entries.Add(new CatalogEntry(PartKind.Capsule, null));
             entries.Add(new CatalogEntry(PartKind.RcsBlock, null));
             return entries.ToArray();
@@ -176,6 +177,12 @@ namespace Galilego.Building
         private int dragFromHotbar = -1;
         private Vector2 dragOrigin;
         private bool dragMoved;
+
+        // Middle mouse: a short click picks the aimed part, a held drag rotates the
+        // part in hand (the builder owns the rotation state). Pick on release.
+        private const float MiddlePickTravelLimit = 0.8f;
+        private bool middlePickPending;
+        private float middlePickTravel;
 
         private int holdId = -1;
         private float holdNextTime;
@@ -359,13 +366,38 @@ namespace Galilego.Building
             TickPreview();
             TickBlueprints();
 
-            // Middle mouse — take the part under the reticle into a hotbar slot
-            // (the eyedropper: matching an existing diameter no longer means
-            // hand-editing numbers). The window owns the cursor, so it is
-            // disabled there.
-            if (!open && !Builder.UiOpen && PlayerInput.MouseMiddleDown())
+            // Middle mouse — HOLD + ←/→ rotates the part in hand (SpacecraftBuilder
+            // UpdateRotateDrag). A short click without a drag still takes the part
+            // under the reticle into a hotbar slot (the eyedropper); the pick is
+            // therefore resolved on the release, not on the press.
+            if (!open && !Builder.UiOpen)
             {
-                PickAimedPart();
+                if (PlayerInput.MouseMiddleDown())
+                {
+                    middlePickPending = true;
+                    middlePickTravel = 0f;
+                }
+
+                if (middlePickPending)
+                {
+                    if (PlayerInput.MouseMiddleHeld())
+                    {
+                        middlePickTravel += PlayerInput.MouseDelta().magnitude;
+                    }
+                    else
+                    {
+                        if (middlePickTravel < MiddlePickTravelLimit && !Builder.RotateDragActive)
+                        {
+                            PickAimedPart();
+                        }
+
+                        middlePickPending = false;
+                    }
+                }
+            }
+            else if (middlePickPending && !PlayerInput.MouseMiddleHeld())
+            {
+                middlePickPending = false;
             }
 
             // B — the blueprint hangar. A sibling modal of the inventory: opening
@@ -987,7 +1019,7 @@ namespace Galilego.Building
             bool chair = kind == PartKind.Chair;
             bool hasSize = kind != PartKind.Engine && kind != PartKind.Shelf
                 && kind != PartKind.Floor && kind != PartKind.HullCap
-                && kind != PartKind.Chair && !rcs && !hullRing;
+                && kind != PartKind.Chair && kind != PartKind.Ladder && !rcs && !hullRing;
             int editors = tank ? (slot.Preset.Form == TankForm.Cone ? 3 : 2) : (hullRing ? 2 : 1);
             float bodyH = hasSize || rcs || hullRing
                 ? (tank ? ShapeRowHeight + LoadRowHeight(PropellantLoads.All.Count) : 0f)
@@ -1060,7 +1092,7 @@ namespace Galilego.Building
                 // Diameter and height are part parameters off-ring: the node only
                 // gives the ring its position and axis. On another ring the
                 // diameter is the host's and locked — a hull stack stays one
-                // tube. Height is the default for a plain click; the aim drag
+                // tube. Height is the default for a plain click; the LEFT drag
                 // overrides it at placement. Empty-hand RMB on the placed ring
                 // seals/unseals.
                 bool diameterLocked = RingDiameterLocked(slot);
@@ -1093,14 +1125,14 @@ namespace Galilego.Building
             {
                 AddRow(px, ref py, pw, "Установка", "внутренняя стенка кольца");
                 AddRow(px, ref py, pw, "Дуга", PartCatalog.ShelfDefaultArc.ToString("F1") + " м по умолчанию");
-                AddRow(px, ref py, pw, "Глубина", PartCatalog.ShelfDefaultDepth.ToString("F1") + " м · ПКМ в кольце");
+                AddRow(px, ref py, pw, "Глубина", PartCatalog.ShelfDefaultDepth.ToString("F1") + " м · ЛКМ в кольце");
             }
             else if (floor)
             {
                 AddRow(px, ref py, pw, "Установка", "внутри кольца, любой уровень");
                 AddRow(px, ref py, pw, "Лаз", "Ø " + (PartCatalog.FloorDefaultHole * 2f).ToString("F1")
                     + " м по умолчанию");
-                AddRow(px, ref py, pw, "ПКМ в кольце", "←/→ где лаз · ↑/↓ размер");
+                AddRow(px, ref py, pw, "ЛКМ в кольце", "←/→ поворот 90° · ↑/↓ размер");
             }
             else if (hullCap)
             {
@@ -1409,6 +1441,11 @@ namespace Galilego.Building
                     + (chair != null ? chair.Depth.ToString("F2") : "0,84") + " м  ·  H "
                     + m.Height.ToString("F2") + " м";
             }
+            else if (preset.Kind == PartKind.Ladder)
+            {
+                dims = "ширина " + (2f * Galilego.Spacecraft.LadderMesh.HalfWidth).ToString("F1")
+                    + " м  ·  длина по протяжке";
+            }
 
             string name = PartCatalog.DisplayName(preset.Kind, EngineSpecFor(preset));
             if (preset.Kind == PartKind.FuelTank && IsCone(m))
@@ -1541,10 +1578,12 @@ namespace Galilego.Building
 
             string status;
             Color statusColor;
-            if (kind == PartKind.Shelf || kind == PartKind.Floor || kind == PartKind.Chair)
+            if (kind == PartKind.Shelf || kind == PartKind.Floor || kind == PartKind.Chair
+                || kind == PartKind.Ladder)
             {
                 string label = kind == PartKind.Floor ? "ПОЛ"
-                    : kind == PartKind.Chair ? "КРЕСЛО" : "ПОЛКА";
+                    : kind == PartKind.Chair ? "КРЕСЛО"
+                        : kind == PartKind.Ladder ? "ЛЕСТНИЦА" : "ПОЛКА";
                 status = aim.Valid
                     ? "● " + label + " · " + (aim.TargetName ?? "стенка кольца")
                     : "● НЕЛЬЗЯ · " + aim.Reason;
@@ -1575,6 +1614,16 @@ namespace Galilego.Building
             SetColor(statusColor);
             GUI.Label(new Rect(x, rect.y + 34f, textW, 22f), status, hudBody);
 
+            if (kind == PartKind.Floor)
+            {
+                // The floor has no stack sizes: its two live numbers are the hatch
+                // diameter and where the hatch sits on the quarter-turn ring.
+                SetColor(new Color(0.62f, 0.65f, 0.70f, 1f));
+                GUI.Label(new Rect(x, rect.y + 58f, textW, 20f),
+                    "лаз Ø " + aim.FloorHole.ToString("F2") + " м  ·  по кругу "
+                        + Mathf.RoundToInt(aim.FloorAngleDeg) + "°", hudSub);
+            }
+
             if (aim.Connected)
             {
                 float diff = Mathf.Abs(aim.Diameter - aim.NodeDiameter);
@@ -1598,9 +1647,12 @@ namespace Galilego.Building
                 GUI.Label(new Rect(x, rect.y + 58f, textW, 20f), sizes, hudSub);
             }
 
+            bool leftShapes = SpacecraftBuilder.HasLeftSizeDrag(kind);
             SetColor(new Color(0.62f, 0.65f, 0.70f, 1f));
             GUI.Label(new Rect(x, rect.y + 84f, textW, 18f),
-                "ПКМ — поставить   ·   Alt+ПКМ — удалить   ·   СКМ — взять деталь", hudSub);
+                "ПКМ — поставить   ·   "
+                    + (leftShapes ? "ЛКМ — форма   ·   " : string.Empty)
+                    + "СКМ — поворот   ·   Alt+ПКМ — удалить", hudSub);
             SetColor(Color.white);
         }
 
@@ -1662,13 +1714,15 @@ namespace Galilego.Building
         private static readonly HintGroup[] HintGroups =
         {
             new HintGroup("СБОРКА",
-                new HintRow("Поставить / соединить", new[] { "ПКМ" }),
+                new HintRow("Поставить", new[] { "ПКМ" }),
+                new HintRow("Форма детали в руке", new[] { "ЛКМ", "←/→", "↑/↓" }),
+                new HintRow("Поворот детали в руке", new[] { "СКМ", "←/→" }),
                 new HintRow("Подогнать Ø к стыку", new[] { "Shift" }),
-                new HintRow("Взять деталь под прицелом", new[] { "СКМ" }),
+                new HintRow("Взять деталь (короткий СКМ)", new[] { "СКМ" }),
                 new HintRow("Удалить по прицелу", new[] { "Alt", "ПКМ" }),
                 new HintRow("Отменить / повторить", new[] { "Ctrl+Z/Y" }),
                 new HintRow("Пустой рукой: лайнер", new[] { "ПКМ" }),
-                new HintRow("Пустой рукой: ширина стекла", new[] { "ПКМ", "←/→" })),
+                new HintRow("Пустой рукой: ширина стекла", new[] { "ЛКМ", "←/→" })),
             new HintGroup("ДЕТАЛЬ",
                 new HintRow("Размеры слота", new[] { "ПКМ" }, "слот"),
                 new HintRow("Выбор слота", new[] { "Колесо" }),
@@ -2107,7 +2161,8 @@ namespace Galilego.Building
                 case 3: return kind == PartKind.Separator || kind == PartKind.Capsule
                     || kind == PartKind.Fairing || PartCatalog.IsHullRing(kind)
                     || kind == PartKind.Shelf || kind == PartKind.Floor
-                    || kind == PartKind.HullCap || kind == PartKind.Chair;
+                    || kind == PartKind.HullCap || kind == PartKind.Chair
+                    || kind == PartKind.Ladder;
                 default: return true;
             }
         }
@@ -2554,6 +2609,12 @@ namespace Galilego.Building
                         + p.Metrics.Height.ToString("F2") + " м · кресло";
                 }
 
+                case PartKind.Ladder:
+                    return "длина " + p.Metrics.Height.ToString("F2") + " м · ступеней "
+                        + Galilego.Spacecraft.LadderMesh.RungCount(-p.Metrics.Bottom) + " · "
+                        + (p.LadderMode == 1 ? "в кольце"
+                            : (p.LadderMode == 2 ? "на кромке полки" : "снаружи"));
+
                 case PartKind.RcsBlock:
                     return "блок РСУ";
 
@@ -2659,15 +2720,53 @@ namespace Galilego.Building
             bool floor = kind == PartKind.Floor;
             bool hullCap = kind == PartKind.HullCap;
             bool chair = kind == PartKind.Chair;
+            bool ladder = kind == PartKind.Ladder;
 
             // Stats rows: an engine has mass, propellant, thrust, Isp, flow,
             // expansion ratio, joint strength. A capsule has mass, diameter,
             // height and joint strength; it has no sizes.
-            int rows = engine ? 7
-                : (kind == PartKind.FuelTank ? 7
-                    : (capsule ? 4 : (rcs ? 4 : (hullRing ? 6
-                        : (shelf ? 5 : (floor ? 6 : (hullCap ? 6 : (chair ? 6 : 3))))))));
-            int editors = engine || capsule || shelf || floor || hullCap || chair
+            int rows;
+            if (engine)
+            {
+                rows = 7;
+            }
+            else if (kind == PartKind.FuelTank)
+            {
+                rows = 7;
+            }
+            else if (capsule)
+            {
+                rows = 4;
+            }
+            else if (rcs)
+            {
+                rows = 4;
+            }
+            else if (hullRing)
+            {
+                rows = 6;
+            }
+            else if (shelf)
+            {
+                rows = 5;
+            }
+            else if (floor)
+            {
+                rows = 6;
+            }
+            else if (hullCap)
+            {
+                rows = 6;
+            }
+            else if (chair)
+            {
+                rows = 6;
+            }
+            else
+            {
+                rows = ladder ? 5 : 3;
+            }
+            int editors = engine || capsule || shelf || floor || hullCap || chair || ladder
                 ? 0
                 : (tank ? (IsCone(m) ? 3 : 2) : (hullRing ? 2 : 1));
 
@@ -2837,6 +2936,11 @@ namespace Galilego.Building
                     AddStat(x, ref y, w, "Настил", "пол M-07 или дно кольца");
                     break;
                 }
+                case PartKind.Ladder:
+                    AddStat(x, ref y, w, "Установка", "кольцо · бак · отделитель");
+                    AddStat(x, ref y, w, "Ступени", "через ~0,3 м, ровно");
+                    AddStat(x, ref y, w, "Ширина", "0,5 м между рейками");
+                    break;
             }
 
             AddStat(x, ref y, w, "Прочность стыка", (m.JointStrengthNewtons / 1e6).ToString("F1") + " МН");
@@ -2851,12 +2955,13 @@ namespace Galilego.Building
 
             if (kind == PartKind.Engine || kind == PartKind.Capsule
                 || kind == PartKind.Shelf || kind == PartKind.Floor
-                || kind == PartKind.HullCap || kind == PartKind.Chair)
+                || kind == PartKind.HullCap || kind == PartKind.Chair
+                || kind == PartKind.Ladder)
             {
                 // An engine has no sizes: the model is chosen by the inventory
                 // card (each engine has its own card). Capsule sizes are fixed
                 // by the Orion model. The shelf and floor take the host ring's
-                // bore and are sized live during the RMB installation drag. The
+                // bore and are sized live by the left-button shape drag. The
                 // lid takes the host ring's diameter and has no size of its own.
                 return;
             }
@@ -3225,50 +3330,63 @@ namespace Galilego.Building
                 case PartKind.Engine:
                     return "Жидкостный ракетный двигатель. Тяга и удельный импульс заданы моделью; у каждой модели своя карточка в каталоге."
                         + (engine != null && engine.VacuumOnly ? " Рассчитан на работу в вакууме." : string.Empty)
-                        + "\n<b>Размеры двигателя не настраиваются.</b>";
+                        + "\n<b>Размеры двигателя не настраиваются. С зажатой СКМ ←/→ — поворот вокруг оси шагом 15°.</b>";
                 case PartKind.FuelTank:
                     return "Топливный бак: цилиндр или конус-переходник между ступенями разного диаметра. Длина, диаметр и состав топлива настраиваются."
+                        + "\n<b>С зажатой ЛКМ: ←/→ — диаметр, ↑/↓ — длина, шаг 0,1 м. Отпустите — размер остаётся, ПКМ — поставить.</b>"
+                        + "\n<b>С зажатой СКМ ←/→ — поворот вокруг оси шагом 15° (короткий СКМ — взять деталь под прицелом).</b>"
                         + "\n<b>Масса бака зависит от наполнения.</b>";
                 case PartKind.Separator:
                     return "Отделитель ступеней. Самое слабое место стыка: при разделении рвётся первым."
-                        + "\n<b>Диаметр отделителя настраивается.</b>";
+                        + "\n<b>Диаметр отделителя настраивается: с зажатой ЛКМ ←/→ — диаметр, шаг 0,1 м; отпустите и ПКМ — поставить.</b>"
+                        + "\n<b>С зажатой СКМ ←/→ — поворот вокруг оси шагом 15°.</b>";
                 case PartKind.Fairing:
                     return "Плита-основание процедурного обтекателя. После установки ПКМ строит оболочку сегментами: высота и радиус — по прицелу. Замыкается на нижнем крае детали выше или носовым конусом."
                         + "\n<b>Долек: X / Z. Завершить: F. Alt+ПКМ — убрать секцию. Сбросить в полёте: B.</b>"
                         + "\nГотовый обтекатель снова редактируется: прицельтесь в него и нажмите ПКМ (деталь в руке не нужна).";
                 case PartKind.HullRing:
                     return "Кольцо корпуса M-05: двойная стенка 128 мм — 16 мм обшивка, 96 мм пустая полость под трубы и провода, 16 мм лайнер. На кольце диаметр берётся у кольца, к которому крепится, и заблокирован; высота — ваша. Вне кольца диаметр задаёте вы."
-                        + "\n<b>ПКМ с зажатием: ←/→ — диаметр (на кольце заблокирован), ↑/↓ — высота, шаг 0,25 м; отпустите — поставить.</b> Кольцо ставится открытым."
+                        + "\n<b>ЛКМ с зажатием: ←/→ — диаметр (на кольце заблокирован), ↑/↓ — высота, шаг 0,1 м. Отпустите — размер остаётся, ПКМ — поставить.</b> Кольцо ставится открытым."
                         + "\n<b>Свой диаметр — только вне кольца: стрелками «Диаметр кольца» в размерах слота.</b>"
                         + "\n<b>Запаять/распаять: пустая рука (слот 8/9), прицельтесь в кольцо и нажмите ПКМ.</b>"
+                        + "\n<b>С зажатой СКМ ←/→ — поворот кольца вокруг оси шагом 15°.</b>"
                         + "\n<b>Снаружи: зелёная полоса — полость открыта, янтарная — запаяно.</b>";
                 case PartKind.HullRingWindow:
                     return "Остеклённое кольцо корпуса M-05W: тот же сегмент, что и M-05, но в наружной обшивке прорезаны два окна (по умолчанию 2 × 54°), закрытые 10-мм стеклом. На кольце диаметр берётся у кольца, к которому крепится, и заблокирован; высота — ваша. Вне кольца диаметр задаёте вы."
-                        + "\n<b>ПКМ с зажатием: ←/→ — диаметр (на кольце заблокирован), ↑/↓ — высота, шаг 0,25 м; отпустите — поставить.</b> Кольцо ставится распаянным."
+                        + "\n<b>ЛКМ с зажатием: ←/→ — диаметр (на кольце заблокирован), ↑/↓ — высота, шаг 0,1 м. Отпустите — размер остаётся, ПКМ — поставить.</b> Кольцо ставится распаянным."
                         + "\n<b>Свой диаметр — только вне кольца: стрелками «Диаметр кольца» в размерах слота.</b>"
-                        + "\n<b>Ширина остекления: пустая рука, прицел в стекло, ПКМ + ←/→ — от 10 до 90 % шагом 10 %.</b>"
+                        + "\n<b>Ширина остекления: пустая рука, прицел в стекло, ЛКМ + ←/→ — от 10 до 90 % шагом 10 %.</b>"
                         + "\n<b>Запаять/распаять: пустая рука, прицельтесь в кольцо и нажмите ПКМ — лайнер ставится только на металлические секторы. Остекление при этом остаётся на месте.</b>"
+                        + "\n<b>С зажатой СКМ ←/→ — поворот кольца вокруг оси шагом 15°: окна едут по кругу.</b>"
                         + "\n<b>Стекло всегда в окнах: запайка его не закрывает.</b>";
                 case PartKind.Capsule:
                     return "Экипажный модуль Orion. Габариты и масса определяются моделью."
-                        + "\n<b>Размеры фиксированные.</b>";
+                        + "\n<b>Размеры фиксированные. С зажатой СКМ ←/→ — поворот вокруг оси шагом 15°.</b>";
                 case PartKind.Shelf:
                     return "Полка M-06: процедурная дуга на внутренней стенке кольца корпуса. Ставится только внутрь уже установленного кольца M-05/M-05W — прицельтесь в стенку изнутри и нажмите ПКМ."
-                        + "\n<b>Короткое нажатие — дуга 2 м, глубина 1 м. С зажатой ПКМ: ←/→ — длина дуги (до полного круга), ↑/↓ — глубина от стены; отпустите — поставить.</b>"
+                        + "\n<b>Короткое нажатие — дуга 2 м, глубина 1 м. С зажатой ЛКМ: ←/→ — длина дуги (до полного круга), ↑/↓ — глубина от стены; отпустите — размер остаётся, ПКМ — поставить.</b>"
+                        + "\n<b>С зажатой СКМ ←/→ — поворот полки по кругу кольца шагом 15°.</b>"
                         + "\n<b>Глубина ограничена так, чтобы в центре осталась дыра не меньше Ø 1 м. Кольцо снимается вместе с полками.</b>";
                 case PartKind.Floor:
                     return "Пол M-07: круглый настил на весь обвод кольца корпуса, с одним лазом у стены. Лаз — «замочная скважина»: прямой паз от стены переходит в круглую голову, поэтому у стены край прямой."
-                        + "\n<b>Короткое нажатие — лаз Ø 0,72 м. С зажатой ПКМ: ←/→ — где будет лаз (поворот по кругу), ↑/↓ — размер лаза; отпустите — поставить.</b>"
+                        + "\n<b>С зажатой ЛКМ: ↑/↓ — размер лаза. С зажатой СКМ: ←/→ — поворот лаза по кругу шагом 90°. Отпустите — форма остаётся, ПКМ — поставить. Без настройки — лаз Ø 0,72 м.</b>"
                         + "\n<b>Пол ставится на любой уровень внутри кольца и снимается вместе с ним. На одном уровне не могут стоять пол и полка.</b>";
                 case PartKind.HullCap:
                     return "Крышка M-08: алюминиевая плита с болтами по кругу, утопленным полем и стальным люком с ручкой; снизу — потолочный лайнер с рёбрами. Универсальная: ставится на верхнюю деталь стопки — кольцо, бак, разделитель — и берёт её диаметр."
                         + "\n<b>Прицельтесь в верхнюю деталь — подсветится гнездо; ПКМ — поставить. На кольце крышка берёт диаметр кольца, на другой детали — диаметр её верха; своего размера у крышки нет.</b>"
+                        + "\n<b>С зажатой СКМ ←/→ — поворот крышки вокруг оси шагом 15°.</b>"
                         + "\n<b>Без крышки M-08 при запуске на свободный торец кольца сама встаёт тонкая автоматическая заглушка; с крышкой она не нужна.</b>"
                         + "\n<b>Крышка — обычная деталь: масса входит в ΔV, чертёж и история её хранят. Снятие нижней детали снимает и крышку.</b>";
                 case PartKind.Chair:
                     return "Кресло оператора M-09: интерьерная деталь кольца корпуса. Стоит на настиле — пол M-07 или дно кольца — спиной к стене и лицом к оси. Настоящая деталь аппарата: масса и инерция идут в расчёт, чертёж и историю."
                         + "\n<b>Прицельтесь во внутреннюю стенку кольца M-05/M-05W и нажмите ПКМ. Кресло встаёт на самый верхний пол этого кольца не выше прицела; если пола нет — на дно кольца.</b>"
+                        + "\n<b>С зажатой СКМ ←/→ — поворот кресла: у стенки — по кольцу, на настиле — вокруг своей оси, шаг 15°.</b>"
                         + "\n<b>Нужно кольцо Ø не меньше 2,0 м и выше кресла (1,40 м) — на коротком кольце места нет. Снятие кольца снимает и кресло.</b>";
+                case PartKind.Ladder:
+                    return "Лестница M-10: рейки и ступени из алюминиевой трубы, кронштейны на болтах. Ставится на обшивку кольца, бака или отделителя снаружи, на стенку кольца изнутри или вешается на кромку дыры полки M-06."
+                        + "\n<b>ПКМ на стенке — верх лестницы (этаж, на который она выходит). Не отпуская ПКМ, ведите прицел вниз до пола; отпустите — поставить.</b>"
+                        + "\n<b>У пола M-07 лестница сама поворачивается к лазу. Вниз её можно тянуть через несколько деталей одного радиуса (кольцо → отделитель → бак); двигатели, конусы, капсулу и обтекатель она не пересекает.</b>"
+                        + "\n<b>С зажатой СКМ ←/→ — поворот лестницы по кругу вокруг оси детали шагом 15°.</b>";
                 default:
                     return "Блок системы ориентации (РСУ) с пятью соплами. Ставится радиально по кольцу вокруг бака."
                         + "\n<b>Блоков в кольце: клавиши X / Z.</b>";
@@ -3896,6 +4014,7 @@ namespace Galilego.Building
                 case PartKind.Floor: return "Пол корпуса M-07 · круглый лаз";
                 case PartKind.HullCap: return "Крышка корпуса M-08 · на верхнюю деталь";
                 case PartKind.Chair: return "Кресло оператора M-09 · интерьер";
+                case PartKind.Ladder: return "Лестница M-10 · на стенку или кромку полки";
                 default: return "Разделение ступеней";
             }
         }

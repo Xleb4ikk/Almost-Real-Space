@@ -67,20 +67,22 @@ public static class DragLookProbe
             sb.Append(" freeTurn=").Append(freeTurn.ToString("F3"));
             sb.Append(" afterRelease=").Append(FirstPersonCamera.LookHeld);
 
-            // 3. Builder plumbing: the hold follows the drag state exactly.
+            // 3. Builder plumbing: the hold follows the drag state EXACTLY, and
+            //    only while the left button is down (the release must give the
+            //    view back even though the shape stays).
             if (builder != null)
             {
-                Type stateType = typeof(SpacecraftBuilder).GetNestedType("ShelfAimState", BindingFlags.NonPublic);
-                FieldInfo aimField = typeof(SpacecraftBuilder).GetField("shelfAim", Flags);
+                Type stateType = typeof(SpacecraftBuilder).GetNestedType("ShelfDragState", BindingFlags.NonPublic);
+                FieldInfo dragField = typeof(SpacecraftBuilder).GetField("shelfDrag", Flags);
                 MethodInfo sync = typeof(SpacecraftBuilder).GetMethod("SyncDragLook", Flags);
                 object stub = stateType != null ? Activator.CreateInstance(stateType, true) : null;
-                if (aimField != null && stub != null && sync != null)
+                if (dragField != null && stub != null && sync != null)
                 {
-                    object previous = aimField.GetValue(builder);
-                    aimField.SetValue(builder, stub);
+                    object previous = dragField.GetValue(builder);
+                    dragField.SetValue(builder, stub);
                     sync.Invoke(builder, null);
-                    sb.Append(" dragHeld=").Append(FirstPersonCamera.LookHeld);
-                    aimField.SetValue(builder, previous);
+                    sb.Append(" stubDragHeld=").Append(FirstPersonCamera.LookHeld);
+                    dragField.SetValue(builder, previous);
                     sync.Invoke(builder, null);
                     sb.Append(" dragReleased=").Append(!FirstPersonCamera.LookHeld);
                 }
@@ -166,74 +168,60 @@ public static class DragLookProbe
     }
 
     /// <summary>
-    /// The real gesture: start the shelf drag through the builder, hold the right
-    /// mouse button for a few frames and check that the view stays frozen for the
-    /// whole drag, then that releasing the button commits and unfreezes it.
+    /// The builder side of the gesture (the real button cannot be injected while
+    /// the Editor window is unfocused — the Input System resets the devices):
+    /// the LEFT press starts the drag, the release closes it, keeps the shape and
+    /// places nothing, and the view hold follows the button. The full install
+    /// path is in BuildShapeProbe.
     /// </summary>
-    public static async Task<string> RunGesture()
+    public static Task<string> RunGesture()
     {
         var sb = new System.Text.StringBuilder();
         FirstPersonCamera cam = UnityEngine.Object.FindAnyObjectByType<FirstPersonCamera>();
         SpacecraftBuilder builder = UnityEngine.Object.FindAnyObjectByType<SpacecraftBuilder>();
-        Mouse mouse = Mouse.current;
-        if (cam == null || builder == null || builder.Zone == null || mouse == null)
+        Camera camera = Camera.main;
+        if (cam == null || builder == null || builder.Zone == null || camera == null)
         {
-            return "no camera/builder/zone/mouse";
+            return Task.FromResult("no camera/builder/zone");
         }
 
+        Vector3 previousPosition = camera.transform.position;
+        Quaternion previousRotation = camera.transform.rotation;
         FirstPersonCamera.LookState saved = cam.CaptureLookState();
-        CursorLockMode previousLock = Cursor.lockState;
-        bool previousVisible = Cursor.visible;
-        Cursor.lockState = CursorLockMode.Locked;
-        Cursor.visible = false;
 
-        try
-        {
-            builder.ClearAll();
-            Vector3 basePoint = builder.Zone.VesselSpawnLocal;
-            builder.AddPart(PartKind.HullRing, PartCatalog.MeasureHullRing(1.5f, 1f, false),
-                basePoint, -1, false);
+        builder.ClearAll();
+        Vector3 siteEye = builder.Zone.RenderToSite(camera.transform.position);
+        float padTop = builder.Zone.PadTopYAt(new Vector2(siteEye.x, siteEye.z));
+        builder.AddPart(PartKind.HullRing, PartCatalog.MeasureHullRing(2.5f, 3f, false),
+            new Vector3(siteEye.x, padTop, siteEye.z), -1, false);
+        camera.transform.rotation = Quaternion.LookRotation(
+            builder.Zone.transform.TransformDirection(new Vector3(1f, 0f, 0f)),
+            builder.Zone.transform.up);
 
-            Vector3 siteEye = basePoint + new Vector3(0f, 0.5f, 0f);
-            cam.transform.position = builder.Zone.SiteToRender(siteEye);
-            cam.transform.rotation = Quaternion.LookRotation(
-                builder.Zone.transform.TransformDirection(new Vector3(1f, 0f, 0.2f).normalized),
-                builder.Zone.transform.up);
+        builder.SelectedPreset = builder.DefaultPreset(PartKind.Shelf);
+        builder.HasSelection = true;
+        Invoke(builder, "UpdateShelfPlacement");
 
-            builder.SelectedPreset = builder.DefaultPreset(PartKind.Shelf);
-            builder.HasSelection = true;
-            Invoke(builder, "UpdateShelfPlacement");
-            Invoke(builder, "BeginShelfAim");
-            Invoke(builder, "SyncDragLook");
-            sb.Append("aimStarted=").Append(Field<object>(builder, "shelfAim") != null);
-            sb.Append(" heldAtStart=").Append(FirstPersonCamera.LookHeld);
+        float arc0 = Field<float>(builder, "shelfCandidateArc");
+        Invoke(builder, "TryBeginPartDrag");
+        sb.Append("dragStarted=").Append(Field<object>(builder, "shelfDrag") != null);
+        sb.Append(" heldWithoutButton=").Append(FirstPersonCamera.LookHeld);
 
-            SetRightButton(true);
-            await Frames(1);                 // the drag runs its first real frame
-            Quaternion dragStart = cam.transform.rotation;
-            await Frames(5);                 // deltas keep coming: the view must not move
-            sb.Append(" turning=").Append(Quaternion.Angle(dragStart, cam.transform.rotation).ToString("F3"));
-            sb.Append(" stillHeld=").Append(FirstPersonCamera.LookHeld);
-            sb.Append(" dragAlive=").Append(Field<object>(builder, "shelfAim") != null);
+        FieldSet(builder, "shelfPendingArc", arc0 + 0.3f);
+        Invoke(builder, "UpdatePartDrag");          // the button is up: the release
+        sb.Append(" dragClosed=").Append(Field<object>(builder, "shelfDrag") == null);
+        sb.Append(" keptShape=")
+            .Append(Mathf.Abs(Field<float>(builder, "shelfPendingArc") - (arc0 + 0.3f)) < 1e-3f);
+        sb.Append(" placed=").Append(builder.Parts.Count == 1);
+        Invoke(builder, "SyncDragLook");
+        sb.Append(" heldAfterRelease=").Append(FirstPersonCamera.LookHeld);
 
-            SetRightButton(false);
-            await Frames(2);
-            sb.Append(" afterRelease=").Append(FirstPersonCamera.LookHeld);
-            sb.Append(" placed=").Append(builder.Parts.Count == 2);
-            sb.Append(" aimCleared=").Append(Field<object>(builder, "shelfAim") == null);
-
-            builder.ClearAll();
-            cam.RestoreLookState(saved);
-            await Frames(1);
-        }
-        finally
-        {
-            SetRightButton(false);
-            Cursor.lockState = previousLock;
-            Cursor.visible = previousVisible;
-        }
-
-        return sb.ToString();
+        builder.ClearAll();
+        builder.HasSelection = false;
+        camera.transform.position = previousPosition;
+        camera.transform.rotation = previousRotation;
+        cam.RestoreLookState(saved);
+        return Task.FromResult(sb.ToString());
     }
 
     /// <summary>Queue a full mouse state with only the right button changed.</summary>
@@ -264,5 +252,10 @@ public static class DragLookProbe
         FieldInfo field = target.GetType().GetField(name, Flags);
         object value = field != null ? field.GetValue(target) : null;
         return value is T typed ? typed : default;
+    }
+
+    private static void FieldSet(object target, string name, object value)
+    {
+        target.GetType().GetField(name, Flags)?.SetValue(target, value);
     }
 }

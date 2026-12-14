@@ -5,7 +5,7 @@ namespace Galilego.Building
     /// <summary>
     /// The build lattice: nothing in the builder lands or sizes between two
     /// cells. The player places parts in whole 0.1 m steps, and every size the
-    /// RMB drags and the size editors change is a whole number of those steps,
+    /// left-button drags and the size editors change is a whole number of those steps,
     /// so a part can always be matched to its neighbour.
     ///
     /// Two different anchors, because they answer two different questions:
