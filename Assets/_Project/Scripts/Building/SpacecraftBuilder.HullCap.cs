@@ -5,17 +5,11 @@ using UnityEngine;
 
 namespace Galilego.Building
 {
-    /// <summary>Когда закрывать верхний торец стопки колец плоской крышкой.</summary>
+    /// <summary>Когда строитель сам ставит служебную крышку на свободный верх кольца.</summary>
     public enum HullCapMode
     {
-        /// <summary>Крышек нет.</summary>
+        /// <summary>Крышек нет: игрок сам ставит M-08, если хочет закрыть кольцо.</summary>
         Off = 0,
-
-        /// <summary>
-        /// Крышка ставится при запуске (капсула «достроена») и снимается при возврате
-        /// к стройке. В режиме стройки сверху можно заходить внутрь колец.
-        /// </summary>
-        OnLaunch = 1,
 
         /// <summary>Крышка всегда есть на свободном верхнем торце, исчезает, когда сверху что-то встало.</summary>
         Always = 2,
@@ -35,12 +29,9 @@ namespace Galilego.Building
     public sealed partial class SpacecraftBuilder
     {
         [Header("Крышка капсулы из колец")]
-        [Tooltip("Когда закрывать свободный верхний торец стопки колец плоской крышкой, которая сама подбирает размер. "
-            + "OnLaunch — при запуске (в стройке можно заходить в кольца сверху); Always — всегда; Off — не ставить.")]
-        public HullCapMode HullCaps = HullCapMode.OnLaunch;
-
-        // Физика включена: капсула достроена, крышки должны стоять (режим OnLaunch).
-        private bool hullCapsClosed;
+        [Tooltip("Ставит ли строитель служебную крышку на свободный верхний торец кольца. "
+            + "Off — не ставить (игрок сам ставит M-08); Always — всегда.")]
+        public HullCapMode HullCaps = HullCapMode.Off;
 
         /// <summary>
         /// How far past the part's top radius the M-08 still snaps to its top:
@@ -52,28 +43,7 @@ namespace Galilego.Building
         // Хотя бы раз ставили крышку: только тогда есть что снимать при выключенном режиме.
         private bool hullCapsEverMounted;
 
-        private bool HullCapsWanted
-        {
-            get
-            {
-                return HullCaps == HullCapMode.Always
-                    || (HullCaps == HullCapMode.OnLaunch && hullCapsClosed);
-            }
-        }
-
-        /// <summary>Перед включением физики: капсула достроена — закрыть верхние торцы.</summary>
-        private void HullCapsForLaunch()
-        {
-            hullCapsClosed = true;
-            RefreshHullCaps();
-        }
-
-        /// <summary>Возврат к стройке: снова открыть верх (режим OnLaunch).</summary>
-        private void HullCapsAfterFlight()
-        {
-            hullCapsClosed = false;
-            RefreshHullCaps();
-        }
+        private bool HullCapsWanted => HullCaps == HullCapMode.Always;
 
         /// <summary>
         /// Привести крышки в соответствие с чертежом: поставить на кольца со свободным верхом,
@@ -134,7 +104,7 @@ namespace Galilego.Building
             float top = ring.Pivot.y + ring.Metrics.Top;
             float reach = ring.Metrics.Radius * 0.5f;
 
-            // A chair standing above the rim would be pierced by the launch lid:
+            // A chair standing above the rim would be pierced by an auto lid:
             // leave the ring open instead. The chair is a radial part, so the
             // generic "something standing on the top plane" test below skips it.
             for (int j = 0; j < parts.Count; j++)

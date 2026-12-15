@@ -41,10 +41,12 @@ The three mouse buttons do one job each (`SpacecraftBuilder.UpdatePartDrag` /
   ghost stays the blue hologram until installation. A tilted stack part placed
   in free space is placed off the node grid (its rotated footprint and lowest
   side rest on the slab/air); aiming at a free node snaps it in ANY rotation
-  (its axis aligns with the node's part, see below). M-07 hatch and
-  host-mounted furniture/RCS use the 90° step around their host axis (vertical
+  (its axis aligns with the node's part, see below). M-07 hatch, wall-bound
+  interior furniture (shelf, TV, ladder) and RCS use the 90° step around their
+  host axis; the chair turns in place about its own vertical axis because its
+  orientation is global (see **Interior furniture orientation** below). Vertical
   tilt applies to free stack parts: tank, separator, engine, capsule, hull
-  ring, hull cap, fairing base). A **short MMB click** (no drag) still picks the
+  ring, hull cap, fairing base. A **short MMB click** (no drag) still picks the
   aimed part into a hotbar slot — the pick is resolved on release so the same
   button can do both.
 
@@ -58,9 +60,24 @@ The three mouse buttons do one job each (`SpacecraftBuilder.UpdatePartDrag` /
 | engine / Orion capsule / M-08 hull cap | — | — | 90° about the axis | 90° to the side (4 positions) |
 | fairing plate | — | — | 90° about the axis | 90° to the side (4 positions) |
 | RCS ring | — | — | 90° around the tank | — |
-| chair | — | — | 90° around the ring (wall) / in place (deck) | — |
+| chair | — | — | 90° in place (global yaw — never around the ring) | — |
+| M-12 wall TV | — | — | 90° around the ring | — |
 | M-10 ladder | — | — | 90° around the aimed part's axis | — |
 | M-05W glazing (empty hand, aimed at the pane) | window share, 10 % | — | — | — |
+
+**Interior furniture orientation — wall-bound vs global.** Inside a hull ring
+only the kinds listed in `PartCatalog.InteriorOrientation` as `Wall` follow the
+wall circumference: the M-06 shelf (arc centre), M-07 floor (hatch quarter), M-10
+ladder (wall normal) and M-12 TV (bent panel) are built around the bore, so
+their frame is driven by the aimed wall angle. Everything else defaults to
+`Global`: the aimed wall spot chooses only the position, never the rotation;
+the part keeps the hand's global (site-axis) yaw and MMB turns it in place.
+`PartCatalog.InteriorYawDegrees(kind, wallAngle, globalYawDeg)` is the single
+entry point (shelf/TV/chair and `AddPart` use it) — a new interior `PartKind`
+gets `Global` for free and must be added to the `Wall` arm only when its mesh
+really follows the bore. The M-09 chair is the first `Global` part
+([Chair.md](Chair.md)): its rotated footprint is clamped inside the bore and
+tested against shelves instead of the old wall-facing tangent radius.
 
 The stack sizes use `SpacecraftBuilder.StackShape.cs`: pending tank/separator
 sizes go through `MetricsForInHand()` so the ghost, the placement test and the
@@ -83,9 +100,10 @@ recreates the runtime ghost paint if a script reload during Play dropped it, and
 `PartVisual.SetMaterial` verifies the renderer still carries the paint before
 skipping a repaint (a procedural ghost rebuilds itself in `OnEnable` and
 rewrites natural materials when reactivated after a slot switch), so the ghost
-stays blue until installed. shelf/chair/RCS shift their host angle by
+stays blue until installed. shelf/TV/RCS shift their host angle by
 the yaw offset (their ghost pose follows the animated visual yaw, their stored
-angle/pose stays strict). **Snapping works in any rotation**: every part's free
+angle/pose stays strict); the chair keeps its placement angle and turns only
+its global yaw. **Snapping works in any rotation**: every part's free
 top/bottom nodes follow its own rotation (`BuildMath.NodePoint`), and
 `TryFindSnap` / `TryFindProximitySnap` take the ghost pose and return the
 aligned pose (`BuildMath.SnapHit.Rotation` from `SnapRotationAligned`): the
@@ -99,7 +117,7 @@ join seamlessly into one horizontal tube (`RefreshHullRingJoins`). A tilted
 rotation still uses the rotated bounds (`RotatedLocalMinY/MaxY`,
 `RotatedFootprintInside`), overlap tests with a tilted part use OBB SAT
 (`BuildMath.OverlapsAny`), the vessel bottom and HUD height use the rotated
-bounds, a tilted hull ring does not take a launch lid, and the launch weld only
+bounds, a tilted hull ring does not take an auto lid, and the launch weld only
 pulls upright stacks. The base quarter of the M-07 hatch is
 locked for the rotation drag and snapped half-up (never `Mathf.Round`: banker's
 rounding at 45° skipped every other quarter); the step threshold has hysteresis.

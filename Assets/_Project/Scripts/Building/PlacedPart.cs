@@ -47,16 +47,17 @@ namespace Galilego.Building
         /// M-08 hull cap: a flat bolted lid that closes the free top end of a
         /// stack. A universal stack part (the part below is the parent); on a
         /// hull ring it takes the ring's diameter, on any other top its top
-        /// radius. Without a placed cap the builder mounts a thin launch-only
-        /// lid itself (HullCapMode).
+        /// radius. Nothing closes the ring automatically at launch: the player
+        /// installs the cap themselves.
         /// </summary>
         HullCap = 10,
 
         /// <summary>
         /// M-09 operator chair: interior furniture standing on the deck of a hull
-        /// ring, back to the wall and facing the ring axis. It is the imported
-        /// Operator_Chair model (1 unit = 1 m, pivot on the floor under the
-        /// pedestal), not a stack node.
+        /// ring with a global (site-axis) yaw — its facing does not depend on
+        /// where around the ring it stands. It is the imported Operator_Chair
+        /// model (1 unit = 1 m, pivot on the floor under the pedestal), not a
+        /// stack node.
         /// </summary>
         Chair = 11,
 

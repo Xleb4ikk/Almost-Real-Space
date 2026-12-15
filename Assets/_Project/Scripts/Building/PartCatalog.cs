@@ -107,18 +107,10 @@ namespace Galilego.Building
             get
             {
                 ChairTemplate chair = Chair;
-                // The chair top must clear the ring rim / launch lid; 4 cm is the
+                // The chair top must clear the ring rim / an auto lid; 4 cm is the
                 // physical clearance (the old 8 cm made a 1.47 m deck fail by 1 cm).
                 return (chair != null ? chair.Metrics.Height : ChairFallbackHeight) + 0.04f;
             }
-        }
-
-        /// <summary>Radial distance from the ring axis to the chair pivot, m.</summary>
-        public static float ChairTangentRadius(float innerRadius)
-        {
-            ChairTemplate chair = Chair;
-            float rear = chair != null ? chair.RearReach : ChairFallbackRadius;
-            return Mathf.Max(0f, innerRadius - rear - ChairWallGap);
         }
 
         /// <summary>Clamp the hatch radius for a given bore, m.</summary>
@@ -388,6 +380,67 @@ namespace Galilego.Building
         public static bool IsHullRing(PartKind kind)
         {
             return kind == PartKind.HullRing || kind == PartKind.HullRingWindow;
+        }
+
+        /// <summary>
+        /// How a part mounted inside a hull ring takes its orientation.
+        /// </summary>
+        public enum InteriorOrientationMode
+        {
+            /// <summary>
+            /// Global (site-axis) orientation: the aimed wall spot chooses only
+            /// the position, never the facing; the player's MMB yaw turns the
+            /// part about its own vertical axis. Default for new interior parts.
+            /// </summary>
+            Global = 0,
+
+            /// <summary>
+            /// Wall-relative orientation: the aimed wall angle/circumference sets
+            /// the part frame, because the part is built around the bore (the arc
+            /// shelf, the floor hatch, the ladder and the curved wall TV).
+            /// </summary>
+            Wall = 1,
+        }
+
+        /// <summary>
+        /// Orientation policy for a part inside a hull ring. Only the parts
+        /// explicitly listed here follow the wall circle; everything else — the
+        /// M-09 chair and future interior furniture — keeps a global orientation
+        /// and must not rotate just because it stands elsewhere around the ring.
+        /// Add a kind to the Wall arm only when its mesh really bends around the bore.
+        /// </summary>
+        public static InteriorOrientationMode InteriorOrientation(PartKind kind)
+        {
+            switch (kind)
+            {
+                case PartKind.Shelf:
+                case PartKind.Floor:
+                case PartKind.Ladder:
+                case PartKind.Tv:
+                    return InteriorOrientationMode.Wall;
+                default:
+                    return InteriorOrientationMode.Global;
+            }
+        }
+
+        /// <summary>True for the interior kinds whose frame follows the ring wall.</summary>
+        public static bool FollowsRingWall(PartKind kind)
+        {
+            return InteriorOrientation(kind) == InteriorOrientationMode.Wall;
+        }
+
+        /// <summary>
+        /// Strict yaw (degrees, site frame) of an interior part: Wall kinds turn
+        /// with <paramref name="wallAngle"/> (radians around the host ring axis,
+        /// the same convention as ShelfAngle/FloorAngle), Global kinds ignore it
+        /// and keep the hand's global yaw. <paramref name="globalYawDeg"/> is the
+        /// MMB yaw added on top.
+        /// </summary>
+        public static float InteriorYawDegrees(PartKind kind, float wallAngle, float globalYawDeg)
+        {
+            return FollowsRingWall(kind)
+                ? (-wallAngle * Mathf.Rad2Deg) + globalYawDeg
+                : globalYawDeg;
         }
 
         /// <summary>

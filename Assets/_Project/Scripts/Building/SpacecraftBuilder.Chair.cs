@@ -7,17 +7,23 @@ namespace Galilego.Building
     /// M-09 OPERATOR CHAIR placement (a part of SpacecraftBuilder).
     ///
     /// The chair is interior furniture, not a stack node: it stands on the deck
-    /// inside an already placed hull ring, with its back to the wall and facing
-    /// the ring axis. The player takes the chair into the hotbar, aims at the
-    /// INNER wall of the ring and presses RMB:
-    ///   * the deck is the highest M-07 floor plate of that ring at or below the
-    ///     aim, otherwise the ring's own bottom (the top of the part below);
-    ///   * the chair is turned to face the axis — its pedestal sits ChairWallGap
-    ///     off the wall, so the leaning backrest does not cut into the liner.
+    /// inside an already placed hull ring. The player takes the chair into the
+    /// hotbar, aims at the INNER wall of the ring or at the deck and presses RMB:
+    ///   * the deck is the highest M-07 floor plate (or a supporting M-06 shelf)
+    ///     of that ring at or below the aim, otherwise the ring's own bottom;
+    ///   * the chair keeps a GLOBAL (site-axis) orientation: the aimed wall spot
+    ///     chooses where it stands, never where it faces. Its footprint is clamped
+    ///     so the whole rotated chair stays ChairWallGap inside the bore;
+    ///   * the middle-button yaw turns the chair about its own vertical axis in
+    ///     90° steps — it never slides around the ring with the wall angle.
+    ///
+    /// Only the wall-bound interior parts (Shelf, Floor, Ladder, Tv) follow the
+    /// wall circle (PartCatalog.InteriorOrientation); the chair is the first
+    /// Global kind, and future interior furniture defaults to the same rule.
     ///
     /// The chair is a real part of the vessel: mass and inertia come from the
     /// measured model, the visual carries one box collider, and blueprints,
-    /// history and undo keep its position and facing.
+    /// history and undo keep its position and global facing.
     /// </summary>
     public sealed partial class SpacecraftBuilder
     {
@@ -32,29 +38,32 @@ namespace Galilego.Building
         private float chairCandidateYaw;
         private bool chairCandidateValid;
 
+        // Scratch buffer for the chair's four rotated footprint corners (x, z
+        // relative to the pivot). Reused every frame; never held across calls.
+        private readonly Vector2[] chairFootprintCorners = new Vector2[4];
+
         /// <summary>A chair deck under the reticle: the part and the placement point on it.</summary>
         private readonly struct ChairDeckHit
         {
             public readonly int RingIndex;
             public readonly Vector3 Pivot;
             public readonly float Deck;
-            public readonly float Yaw;
             public readonly bool FromShelf;
 
-            public ChairDeckHit(int ringIndex, Vector3 pivot, float deck, float yaw, bool fromShelf)
+            public ChairDeckHit(int ringIndex, Vector3 pivot, float deck, bool fromShelf)
             {
                 RingIndex = ringIndex;
                 Pivot = pivot;
                 Deck = deck;
-                Yaw = yaw;
                 FromShelf = fromShelf;
             }
         }
 
         /// <summary>
         /// The chair in hand: aim at a floor/shelf top and the chair stands where
-        /// the reticle points, facing the player; aiming at the inner wall of a
-        /// ring puts it back to that wall, facing the axis.
+        /// the reticle points, or aim at the inner wall of a ring and it stands
+        /// next to that wall. In both cases it keeps the global hand yaw; MMB
+        /// yaw spins it in place instead of dragging it around the ring.
         /// </summary>
         private void UpdateChairPlacement()
         {
@@ -74,8 +83,9 @@ namespace Galilego.Building
             HideFairingSectionGhost();
             feedback.Hide();
 
+            float yawDeg = PartCatalog.InteriorYawDegrees(PartKind.Chair, 0f, rotatePendingDeg);
             bool wallMount = TryFindShelfMount(out ShelfMount mount);
-            bool deckHit = TryFindChairDeckHit(out ChairDeckHit hit);
+            bool deckHit = TryFindChairDeckHit(yawDeg, out ChairDeckHit hit);
             if (!wallMount && !deckHit)
             {
                 aim.Visible = true;
@@ -88,7 +98,6 @@ namespace Galilego.Building
             PlacedPart ring;
             int ringIndex;
             float inner;
-            float angle;
             float deck;
             float yaw;
             Vector3 pivot;
@@ -98,44 +107,42 @@ namespace Galilego.Building
             if (deckHit)
             {
                 // The reticle is on a floor/shelf top: the chair stands exactly
-                // there and faces the player. The hit is already clamped so the
-                // leaning backrest stays inside the bore.
+                // there (pulled in only as far as its rotated footprint needs to
+                // clear the bore) with the global hand yaw.
                 ringIndex = hit.RingIndex;
                 ring = parts[ringIndex];
                 inner = Mathf.Max(0.05f,
                     ring.Metrics.Radius - PartCatalog.HullRingWallThickness(ring.Kind));
                 deck = hit.Deck;
                 pivot = hit.Pivot;
-                float dx = pivot.x - ring.Pivot.x;
-                float dz = pivot.z - ring.Pivot.z;
-                angle = Mathf.Abs(dx) + Mathf.Abs(dz) > 1e-4f ? Mathf.Atan2(dz, dx) : 0f;
-                // Middle-button rotation spins the chair in place on the deck.
-                yaw = hit.Yaw + rotatePendingDeg;
-                visualYaw = hit.Yaw + rotateVisualYawDeg;
+                yaw = yawDeg;
+                visualYaw = PartCatalog.InteriorYawDegrees(PartKind.Chair, 0f, rotateVisualYawDeg);
                 visualPivot = pivot;
                 target = hit.FromShelf ? "Полка M-06" : "Пол M-07";
             }
             else
             {
-                // The reticle is on the ring wall: back to the wall, facing the axis.
+                // The reticle is on the ring wall: stand near that wall spot, but
+                // keep the chair's global orientation. MMB yaw changes only the
+                // facing; the aimed wall angle stays fixed.
                 ringIndex = mount.RingIndex;
                 ring = parts[ringIndex];
                 inner = mount.InnerRadius;
-                // Middle-button rotation moves the wall-mounted chair around the ring.
-                angle = mount.Angle - (rotatePendingDeg * Mathf.Deg2Rad);
-                deck = ChairDeckY(ring, mount.Pivot.y, angle);
-                float rho = Mathf.Max(0f, PartCatalog.ChairTangentRadius(inner));
-                pivot = new Vector3(
+                float angle = mount.Angle;
+                float rho = ChairWallPivotRadius(inner, angle, yawDeg);
+                Vector3 planPivot = new Vector3(
                     ring.Pivot.x + (Mathf.Cos(angle) * rho),
-                    deck,
+                    0f,
                     ring.Pivot.z + (Mathf.Sin(angle) * rho));
-                yaw = ChairYawFacingAxis(angle);
-                float visualAngle = mount.Angle - (rotateVisualYawDeg * Mathf.Deg2Rad);
-                visualYaw = ChairYawFacingAxis(visualAngle);
+                deck = ChairDeckY(ring, mount.Pivot.y, planPivot, yawDeg, inner);
+                pivot = new Vector3(planPivot.x, deck, planPivot.z);
+                yaw = yawDeg;
+                visualYaw = PartCatalog.InteriorYawDegrees(PartKind.Chair, angle, rotateVisualYawDeg);
+                float visualRho = ChairWallPivotRadius(inner, angle, visualYaw);
                 visualPivot = new Vector3(
-                    ring.Pivot.x + (Mathf.Cos(visualAngle) * rho),
-                    ChairDeckY(ring, mount.Pivot.y, visualAngle),
-                    ring.Pivot.z + (Mathf.Sin(visualAngle) * rho));
+                    ring.Pivot.x + (Mathf.Cos(angle) * visualRho),
+                    deck,
+                    ring.Pivot.z + (Mathf.Sin(angle) * visualRho));
                 target = ring.Kind == PartKind.HullRingWindow ? "Кольцо M-05W" : "Кольцо M-05";
             }
 
@@ -159,7 +166,7 @@ namespace Galilego.Building
                     + " м, креслу нужно " + PartCatalog.ChairMinRingHeight.ToString("F2")
                     + " м — уберите крышку или опустите пол";
             }
-            else if (!ChairSpotFree(ring, pivot, deck, angle, inner))
+            else if (!ChairSpotFree(ring, pivot, deck, yaw))
             {
                 reason = "место занято: кресло, пол или полка";
             }
@@ -196,11 +203,12 @@ namespace Galilego.Building
 
         /// <summary>
         /// The nearest M-07 floor or M-06 shelf TOP under the reticle, if its
-        /// parent is a hull ring. The chair's base is kept on the deck and its
-        /// backrest inside the bore (the pivot is pulled in from the wall by the
-        /// rear reach); the chair faces the player.
+        /// parent is a hull ring. The chair's base stays on the deck and the whole
+        /// rotated footprint inside the bore (the pivot is pulled in from the aim
+        /// by the footprint's own reach along that direction). The chair keeps the
+        /// global hand yaw — it does not turn to face the player or the wall.
         /// </summary>
-        private bool TryFindChairDeckHit(out ChairDeckHit hit)
+        private bool TryFindChairDeckHit(float yawDeg, out ChairDeckHit hit)
         {
             hit = default;
             Camera camera = Camera.main;
@@ -214,7 +222,7 @@ namespace Galilego.Building
 
             int bestRing = -1;
             float bestT = BuildMath.SnapReach;
-            Vector3 bestPoint = default;
+            Vector3 bestPivot = default;
             float bestDeck = 0f;
             bool bestShelf = false;
             for (int i = 0; i < parts.Count; i++)
@@ -256,23 +264,32 @@ namespace Galilego.Building
                 PlacedPart ring = parts[p.ParentIndex];
                 float inner = Mathf.Max(0.05f,
                     ring.Metrics.Radius - PartCatalog.HullRingWallThickness(ring.Kind));
-                float dx = point.x - ring.Pivot.x;
-                float dz = point.z - ring.Pivot.z;
-                float rho = Mathf.Sqrt((dx * dx) + (dz * dz));
+                Vector3 delta = point - ring.Pivot;
+                delta.y = 0f;
+                float rho = delta.magnitude;
                 if (rho > inner + 0.01f)
                 {
                     continue;
                 }
 
-                float angle = Mathf.Atan2(dz, dx);
-                if (p.Kind == PartKind.Shelf && !IsChairDeckShelf(p, angle))
+                Vector3 radial = delta.sqrMagnitude > 1e-4f ? delta / rho : Vector3.right;
+                float wallAngle = Mathf.Atan2(radial.z, radial.x);
+                float maxRho = ChairWallPivotRadius(inner, wallAngle, yawDeg);
+                // Whole 0.1 m from the ring axis, so two chairs at the same "radius"
+                // really are at the same radius.
+                float safeRho = BuildGrid.ClampToGrid(rho, 0f, maxRho);
+                Vector3 pivot = new Vector3(
+                    ring.Pivot.x + (radial.x * safeRho),
+                    p.Pivot.y,
+                    ring.Pivot.z + (radial.z * safeRho));
+                if (p.Kind == PartKind.Shelf && !ChairFootprintOnShelf(p, ring, pivot, yawDeg))
                 {
-                    continue;                            // the base would overhang the ledge
+                    continue;                            // the rotated base would overhang the ledge
                 }
 
                 bestRing = p.ParentIndex;
                 bestT = t;
-                bestPoint = point;
+                bestPivot = pivot;
                 bestDeck = p.Pivot.y;
                 bestShelf = p.Kind == PartKind.Shelf;
             }
@@ -282,40 +299,218 @@ namespace Galilego.Building
                 return false;
             }
 
-            PlacedPart host = parts[bestRing];
-            float bore = Mathf.Max(0.05f,
-                host.Metrics.Radius - PartCatalog.HullRingWallThickness(host.Kind));
-            float maxRho = Mathf.Max(0f, PartCatalog.ChairTangentRadius(bore));
-            Vector3 delta = bestPoint - host.Pivot;
-            delta.y = 0f;
-            Vector3 radial = delta.sqrMagnitude > 1e-4f ? delta.normalized : Vector3.right;
-            // Whole 0.1 m from the ring axis, so two chairs at the same "radius"
-            // really are at the same radius.
-            float safeRho = BuildGrid.ClampToGrid(delta.magnitude, 0f, maxRho);
-            Vector3 pivot = new Vector3(
-                host.Pivot.x + (radial.x * safeRho),
-                bestDeck,
-                host.Pivot.z + (radial.z * safeRho));
-
-            // Face the player: a chair dropped on a deck looks wrong from behind.
-            Vector3 toEye = origin - pivot;
-            toEye.y = 0f;
-            float yaw = toEye.sqrMagnitude > 0.04f
-                ? Mathf.Atan2(toEye.x, toEye.z) * Mathf.Rad2Deg
-                : ChairYawFacingAxis(Mathf.Atan2(radial.z, radial.x));
-
-            hit = new ChairDeckHit(bestRing, pivot, bestDeck, yaw, bestShelf);
+            hit = new ChairDeckHit(bestRing, bestPivot, bestDeck, bestShelf);
             return true;
         }
 
+        // ─── Footprint geometry (global orientation) ────────────────────────
+
         /// <summary>
-        /// Yaw that turns the chair's authored +Z (front) toward the ring axis.
-        /// The mount angle points from the axis to the wall, so the inward
-        /// direction is its opposite.
+        /// Fill the chair's footprint corners in its local frame (x, z relative
+        /// to the pedestal pivot): ± half width and [-RearReach, +FrontReach].
         /// </summary>
-        private static float ChairYawFacingAxis(float outwardAngle)
+        private void FillChairCorners(Vector2[] buffer)
         {
-            return Mathf.Atan2(-Mathf.Cos(outwardAngle), -Mathf.Sin(outwardAngle)) * Mathf.Rad2Deg;
+            PartCatalog.ChairTemplate chair = PartCatalog.Chair;
+            float halfWidth = chair != null ? chair.Width * 0.5f : 0.36f;
+            float rear = chair != null ? chair.RearReach : PartCatalog.ChairFallbackRadius;
+            float front = chair != null ? chair.FrontReach : 0.36f;
+            buffer[0] = new Vector2(-halfWidth, -rear);
+            buffer[1] = new Vector2(halfWidth, -rear);
+            buffer[2] = new Vector2(halfWidth, front);
+            buffer[3] = new Vector2(-halfWidth, front);
+        }
+
+        /// <summary>Rotate a local (x, z) point by the chair's global yaw, degrees.</summary>
+        private static Vector2 RotateChairPoint(Vector2 local, float yawDeg)
+        {
+            float rad = yawDeg * Mathf.Deg2Rad;
+            float c = Mathf.Cos(rad);
+            float s = Mathf.Sin(rad);
+            return new Vector2((local.x * c) + (local.y * s), (-local.x * s) + (local.y * c));
+        }
+
+        /// <summary>
+        /// Largest radial distance from the ring axis to the pivot along the
+        /// aimed wall direction that keeps the whole rotated footprint
+        /// ChairWallGap inside the bore. The footprint follows the global yaw, so
+        /// this is a true rotated-rectangle fit, not the old wall-facing tangent.
+        /// </summary>
+        private float ChairWallPivotRadius(float innerRadius, float wallAngle, float yawDeg)
+        {
+            float limit = Mathf.Max(0.05f, innerRadius - PartCatalog.ChairWallGap);
+            float ux = Mathf.Cos(wallAngle);
+            float uz = Mathf.Sin(wallAngle);
+            FillChairCorners(chairFootprintCorners);
+            float rho = float.PositiveInfinity;
+            for (int i = 0; i < chairFootprintCorners.Length; i++)
+            {
+                Vector2 q = RotateChairPoint(chairFootprintCorners[i], yawDeg);
+                float along = (q.x * ux) + (q.y * uz);
+                float q2 = (q.x * q.x) + (q.y * q.y);
+                float disc = (along * along) + (limit * limit) - q2;
+                if (disc < 0f)
+                {
+                    return 0f;                           // no pivot on this ray can fit the chair
+                }
+
+                float cornerMax = -along + Mathf.Sqrt(disc);
+                if (cornerMax < rho)
+                {
+                    rho = cornerMax;
+                }
+            }
+
+            return Mathf.Max(0f, rho);
+        }
+
+        /// <summary>
+        /// Squared distance from the ring axis to the closest point of the
+        /// rotated chair footprint (the exact OBB-vs-point distance; used to keep
+        /// the base clear of a shelf's central hole and to test radial overlap).
+        /// </summary>
+        private float ChairFootprintClosestRadiusSquared(Vector2 pivotFromRing, float yawDeg)
+        {
+            PartCatalog.ChairTemplate chair = PartCatalog.Chair;
+            float halfWidth = chair != null ? chair.Width * 0.5f : 0.36f;
+            float rear = chair != null ? chair.RearReach : PartCatalog.ChairFallbackRadius;
+            float front = chair != null ? chair.FrontReach : 0.36f;
+            float rad = yawDeg * Mathf.Deg2Rad;
+            float c = Mathf.Cos(rad);
+            float s = Mathf.Sin(rad);
+            // The ring axis in the chair's local frame: world point (-pivot)
+            // rotated by the inverse yaw.
+            float relX = -pivotFromRing.x;
+            float relZ = -pivotFromRing.y;
+            float lx = (relX * c) - (relZ * s);
+            float lz = (relX * s) + (relZ * c);
+            float cx = Mathf.Clamp(lx, -halfWidth, halfWidth);
+            float cz = Mathf.Clamp(lz, -rear, front);
+            float dx = lx - cx;
+            float dz = lz - cz;
+            return (dx * dx) + (dz * dz);
+        }
+
+        /// <summary>
+        /// True when the whole rotated chair footprint stands on the shelf
+        /// sector: every corner is between the shelf's inner edge and the bore,
+        /// inside its arc (when the arc is not a full ring), and the closest
+        /// point of the footprint clears the central hole.
+        /// </summary>
+        private bool ChairFootprintOnShelf(PlacedPart shelf, PlacedPart ring, Vector3 pivot, float yawDeg)
+        {
+            if (shelf.Kind != PartKind.Shelf || shelf.ShelfArc <= 0.01f)
+            {
+                return false;
+            }
+
+            float outer = Mathf.Max(0.05f, shelf.Metrics.Radius);   // host bore = outer edge
+            float inner = Mathf.Max(0f, outer - shelf.ShelfDepth);
+            float half = Mathf.Clamp(shelf.ShelfArc / (2f * outer), 0f, Mathf.PI);
+            float outer2 = (outer + 1e-4f) * (outer + 1e-4f);
+            float inner2 = Mathf.Max(0f, inner - 1e-4f) * Mathf.Max(0f, inner - 1e-4f);
+            Vector2 relPivot = new Vector2(pivot.x - ring.Pivot.x, pivot.z - ring.Pivot.z);
+            float halfDeg = half * Mathf.Rad2Deg;
+            float shelfDeg = shelf.ShelfAngle * Mathf.Rad2Deg;
+            bool fullRing = half >= Mathf.PI - 1e-3f;
+
+            FillChairCorners(chairFootprintCorners);
+            for (int i = 0; i < chairFootprintCorners.Length; i++)
+            {
+                Vector2 q = RotateChairPoint(chairFootprintCorners[i], yawDeg);
+                float x = relPivot.x + q.x;
+                float z = relPivot.y + q.y;
+                float r2 = (x * x) + (z * z);
+                if (r2 > outer2 || r2 < inner2)
+                {
+                    return false;
+                }
+
+                if (!fullRing)
+                {
+                    float cornerDeg = Mathf.Atan2(z, x) * Mathf.Rad2Deg;
+                    if (Mathf.Abs(Mathf.DeltaAngle(shelfDeg, cornerDeg)) > halfDeg + 0.05f)
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return ChairFootprintClosestRadiusSquared(relPivot, yawDeg) >= inner2;
+        }
+
+        /// <summary>
+        /// Plan-view overlap of the rotated chair footprint with a shelf's
+        /// annular sector (used only when that shelf sits in the chair's height
+        /// band, so a deck under the chair is never mistaken for an obstacle).
+        /// </summary>
+        private bool ChairFootprintOverlapsShelf(PlacedPart shelf, PlacedPart ring, Vector3 pivot, float yawDeg)
+        {
+            if (shelf.Kind != PartKind.Shelf || shelf.ShelfArc <= 0.01f)
+            {
+                return false;
+            }
+
+            float outer = Mathf.Max(0.05f, shelf.Metrics.Radius);
+            float inner = Mathf.Max(0f, outer - shelf.ShelfDepth);
+            float half = Mathf.Clamp(shelf.ShelfArc / (2f * outer), 0f, Mathf.PI);
+            Vector2 relPivot = new Vector2(pivot.x - ring.Pivot.x, pivot.z - ring.Pivot.z);
+            float minR2 = ChairFootprintClosestRadiusSquared(relPivot, yawDeg);
+            float maxR2 = 0f;
+            float footReach2 = 0f;
+
+            FillChairCorners(chairFootprintCorners);
+            for (int i = 0; i < chairFootprintCorners.Length; i++)
+            {
+                Vector2 q = RotateChairPoint(chairFootprintCorners[i], yawDeg);
+                float x = relPivot.x + q.x;
+                float z = relPivot.y + q.y;
+                maxR2 = Mathf.Max(maxR2, (x * x) + (z * z));
+                footReach2 = Mathf.Max(footReach2, (q.x * q.x) + (q.y * q.y));
+            }
+
+            float maxR = Mathf.Sqrt(maxR2);
+            float minR = Mathf.Sqrt(minR2);
+            if (maxR < inner - 0.001f || minR > outer + 0.001f)
+            {
+                return false;                            // no radial overlap
+            }
+
+            if (half >= Mathf.PI - 1e-3f)
+            {
+                return true;                             // full ring shelf: radial overlap is enough
+            }
+
+            float pivotRho = relPivot.magnitude;
+            if (pivotRho <= Mathf.Sqrt(footReach2) + 1e-3f)
+            {
+                return true;                             // the footprint reaches the axis neighbourhood
+            }
+
+            // Angular interval of the footprint relative to the pivot direction;
+            // compare it with the shelf's sector around that same direction.
+            float pivotDeg = Mathf.Atan2(relPivot.y, relPivot.x) * Mathf.Rad2Deg;
+            float minD = float.PositiveInfinity;
+            float maxD = float.NegativeInfinity;
+            for (int i = 0; i < chairFootprintCorners.Length; i++)
+            {
+                Vector2 q = RotateChairPoint(chairFootprintCorners[i], yawDeg);
+                float x = relPivot.x + q.x;
+                float z = relPivot.y + q.y;
+                float deg = Mathf.Atan2(z, x) * Mathf.Rad2Deg;
+                float d = Mathf.DeltaAngle(pivotDeg, deg);
+                minD = Mathf.Min(minD, d);
+                maxD = Mathf.Max(maxD, d);
+            }
+
+            if (maxD - minD > 180f)
+            {
+                return true;                             // footprint wraps the axis
+            }
+
+            float halfDeg = half * Mathf.Rad2Deg;
+            float shelfRel = Mathf.DeltaAngle(pivotDeg, shelf.ShelfAngle * Mathf.Rad2Deg);
+            return maxD >= shelfRel - halfDeg - 0.05f && minD <= shelfRel + halfDeg + 0.05f;
         }
 
         /// <summary>
@@ -323,12 +518,13 @@ namespace Galilego.Building
         /// the support under the PLAYER'S feet — looking down through a floor hatch
         /// (or below the floor plate) must not drop the chair to a lower level.
         /// Otherwise it is the highest support at or below the aim. Both floor
-        /// plates (M-07) and shelves (M-06) count; see IsChairDeckShelf.
+        /// plates (M-07) and shelves (M-06) count; a shelf only when its sector
+        /// carries the chair's whole rotated footprint (see ChairFootprintOnShelf).
         /// </summary>
-        private float ChairDeckY(PlacedPart ring, float aimY, float angle)
+        private float ChairDeckY(PlacedPart ring, float aimY, Vector3 pivotPlan, float yawDeg, float inner)
         {
             float baseY = ring.Pivot.y + ring.Metrics.Bottom;
-            float aimDeck = HighestChairDeck(ring, aimY + ChairDeckReach, angle, baseY);
+            float aimDeck = HighestChairDeck(ring, aimY + ChairDeckReach, pivotPlan, yawDeg, baseY);
 
             Camera camera = Camera.main;
             if (camera != null && Zone != null)
@@ -346,7 +542,7 @@ namespace Galilego.Building
                 // only a surface at or below the feet can be the standing deck.
                 if (inside)
                 {
-                    float playerDeck = HighestChairDeck(ring, eye.y - 1.0f, angle, baseY);
+                    float playerDeck = HighestChairDeck(ring, eye.y - 1.0f, pivotPlan, yawDeg, baseY);
                     if (eye.y - playerDeck <= 3.0f)
                     {
                         return playerDeck;
@@ -361,7 +557,8 @@ namespace Galilego.Building
         /// Highest floor plate or chair-carrying shelf of the ring at or below
         /// <paramref name="maxY"/>; the ring's bottom flange when there is none.
         /// </summary>
-        private float HighestChairDeck(PlacedPart ring, float maxY, float angle, float baseY)
+        private float HighestChairDeck(PlacedPart ring, float maxY, Vector3 pivotPlan,
+            float yawDeg, float baseY)
         {
             float deck = baseY;
             int ringIndex = parts.IndexOf(ring);
@@ -374,7 +571,7 @@ namespace Galilego.Building
                 }
 
                 bool floor = p.Kind == PartKind.Floor;
-                if (!floor && !IsChairDeckShelf(p, angle))
+                if (!floor && !ChairFootprintOnShelf(p, ring, pivotPlan, yawDeg))
                 {
                     continue;
                 }
@@ -392,9 +589,9 @@ namespace Galilego.Building
         /// <summary>
         /// Underside of the lowest REAL ceiling above the deck: an M-08 hull cap
         /// on the ring's axis, an M-07 floor above the deck, or a mounted launch
-        /// lid (HullCaps = Always / at launch). The OPEN top rim of a ring is not
+        /// lid (HullCaps = Always). The OPEN top rim of a ring is not
         /// a ceiling: a chair may stand on a high floor and rise above the rim,
-        /// and RefreshHullCaps then leaves the launch lid off that ring
+        /// and RefreshHullCaps then leaves an auto lid off that ring
         /// (IsHullRingTopFree). Returns +inf when nothing covers the deck.
         /// </summary>
         private float ChairCeilingY(PlacedPart ring, float deck)
@@ -448,52 +645,15 @@ namespace Galilego.Building
         }
 
         /// <summary>
-        /// An M-06 shelf that can serve as the chair's deck: the base sits fully on
-        /// the annular sector — the radial depth reaches the base's front edge and
-        /// the arc covers the whole footprint. A complete deck ring (arc = 2πR) is
-        /// the common case; a short work ledge only counts when the chair is well
-        /// inside its angles.
-        /// </summary>
-        private static bool IsChairDeckShelf(PlacedPart shelf, float angle)
-        {
-            if (shelf.Kind != PartKind.Shelf || shelf.ShelfArc <= 0.01f)
-            {
-                return false;
-            }
-
-            PartCatalog.ChairTemplate chair = PartCatalog.Chair;
-            float baseRadius = chair != null ? chair.BaseRadius : 0.36f;
-            float wall = Mathf.Max(0.05f, shelf.Metrics.Radius);   // host bore = outer edge
-            float rho = PartCatalog.ChairTangentRadius(wall);
-            float innerEdge = rho - baseRadius;                    // innermost point of the base
-            if (shelf.ShelfDepth + 0.02f < wall - innerEdge)
-            {
-                return false;                                      // base overhangs the free edge
-            }
-
-            float half = Mathf.Clamp(shelf.ShelfArc / (2f * wall), 0f, Mathf.PI);
-            if (half >= Mathf.PI - 1e-3f)
-            {
-                return true;                                       // complete deck ring
-            }
-
-            float halfBase = Mathf.Atan2(baseRadius, Mathf.Max(0.1f, rho));
-            float delta = Mathf.Abs(Mathf.DeltaAngle(
-                shelf.ShelfAngle * Mathf.Rad2Deg, angle * Mathf.Rad2Deg)) * Mathf.Deg2Rad;
-            return delta <= half - halfBase;
-        }
-
-        /// <summary>
         /// The spot is free: no other chair on the same deck within ChairSpacing,
         /// no floor plate cutting through the chair's height band, and no shelf
-        /// arc over it. A shelf or a higher deck above the chair's head is fine.
+        /// arc overlapping the rotated footprint. A shelf or a higher deck above
+        /// the chair's head is fine.
         /// </summary>
-        private bool ChairSpotFree(PlacedPart ring, Vector3 pivot, float deck, float angle, float inner)
+        private bool ChairSpotFree(PlacedPart ring, Vector3 pivot, float deck, float yawDeg)
         {
             PartCatalog.ChairTemplate chair = PartCatalog.Chair;
             float height = chair != null ? chair.Metrics.Height : PartCatalog.ChairFallbackHeight;
-            float rho = Mathf.Max(0.1f, PartCatalog.ChairTangentRadius(inner));
-            float halfAngle = Mathf.Atan2((chair != null ? chair.BaseRadius : 0.36f), rho);
             float top = deck + height;
             int ringIndex = parts.IndexOf(ring);
 
@@ -542,11 +702,7 @@ namespace Galilego.Building
                     continue;
                 }
 
-                float hostRadius = Mathf.Max(0.05f, p.Metrics.Radius);
-                float otherHalf = Mathf.Clamp(p.ShelfArc / (2f * hostRadius), 0f, Mathf.PI);
-                float delta = Mathf.Abs(Mathf.DeltaAngle(
-                    p.ShelfAngle * Mathf.Rad2Deg, angle * Mathf.Rad2Deg)) * Mathf.Deg2Rad;
-                if (delta < otherHalf + halfAngle)
+                if (ChairFootprintOverlapsShelf(p, ring, pivot, yawDeg))
                 {
                     return false;
                 }
@@ -569,12 +725,7 @@ namespace Galilego.Building
                 return;
             }
 
-            float inner = Mathf.Max(0.05f,
-                ring.Metrics.Radius - PartCatalog.HullRingWallThickness(ring.Kind));
-            float angle = Mathf.Atan2(
-                chairCandidatePivot.z - ring.Pivot.z,
-                chairCandidatePivot.x - ring.Pivot.x);
-            if (!ChairSpotFree(ring, chairCandidatePivot, chairCandidatePivot.y, angle, inner))
+            if (!ChairSpotFree(ring, chairCandidatePivot, chairCandidatePivot.y, chairCandidateYaw))
             {
                 Debug.LogWarning("[Build] кресло M-09: место занято, установка отменена");
                 return;
@@ -594,8 +745,8 @@ namespace Galilego.Building
             HideGhost();
             feedback.Hide();
             Debug.Log(string.Format(
-                "[Build] кресло M-09: {0:F0} кг, лицом к оси кольца, на настиле y = {1:F2} м",
-                metrics.MassKg, chairCandidatePivot.y));
+                "[Build] кресло M-09: {0:F0} кг, глобальный поворот {1:F0}°, настил y = {2:F2} м",
+                metrics.MassKg, Mathf.Repeat(chairCandidateYaw, 360f), chairCandidatePivot.y));
         }
     }
 }

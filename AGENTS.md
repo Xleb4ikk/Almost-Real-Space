@@ -290,22 +290,23 @@ the proxy body to recover the visual pivot — before this, every radial part (R
 blocks too) shifted outward when the contact zone took over. Full write-up:
 **[`Docs/Shelf.md`](Docs/Shelf.md)**.
 
-## Hull caps — the M-08 lid and the launch lid
+## Hull caps — the M-08 lid only
 
-Two lids share one mesh. `PartKind.HullCap` (M-08) is a **catalog part**: aim anywhere
-at the top of the stack (the generous `TryFindTopNodeAim` catches a wide ring's opening,
-not just the axis point), RMB places a bolted lid that takes the top part's diameter — a
-hull ring's on a ring, the top radius on a tank/separator — with mass in ΔV, blueprints
-and history; removing the part below removes the lid. Separately, the builder mounts a
-massless launch-only lid (`HullCaps = OnLaunch`) when physics comes on and removes it on
-return to the pad; `Always` keeps it in build mode, `Off` disables it. `RefreshHullCaps`
-decides: a launch lid is needed while the ring's top node is free (`JoinTop`/`TopOccupied`
-false, nothing standing on it), and it runs at the end of `RefreshHullRingJoins`, so stacking
-a ring or tank on top removes the lid below. An installed M-08 occupies the node, so no second
-lid appears. The collider is a convex 32-gon prism; in `RefreshCollider` the mesh must be
-nulled **before** `convex = true`, or the freshly added `MeshCollider` cooks the lid's 11k
-vertices convex and floods the console with the 256-polygon warning. Full write-up:
-**[`Docs/HullCap.md`](Docs/HullCap.md)**.
+`PartKind.HullCap` (M-08) is a **catalog part**: aim anywhere at the top of the stack
+(the generous `TryFindTopNodeAim` catches a wide ring's opening, not just the axis
+point), RMB places a bolted lid that takes the top part's diameter — a hull ring's on a
+ring, the top radius on a tank/separator — with mass in ΔV, blueprints and history;
+removing the part below removes the lid. **Nothing closes a ring automatically at
+launch**: `HullCaps` defaults to `Off` (and the scene is set to `Off`); if the player
+forgot an M-08, fixing it is their job. `Always` is an explicit inspector-only option
+that keeps a massless auto lid on free ring tops; `RefreshHullCaps` decides per ring
+whether such a lid is needed while the ring's top node is free (`JoinTop`/`TopOccupied`
+false, nothing standing on it), and runs at the end of `RefreshHullRingJoins`, so
+stacking a ring or tank on top removes the auto lid below. An installed M-08 occupies
+the node, so no second lid appears. The collider is a convex 32-gon prism; in
+`RefreshCollider` the mesh must be nulled **before** `convex = true`, or the freshly
+added `MeshCollider` cooks the lid's 11k vertices convex and floods the console with
+the 256-polygon warning. Full write-up: **[`Docs/HullCap.md`](Docs/HullCap.md)**.
 
 ## M-09 operator chair — imported furniture inside a hull ring
 
@@ -324,8 +325,8 @@ marked `PlayerObstacleOnly` (a wall, not a step);
 offset by the bounds centre 5.7 cm behind the pivot. A ring must be **Ø ≥ ~2 m**
 — the leaning backrest needs the bore — but the **open rim is not a ceiling**:
 the 1.44 m clearance is measured only to a real cover (an M-08 lid, a floor
-above, or a mounted launch lid). A chair may stand on a high floor and rise
-above the rim; `RefreshHullCaps` then leaves the launch lid off that ring, and
+above, or an auto lid when `HullCaps = Always`). A chair may stand on a high floor and rise
+above the rim; `RefreshHullCaps` then leaves an auto lid off that ring, and
 an M-08 on it is refused. The seven HDRP materials and the prefab are made by
 `Galilego → Building → Chair M-09 → Install` (`ChairSetupTool`), which also binds
 `SpacecraftBuilder.ChairPrefab`. Full write-up: **[`Docs/Chair.md`](Docs/Chair.md)**.

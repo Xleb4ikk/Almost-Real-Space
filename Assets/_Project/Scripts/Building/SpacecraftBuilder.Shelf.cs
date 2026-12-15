@@ -142,8 +142,9 @@ namespace Galilego.Building
             EnsureShelfGhost(inner, arc, depth);
             // The ghost follows the animated angle (direction preview/settle); the
             // candidate angle above stays on the strict quarter for placement.
-            float visualAngle = mount.Angle - (rotateVisualYawDeg * Mathf.Deg2Rad);
-            UpdateShelfGhostPose(mount.Pivot, visualAngle, free ? ghostMaterial : invalidMaterial);
+            float visualYaw = PartCatalog.InteriorYawDegrees(
+                PartKind.Shelf, mount.Angle, rotateVisualYawDeg);
+            UpdateShelfGhostPose(mount.Pivot, visualYaw, free ? ghostMaterial : invalidMaterial);
 
             shelfCandidateHost = mount.RingIndex;
             shelfCandidatePivot = mount.Pivot;
@@ -495,7 +496,7 @@ namespace Galilego.Building
             shelfGhostPaint = null;
         }
 
-        private void UpdateShelfGhostPose(Vector3 pivot, float angle, Material material)
+        private void UpdateShelfGhostPose(Vector3 pivot, float yawDeg, Material material)
         {
             if (shelfPlacementGhost == null)
             {
@@ -504,7 +505,7 @@ namespace Galilego.Building
 
             Transform t = shelfPlacementGhost.transform;
             t.localPosition = pivot;
-            t.localRotation = Quaternion.Euler(0f, -angle * Mathf.Rad2Deg, 0f);
+            t.localRotation = Quaternion.Euler(0f, yawDeg, 0f);
             if (!shelfPlacementGhost.gameObject.activeSelf)
             {
                 shelfPlacementGhost.gameObject.SetActive(true);

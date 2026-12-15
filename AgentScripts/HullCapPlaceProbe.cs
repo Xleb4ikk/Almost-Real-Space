@@ -9,7 +9,7 @@ using UnityEngine;
 /// builds a ring right under the player (the "standing inside / above the ring"
 /// view), casts the aim ray at the far inner wall instead of the axis point,
 /// and verifies: generous top snap, pad validity, AddPart with the ring as the
-/// parent, the lid taking the ring's diameter, and the launch lid standing down.
+/// parent, the lid taking the ring's diameter, and no automatic lid appearing.
 /// Removes everything it added afterwards.
 ///
 /// unity run_script --file AgentScripts/HullCapPlaceProbe.cs --entry HullCapPlaceProbe.Run

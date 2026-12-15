@@ -6,7 +6,7 @@ using UnityEngine;
 
 /// <summary>
 /// Verifies the chair rule: an open ring's rim is not a ceiling (a chair on a
-/// high M-07 floor places), a real lid still rejects it, the auto launch lid is
+/// high M-07 floor places), a real lid still rejects it, an auto lid (Always) is
 /// left off a ring with a chair above the rim, and an M-08 on that ring is
 /// refused. Play mode only; clears the draft and rebuilds a throw-away scene.
 /// </summary>
@@ -93,14 +93,14 @@ public static class ChairFixVerify
         sb.Append(" m08Allowed=").Append(capAllowed)
           .Append(" m08Reason=").Append(capArgs[4] ?? "-");
 
-        // The auto launch lid must not be mounted through the chair.
+        // An auto lid (Always) must not be mounted through the chair.
         ProceduralHullRing ringVisual =
             builder.Parts[ringIndex].Visual.Root.GetComponent<ProceduralHullRing>();
         builder.HullCaps = HullCapMode.Always;
         refreshCaps.Invoke(builder, null);
         sb.Append(" launchLidSkipped=").Append(ProceduralHullCap.Find(ringVisual) == null);
 
-        // Removed chair -> the launch lid comes back.
+        // Removed chair -> the auto lid comes back.
         for (int i = builder.Parts.Count - 1; i >= 0; i--)
         {
             if (builder.Parts[i].Kind == PartKind.Chair)

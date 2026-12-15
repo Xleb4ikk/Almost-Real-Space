@@ -1,26 +1,38 @@
 # M-09 operator chair — imported interior furniture
 
 `PartKind.Chair` is the M-09 operator chair: the imported `Operator_Chair.obj`
-model standing on the deck inside an installed hull ring, back to the wall and
-facing the ring axis. It belongs to the same interior family as the M-06 arc
-shelf ([Shelf.md](Shelf.md)) and the M-07 floor ([Floor.md](Floor.md)).
+model standing on the deck inside an installed hull ring, with a **global**
+(site-axis) orientation. It belongs to the same interior family as the M-06 arc
+shelf ([Shelf.md](Shelf.md)) and the M-07 floor ([Floor.md](Floor.md)), but is
+the first interior part that does **not** follow the wall circle: only the
+wall-bound kinds listed in `PartCatalog.InteriorOrientation` (shelf, floor,
+ladder, TV) turn with the aimed wall angle. Everything else — the chair and
+future interior furniture — keeps the hand's global yaw and is turned in place
+by MMB. Its footprint is fitted to the bore for that global orientation.
 
 ## Player flow
 
 * Take the chair from the inventory (tab **ПРОЧЕЕ**) and aim at the **inner
-  wall** of a hull ring from inside — the same mount the shelf and the floor
-  use. A ghost shows the chair on its deck; **RMB** places it.
+  wall** of a hull ring from inside, or at a floor/shelf top. A ghost shows the
+  chair on its deck; **RMB** places it.
+* Aiming at the wall puts the chair near that wall spot; aiming at a deck puts
+  it at the reticle point. In both cases the **global yaw** of the hand decides
+  the facing (default +Z, site axes) — moving the aim around the ring never
+  rotates it. MMB ←/→ turns the chair about its own vertical axis in 90° steps
+  without moving the placement point.
+* The whole rotated footprint (width × depth from the measured model bounds) is
+  clamped inside the bore `ChairWallGap` (2 cm) off the liner: near the wall the
+  pivot is pulled inward by the footprint's reach along the aimed direction, not
+  by the old backrest-facing tangent.
 * The deck is the **highest M-07 floor plate or M-06 shelf** of that ring at or
-  below the aim. A shelf counts only when its sector fully carries the chair's
-  base — a full-ring shelf (the "shelf as a deck" build) always does, a short
-  work ledge only when the chair is well inside its angles and its depth reaches
-  the base's front edge. Without a deck the chair stands on the ring's own
-  bottom flange (the top of the part below).
-* The chair is turned to face the ring axis; its pedestal sits `ChairWallGap`
-  (2 cm) off the liner, so the leaning backrest never cuts into the wall.
+  below the aim. A shelf counts only when its sector fully carries the rotated
+  footprint — corner angles inside the arc, corners between the inner edge and
+  bore, and the closest footprint point clear of the central hole. Without a
+  deck the chair stands on the ring's own bottom flange (the top of the part
+  below).
 * RMB again elsewhere on the same ring adds another chair (at least 0.92 m
   apart). Removing the ring removes its chairs. Blueprints, launch history and
-  undo/redo keep the position and the facing (the part rotation).
+  undo/redo keep the position and the global facing (the part rotation).
 
 ## Model
 
@@ -45,6 +57,15 @@ Mass is a placeholder like the capsule's: **34 kg**. The joint to the deck is
 * **The chair is `Radial = true`.** That keeps it out of stack snapping and the
   generic overlap tests. `AddPart` gives it `PhysicsCenterLocal = 0` — it is
   not an RCS block and must not take the saddle offset.
+* **Orientation is a per-kind policy, not a placement default.** The local
+  `Chair.cs` code calls `PartCatalog.InteriorYawDegrees(PartKind.Chair, …)`,
+  which returns the hand yaw unchanged because `Chair` is `Global` in
+  `PartCatalog.InteriorOrientation`. Future interior furniture added as a new
+  `PartKind` gets `Global` automatically; only kinds explicitly put into the
+  `Wall` switch (Shelf, Floor, Ladder, Tv) turn with the aimed wall angle.
+  Footprint fit/shelf checks use the measured `Width`/`RearReach`/`FrontReach`
+  rotated by that global yaw (`ChairWallPivotRadius`,
+  `ChairFootprintOnShelf`, `ChairFootprintOverlapsShelf`).
 * **The contact zone gets a real box.** `ToPartDefinitions` emits
   `PartShape.Box` of the measured width/depth/height with the bounds centre
   (slightly behind the pivot) as the body offset. Unlike the shelf it is not
@@ -56,22 +77,22 @@ Mass is a placeholder like the capsule's: **34 kg**. The joint to the deck is
 * **The ring's OPEN rim is not a ceiling.** The model is 1.40 m tall, but the
   chair may stand on a high M-07 floor and rise above the rim: the clearance is
   checked against the nearest **real** cover above the deck — an M-08 hull cap,
-  a floor plate above, or a mounted launch lid (`ChairCeilingY`). With no cover
+  a floor plate above, or an auto lid when `HullCaps = Always` (`ChairCeilingY`). With no cover
   the headroom is +∞ and the chair places; on a capped ring the HUD shows the
   measured headroom and asks to remove the lid or lower the floor. A Ø 3 m ring
   is the natural home, and a Ø < 2 m one is rejected because the chair cannot
   swing in.
-* **A chair above the rim keeps the launch lid off its ring.**
-  `IsHullRingTopFree` treats such a chair as blocking the launch lid, so the
-  lid is not mounted through the backrest — the ring stays open. Installing an
+* **A chair above the rim keeps an auto lid off its ring.**
+  `IsHullRingTopFree` treats such a chair as blocking an auto lid
+  (`HullCaps = Always`), so the lid is not mounted through the backrest — the ring stays open. Installing an
   M-08 on that ring is refused with `кресло выше торца кольца`; remove/re-place
   the chair lower (or the lid) to close the ring.
 * **The deck follows the player, not the reticle.** When the camera is inside
   the ring, the chair stands on the surface under the player's feet (a floor
-  plate or a shelf that carries its base). Looking down through a floor hatch
-  at a lower wall must not drop the chair to the ring bottom where another
-  chair may already stand — that used to read as "место занято". Outside the
-  ring the aim height chooses the deck.
+  plate or a shelf that carries its rotated footprint). Looking down through a
+  floor hatch at a lower wall must not drop the chair to the ring bottom where
+  another chair may already stand — that used to read as "место занято".
+  Outside the ring the aim height chooses the deck.
 * **The OBJ importer is part of the setup.** `ChairSetupTool`
   (`Galilego → Building → Chair M-09 → Install`) sets standard material import,
   1 unit = 1 m, no cameras/lights, creates the seven HDRP/Lit materials under

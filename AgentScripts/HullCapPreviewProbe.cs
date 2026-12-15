@@ -173,7 +173,7 @@ public static class HullCapPreviewProbe
         typeof(SpacecraftBuilder).GetField("parts", BindingFlags.Instance | BindingFlags.NonPublic)
             .SetValue(builder, parts);
         typeof(SpacecraftBuilder).GetField("HullCaps")
-            .SetValue(builder, HullCapMode.OnLaunch);
+            .SetValue(builder, HullCapMode.Off);
 
         PartMetrics ringMetrics = PartCatalog.MeasureHullRing(1.5f, 1.0f, true);
         PlacedPart ring = builder.AddPart(
@@ -188,8 +188,8 @@ public static class HullCapPreviewProbe
         MeshRenderer capRenderer = cap.Visual.Root.GetComponent<MeshRenderer>();
         MeshCollider capCollider = cap.Visual.Root.GetComponent<MeshCollider>();
 
-        // At launch the ring's top is taken by the part: no second, auto lid.
-        typeof(SpacecraftBuilder).GetMethod("HullCapsForLaunch", BindingFlags.Instance | BindingFlags.NonPublic)
+        // Off (the default): the builder mounts no automatic lid; the placed M-08 is the only lid.
+        typeof(SpacecraftBuilder).GetMethod("RefreshHullCaps", BindingFlags.Instance | BindingFlags.NonPublic)
             .Invoke(builder, null);
         bool noAutoLid = ProceduralHullCap.Find(ringVisual) == null;
 
@@ -287,7 +287,7 @@ public static class HullCapPreviewProbe
         partsField.SetValue(builder, parts);
 
         FieldInfo modeField = typeof(SpacecraftBuilder).GetField("HullCaps");
-        modeField.SetValue(builder, HullCapMode.OnLaunch);
+        modeField.SetValue(builder, HullCapMode.Off);
 
         PartMetrics ringMetrics = PartCatalog.MeasureHullRing(1.5f, 1.0f, true);
         PartCatalog.PartVisual visual = PartCatalog.CreateVisual(
@@ -303,18 +303,20 @@ public static class HullCapPreviewProbe
             Kind = PartKind.HullRing, Metrics = ringMetrics, Pivot = Vector3.zero, Visual = visual,
         });
 
-        MethodInfo launch = typeof(SpacecraftBuilder).GetMethod(
-            "HullCapsForLaunch", BindingFlags.Instance | BindingFlags.NonPublic);
         MethodInfo refresh = typeof(SpacecraftBuilder).GetMethod(
             "RefreshHullCaps", BindingFlags.Instance | BindingFlags.NonPublic);
-        MethodInfo afterFlight = typeof(SpacecraftBuilder).GetMethod(
-            "HullCapsAfterFlight", BindingFlags.Instance | BindingFlags.NonPublic);
 
-        launch.Invoke(builder, null);
+        // Default Off: a free ring top stays open — nothing closes it automatically.
+        refresh.Invoke(builder, null);
+        bool offNoAuto = ProceduralHullCap.Find(ring) == null;
+
+        // Always (explicit inspector option): a lid is mounted on the free top.
+        modeField.SetValue(builder, HullCapMode.Always);
+        refresh.Invoke(builder, null);
         ProceduralHullCap cap = ProceduralHullCap.Find(ring);
-        bool mountedAtLaunch = cap != null && cap.GetComponent<MeshRenderer>().enabled;
+        bool mountedAlways = cap != null && cap.GetComponent<MeshRenderer>().enabled;
 
-        // A tank standing on the top node: the lid is no longer needed.
+        // A tank standing on the top node: the auto lid is removed.
         var tankMetrics = new PartMetrics(1.5f, 1.5f, 2f, 1f, 0f, 2f, 1000d, 1e6, 1e5);
         parts.Add(new PlacedPart
         {
@@ -329,16 +331,6 @@ public static class HullCapPreviewProbe
         cap = ProceduralHullCap.Find(ring);
         bool restored = cap != null && cap.GetComponent<MeshRenderer>().enabled;
 
-        // Back to the build pad: the top opens again (OnLaunch mode).
-        afterFlight.Invoke(builder, null);
-        bool removedInBuild = ProceduralHullCap.Find(ring) == null;
-
-        // Always mode: a lid is there even in build mode.
-        modeField.SetValue(builder, HullCapMode.Always);
-        refresh.Invoke(builder, null);
-        cap = ProceduralHullCap.Find(ring);
-        bool mountedAlways = cap != null && cap.GetComponent<MeshRenderer>().enabled;
-
         // Off: nothing, ever.
         modeField.SetValue(builder, HullCapMode.Off);
         refresh.Invoke(builder, null);
@@ -346,7 +338,7 @@ public static class HullCapPreviewProbe
 
         Object.DestroyImmediate(visual.Root);
         return string.Format(
-            "mountedAtLaunch={0} removedUnderTank={1} restored={2} removedInBuild={3} mountedAlways={4} removedOff={5}",
-            mountedAtLaunch, removedUnderTank, restored, removedInBuild, mountedAlways, removedOff);
+            "offNoAuto={0} mountedAlways={1} removedUnderTank={2} restored={3} removedOff={4}",
+            offNoAuto, mountedAlways, removedUnderTank, restored, removedOff);
     }
 }

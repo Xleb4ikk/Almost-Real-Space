@@ -48,6 +48,7 @@ namespace Galilego.Building
         private int tvCandidateHost = -1;
         private Vector3 tvCandidatePivot;
         private float tvCandidateAngle;
+        private float tvCandidateYaw;
         private float tvCandidateInner;
         private bool tvCandidateValid;
 
@@ -90,7 +91,9 @@ namespace Galilego.Building
             PlacedPart host = parts[mount.RingIndex];
             float inner = mount.InnerRadius;
             float angle = mount.Angle - (rotatePendingDeg * Mathf.Deg2Rad);
-            float visualAngle = mount.Angle - (rotateVisualYawDeg * Mathf.Deg2Rad);
+            float yaw = PartCatalog.InteriorYawDegrees(PartKind.Tv, mount.Angle, rotatePendingDeg);
+            float visualYaw = PartCatalog.InteriorYawDegrees(
+                PartKind.Tv, mount.Angle, rotateVisualYawDeg);
             float height = TvMesh.Height;
             string target = host.Kind == PartKind.HullRingWindow ? "Кольцо M-05W" : "Кольцо M-05";
 
@@ -123,6 +126,7 @@ namespace Galilego.Building
             tvCandidateHost = mount.RingIndex;
             tvCandidatePivot = pivot;
             tvCandidateAngle = angle;
+            tvCandidateYaw = yaw;
             tvCandidateInner = inner;
             tvCandidateValid = reason == null;
 
@@ -131,7 +135,7 @@ namespace Galilego.Building
             if (ghost != null && ghost.Root != null)
             {
                 ghost.Root.transform.localPosition = pivot;
-                ghost.Root.transform.localRotation = Quaternion.Euler(0f, -visualAngle * Mathf.Rad2Deg, 0f);
+                ghost.Root.transform.localRotation = Quaternion.Euler(0f, visualYaw, 0f);
                 ghost.Root.SetActive(true);
                 ghost.SetMaterial(tvCandidateValid ? ghostMaterial : invalidMaterial);
             }
@@ -141,7 +145,7 @@ namespace Galilego.Building
             lastPivot = pivot;
             lastMetrics = metrics;
             lastSnapFound = false;
-            lastRotation = Quaternion.Euler(0f, -angle * Mathf.Rad2Deg, 0f);
+            lastRotation = Quaternion.Euler(0f, yaw, 0f);
 
             aim.Visible = true;
             aim.Valid = tvCandidateValid;
@@ -266,7 +270,7 @@ namespace Galilego.Building
             PartMetrics metrics = PartCatalog.MeasureTv(tvCandidateInner);
             PlacedPart part = AddPart(
                 PartKind.Tv, metrics, tvCandidatePivot, tvCandidateHost, false,
-                null, Quaternion.Euler(0f, -tvCandidateAngle * Mathf.Rad2Deg, 0f),
+                null, Quaternion.Euler(0f, tvCandidateYaw, 0f),
                 radial: true, group: 0, tvMode: TvScreenController.ModeData);
             if (part == null)
             {

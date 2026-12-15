@@ -1374,11 +1374,6 @@ namespace Galilego.Building
             // is pulled flush and rigidly attached.
             WeldLoosePartsAtLaunch();
 
-            // The capsule is finished: close the free top end of every hull-ring stack
-            // with a flat lid. After the welds (a welded-on part occupies the top node)
-            // and before SetPartColliders: the lid's collider is a part collider too.
-            HullCapsForLaunch();
-
             // The launch history: one card per flown design, named by this moment.
             // Taken after the welds so an unchanged rocket hashes the same next time.
             SaveLaunchSnapshot();
@@ -1657,7 +1652,6 @@ namespace Galilego.Building
 
             SetPartColliders(true);
             FairingRestoreAfterFlight();
-            HullCapsAfterFlight();
             RefreshVisualLocals();
 
             // Put the visuals/colliders on the pad right now, not in LateUpdate: the
@@ -1943,7 +1937,7 @@ namespace Galilego.Building
                     };
                 case PartKind.Chair:
                     // Fixed model: the chair has no sizes of its own. The host
-                    // ring supplies the deck and the facing (back to the wall).
+                    // ring supplies the deck; the chair keeps its global yaw.
                     return new PartPreset
                     {
                         Kind = kind,
@@ -2089,7 +2083,8 @@ namespace Galilego.Building
                 // The shelf's local +X is the centre of the arc: the whole sector
                 // is baked around it, and this rotation aims that centre at the
                 // player's chosen wall spot.
-                rotation = Quaternion.Euler(0f, -shelfAngle * Mathf.Rad2Deg, 0f);
+                rotation = Quaternion.Euler(0f,
+                    PartCatalog.InteriorYawDegrees(kind, shelfAngle, 0f), 0f);
                 shelfArc = Mathf.Clamp(shelfArc, PartCatalog.ShelfMinArc,
                     PartCatalog.ShelfMaxArc(metrics.Radius));
                 shelfDepth = Mathf.Clamp(shelfDepth, PartCatalog.ShelfMinDepth(metrics.Radius),
@@ -2106,7 +2101,8 @@ namespace Galilego.Building
                 }
 
                 floorHole = PartCatalog.ClampFloorHole(metrics.Radius, floorHole);
-                rotation = Quaternion.Euler(0f, -floorAngle * Mathf.Rad2Deg, 0f);
+                rotation = Quaternion.Euler(0f,
+                    PartCatalog.InteriorYawDegrees(kind, floorAngle, 0f), 0f);
             }
 
             var part = new PlacedPart
@@ -2185,7 +2181,7 @@ namespace Galilego.Building
                     cap.Rebuild();
                 }
 
-                // A launch fitting (HullCaps = Always) on that ring is now redundant
+                // An auto fitting (HullCaps = Always) on that ring is now redundant
                 // and would z-fight with the part: remove it and re-capture the ring's
                 // renderer list.
                 PlacedPart host = parts[parentIndex];
@@ -3368,7 +3364,7 @@ namespace Galilego.Building
 
             // A lid on a ring whose chair stands above the rim would cut through
             // the backrest: the chair may only protrude through an OPEN ring
-            // (the auto launch lid is left off such a ring, IsHullRingTopFree).
+            // (an auto lid is left off such a ring, IsHullRingTopFree).
             if (kind == PartKind.HullCap && ignoreIndex >= 0 && ignoreIndex < parts.Count)
             {
                 for (int i = 0; i < parts.Count; i++)

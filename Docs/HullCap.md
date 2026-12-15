@@ -1,18 +1,16 @@
 # Hull cap — the M-08 lid on a hull ring
 
-Two things share the geometry in `HullCapMesh`:
+`PartKind.HullCap` (M-08) is a real catalog part: a bolted aluminium lid the
+player installs on the free top end of a ring. It has mass, goes into
+blueprints, launch history and ΔV, and is removed with its ring. **Nothing
+closes a ring automatically when physics starts**: if the player leaves a ring
+open, it stays open — installing an M-08 is the player's job.
 
-* **M-08 `PartKind.HullCap`** — a real catalog part: a bolted aluminium lid the
-  player installs on the free top end of a ring. It has mass, goes into
-  blueprints, launch history and ΔV, and is removed with its ring.
-* **The launch-only lid** (`HullCapMode`) — a massless fitting the builder
-  mounts itself when physics comes on, so a finished capsule is closed even if
-  the player never installed an M-08. It is removed on return to the pad.
-
-Both use `ProceduralHullCap` (`Assets/_Project/Scripts/Spacecraft/Parts/`), which
-takes every size and material from the ring and builds the mesh and the convex
-prism collider. `HullCapMesh` is the geometry generator; 4 submeshes: plate,
-ceiling liner, steel (hatch, bolts, ribs), rubber gasket.
+`ProceduralHullCap` (`Assets/_Project/Scripts/Spacecraft/Parts/`) takes every
+size and material from the ring (or from the standalone M-08 part) and builds
+the mesh and the convex prism collider. `HullCapMesh` is the geometry
+generator; 4 submeshes: plate, ceiling liner, steel (hatch, bolts, ribs),
+rubber gasket.
 
 ## M-08 as a catalog part
 
@@ -36,8 +34,8 @@ ceiling liner, steel (hatch, bolts, ribs), rubber gasket.
   `PartMetrics.Height` is the lid thickness (`0.022 + r · 0.012`, clamped
   30–80 mm). Mass is `HullCapMesh.EstimateMassKg` (~125 kg at Ø 3 m) and **is**
   summed by `BuildMath.TotalMass` / ΔV like any other part.
-* The lid is a normal stack part: it takes the top node (`TopOccupied`), so the
-  auto lid stands down and another stack part would snap on the lid. Removing
+* The lid is a normal stack part: it takes the top node (`TopOccupied`), so an
+  enabled auto lid stands down and another stack part would snap on the lid. Removing
   the part below removes the lid (`RemoveAt` treats M-08 like shelves and
   floors). Blueprints and history store it as a usual part; the M-05W bore is
   re-derived from the parent on load.
@@ -46,26 +44,23 @@ ceiling liner, steel (hatch, bolts, ribs), rubber gasket.
   is built with `withCollider: false`; the placed part owns a convex 32-gon
   prism from `y = 0` to `y = Thickness`.
 
-## The launch-only lid (`SpacecraftBuilder.HullCap.cs`)
+## Optional automatic lid (`SpacecraftBuilder.HullCap.cs`)
 
 `SpacecraftBuilder.HullCaps` (`HullCapMode`):
 
-* **OnLaunch** (default) — the lid is mounted when physics comes on
-  (`HullCapsForLaunch`, in `EnterFlightAt` after the welds and before
-  `SetPartColliders`/`SaveLaunchSnapshot`) and removed when the craft returns to
-  the pad (`HullCapsAfterFlight`). In build mode the top stays open, so the
-  player can drop in from above.
-* **Always** — a lid is there in build mode too.
-* **Off** — never.
+* **Off** (default, and the scene setting) — never. A free ring top stays open
+  until the player installs an M-08; launch does not add anything.
+* **Always** — an inspector-only development option: a massless fitting is kept
+  on every free ring top in build mode and flight.
 
-`RefreshHullCaps` decides per ring whether the launch lid is needed: the ring's
+`RefreshHullCaps` decides per ring whether an auto lid is needed: the ring's
 top node must be free (`JoinTop == false`, `TopOccupied == false`, and nothing
 standing on the top plane inside `Metrics.Radius · 0.5`; shelves/floors lie
 inside the ring and do not count). It runs at the end of `RefreshHullRingJoins`,
-so stacking a ring or tank removes the lid below by itself. An installed M-08
-occupies the top node, so the launch lid is not added on that ring.
+so stacking a ring or tank removes the auto lid below by itself. An installed
+M-08 occupies the top node, so no auto lid is added on that ring.
 
-A **chair** whose top stands above the ring's rim also blocks the launch lid
+A **chair** whose top stands above the ring's rim also blocks an auto lid
 (`IsHullRingTopFree`): the ring is left open instead of putting the plate
 through the backrest. An M-08 installed later is refused on such a ring
 (`CheckPlacement`: `кресло выше торца кольца`), since the fixed lid cannot
@@ -97,13 +92,13 @@ derives `HullCapDims` once, so mesh, collider and mass cannot drift.
   polygons limit (256). The partial hull will be used"* and cook a throw-away
   hull. The code nulls `sharedMesh` first, then enables `convex`, then assigns the
   32-gon prism.
-* **`RecaptureHullRingRenderers` is part of mounting the launch lid.** The ring's
+* **`RecaptureHullRingRenderers` is part of mounting an auto lid.** The ring's
   `PartVisual.Renderers` list was captured at creation; the lid is a child added
   later, so the list and the natural materials are re-captured after mount and
   after unmount. Selection/delete highlight then paints the lid with the ring.
-* **The launch lid is transient.** It is never serialized; a scene reload or a
-  blueprint load starts with no lids until the next launch (or `Always` refresh).
-* **The M-08 is a part, the launch lid is not.** They look the same, but only the
+* **An auto lid is transient.** It is never serialized; a scene reload or a
+  blueprint load starts with no lids (unless `HullCaps = Always` refreshes one).
+* **The M-08 is a part, an auto lid is not.** They look the same, but only the
   M-08 has mass, a parent link, and blueprint/history data. Do not give the
   fitting a `PartKind`; do not make the part massless.
 
@@ -111,12 +106,12 @@ derives `HullCapDims` once, so mesh, collider and mass cannot drift.
 
 `AgentScripts/HullCapPreviewProbe.cs` (ephemeral `run_script`, no domain reload):
 
-* `Logic` — an uninitialized builder with one ring visual, drives the launch-lid
-  rules: mount at launch, removal under a tank on the top node, restore when the
-  tank goes, removal on return to build, `Always`, `Off`. Expected:
-  `mountedAtLaunch=True removedUnderTank=True restored=True removedInBuild=True mountedAlways=True removedOff=True`.
-* `Part` — the M-08 as a catalog part through `AddPart`: parent link, no launch
-  lid on an occupied top, radius/bore from the ring, 4-submesh renderer, convex
+* `Logic` — an uninitialized builder with one ring visual, drives the auto-lid
+  rules: `Off` leaves a free ring open, `Always` mounts, a tank on the top node
+  removes it, the tank going restores it, and `Off` removes it again. Expected:
+  `offNoAuto=True mountedAlways=True removedUnderTank=True restored=True removedOff=True`.
+* `Part` — the M-08 as a catalog part through `AddPart`: parent link, no auto
+  lid on an occupied top (and none with `Off`), radius/bore from the ring, 4-submesh renderer, convex
   collider, mass, the top-node pose, and ring removal taking the lid. Expected:
   `parented=True noAutoLid=True geometry=True renderer=True collider=True mass=True(...) onTop=True ringTakesLid=True`.
 * `AimTest` — the generous top aim in isolation: looking down into a 3 m ring's
