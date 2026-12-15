@@ -134,7 +134,10 @@ namespace Galilego.Universe
             MeshFilter filter = go.AddComponent<MeshFilter>();
             MeshRenderer renderer = go.AddComponent<MeshRenderer>();
             renderer.sharedMaterial = materialCache;
-            filter.sharedMesh = BuildSphereMesh(1f, Mathf.Max(6, LatitudeSegments), Mathf.Max(12, LongitudeSegments));
+            // A dense dome keeps the interpolated view direction smooth across
+            // the screen (the old 24x48 tessellation made the big quads' linear
+            // direction warp visible in derivative-based LODs and seams).
+            filter.sharedMesh = BuildSphereMesh(1f, Mathf.Max(48, LatitudeSegments), Mathf.Max(96, LongitudeSegments));
             shell = go.transform;
             shell.gameObject.SetActive(false);
         }
@@ -451,6 +454,14 @@ namespace Galilego.Universe
 
             Quaternion bodyRotation = FloatingOrigin.RenderRotation(body.GetVisualOrientation(Runner.TimeSeconds));
             Matrix4x4 worldToBody = Matrix4x4.Rotate(Quaternion.Inverse(bodyRotation));
+
+            // Analytic angular size of one pixel (radians). Lives in the shader
+            // instead of fwidth(rd): the dome is a coarse sphere mesh, so
+            // screen-space derivatives jump at triangle edges and feed visible
+            // seams into the texture LOD selection.
+            float pixelAngle = 2f * Mathf.Tan(0.5f * camera.fieldOfView * Mathf.Deg2Rad)
+                / Mathf.Max(1f, camera.pixelHeight);
+            Shader.SetGlobalFloat("_CldPixelAngle", pixelAngle);
 
             Shader.SetGlobalVector("_CldCameraWS", cameraPosition);
             Shader.SetGlobalVector("_CldCameraForwardWS", camera.transform.forward);

@@ -214,14 +214,19 @@ namespace Galilego.Universe
             resolution = Mathf.Clamp(resolution, 8, 128);
             var pixels = new Color[resolution * resolution * resolution];
 
-            // Six base cells per tile: on the 8.6 km Terra tile this gives ~1.4 km
-            // cumulus masses instead of a 3×3×3 lattice whose every cell was a
-            // visible ball. The periodic domain warp bends the lattice into
-            // organic, connected shapes (and stays seamless across the tile edge:
-            // q(p+1) = q(p) + 1 because the warp itself has integer periods).
+            // Six base cells per tile. Every octave is band-limited to the voxel
+            // grid: the old 4-octave Perlin / 3-octave Worley stacks reached a
+            // 48-cell period on 64 voxels (1.33 voxels per cell), which baked
+            // alias grain into the texture — the sphere then thresholded that
+            // grain into jagged, pixel-scale silhouettes. With up to 3 octaves
+            // (periods 6/12/24) a 96+ voxel tile keeps >= 4 voxels per cell.
+            // The periodic domain warp bends the lattice into organic, connected
+            // shapes (q(p+1) = q(p) + 1, so the tile stays seamless).
             const int basePeriod = 6;
             const float warpAmplitude = 0.055f;
-            for (int z = 0; z < resolution; z++)
+            int octaves = resolution >= 88 ? 3 : 2;
+            int smallOctaves = resolution >= 72 ? 2 : 1;
+            System.Threading.Tasks.Parallel.For(0, resolution, z =>
             {
                 for (int y = 0; y < resolution; y++)
                 {
@@ -234,23 +239,23 @@ namespace Galilego.Universe
                         float warpZ = CloudNoiseGen.PerlinFbm(uvw * 3f, 3, 2, 0.5f, seed + 1637);
                         Vector3 q = uvw + (new Vector3(warpX, warpY, warpZ) * warpAmplitude);
 
-                        float perlin = CloudNoiseGen.PerlinFbm(q * basePeriod, basePeriod, 4, 0.5f, seed);
+                        float perlin = CloudNoiseGen.PerlinFbm(q * basePeriod, basePeriod, octaves, 0.5f, seed);
                         perlin = (perlin * 0.5f) + 0.5f; // -> [0,1]
 
-                        float worleyBase = CloudNoiseGen.WorleyFbm(q * basePeriod, basePeriod, 3, 0.5f, seed + 991);
+                        float worleyBase = CloudNoiseGen.WorleyFbm(q * basePeriod, basePeriod, octaves, 0.5f, seed + 991);
 
                         // Horizon Zero Dawn recipe: Worley "inflates" Perlin while keeping connectivity.
                         float perlinWorley = CloudNoiseGen.Remap(perlin, worleyBase - 1f, 1f, 0f, 1f);
 
-                        float w1 = CloudNoiseGen.WorleyFbm(q * 4, 4, 3, 0.5f, seed + 13);
-                        float w2 = CloudNoiseGen.WorleyFbm(q * 7, 7, 3, 0.5f, seed + 29);
-                        float w3 = CloudNoiseGen.WorleyFbm(q * 11, 11, 3, 0.5f, seed + 47);
+                        float w1 = CloudNoiseGen.WorleyFbm(q * 4, 4, smallOctaves, 0.5f, seed + 13);
+                        float w2 = CloudNoiseGen.WorleyFbm(q * 7, 7, smallOctaves, 0.5f, seed + 29);
+                        float w3 = CloudNoiseGen.WorleyFbm(q * 10, 10, smallOctaves, 0.5f, seed + 47);
 
                         int i = x + (y * resolution) + (z * resolution * resolution);
                         pixels[i] = new Color(perlinWorley, w1, w2, w3);
                     }
                 }
-            }
+            });
 
             // Equalise the Perlin-Worley base (R) to a uniform [0,1] distribution.
             // Raw Perlin-Worley sits in a narrow band (~0.45..0.84, mean 0.67) and
@@ -298,7 +303,15 @@ namespace Galilego.Universe
             resolution = Mathf.Clamp(resolution, 4, 64);
             var pixels = new Color[resolution * resolution * resolution];
 
-            for (int z = 0; z < resolution; z++)
+            // Keep the finest Worley octave (period 20) at >= 3.2 voxels per cell:
+            // on a 32³ tile it was 1.6 voxels/cell, which baked the salt-and-pepper
+            // "вкрапления" straight into the detail field. Use 64³ (profile
+            // DetailTextureResolution) with the same 3/6/10 periods, 2 octaves each.
+            // A periodic low-frequency domain warp bends the Worley cells into
+            // organic cumulus billows instead of a regular honeycomb lattice
+            // (the honeycomb read as embossed leather under directional shading).
+            const float warpAmplitude = 0.10f;
+            System.Threading.Tasks.Parallel.For(0, resolution, z =>
             {
                 for (int y = 0; y < resolution; y++)
                 {
@@ -306,15 +319,28 @@ namespace Galilego.Universe
                     {
                         Vector3 uvw = new Vector3(x, y, z) / resolution;
 
-                        float d1 = CloudNoiseGen.WorleyFbm(uvw * 3, 3, 2, 0.5f, seed + 501);
-                        float d2 = CloudNoiseGen.WorleyFbm(uvw * 6, 6, 2, 0.5f, seed + 613);
-                        float d3 = CloudNoiseGen.WorleyFbm(uvw * 10, 10, 2, 0.5f, seed + 727);
+                        float wx = CloudNoiseGen.PerlinFbm(uvw * 2f, 2, 2, 0.5f, seed + 811);
+                        float wy = CloudNoiseGen.PerlinFbm(uvw * 2f, 2, 2, 0.5f, seed + 1223);
+                        float wz = CloudNoiseGen.PerlinFbm(uvw * 2f, 2, 2, 0.5f, seed + 1637);
+                        Vector3 q = uvw + (new Vector3(wx, wy, wz) * warpAmplitude);
+
+                        // Mix each Worley octave with a same-scale Perlin fBm:
+                        // pure Worley cells form a regular honeycomb lattice that
+                        // read as embossed leather under directional billow shading;
+                        // the Perlin share turns the cells into irregular, fluffy
+                        // puffs while keeping the rounded Worley volumes.
+                        float p1 = (CloudNoiseGen.PerlinFbm(q * 3f, 3, 2, 0.5f, seed + 911) * 0.5f) + 0.5f;
+                        float p2 = (CloudNoiseGen.PerlinFbm(q * 6f, 6, 2, 0.5f, seed + 917) * 0.5f) + 0.5f;
+                        float p3 = (CloudNoiseGen.PerlinFbm(q * 10f, 10, 2, 0.5f, seed + 931) * 0.5f) + 0.5f;
+                        float d1 = (0.55f * CloudNoiseGen.WorleyFbm(q * 3, 3, 2, 0.5f, seed + 501)) + (0.45f * p1);
+                        float d2 = (0.55f * CloudNoiseGen.WorleyFbm(q * 6, 6, 2, 0.5f, seed + 613)) + (0.45f * p2);
+                        float d3 = (0.55f * CloudNoiseGen.WorleyFbm(q * 10, 10, 2, 0.5f, seed + 727)) + (0.45f * p3);
 
                         int i = x + (y * resolution) + (z * resolution * resolution);
                         pixels[i] = new Color(d1, d2, d3, 1f);
                     }
                 }
-            }
+            });
 
             return ToTexture3D(pixels, resolution, TextureFormat.RGB24);
         }
@@ -496,62 +522,62 @@ namespace Galilego.Universe
             var depthValues = new float[count];
             var typeValues = new float[count];
 
-            for (int face = 0; face < 6; face++)
+            // Pure-math per-texel work: evaluate all six faces in parallel (the
+            // 256² weather bake was the bulk of a ~100 s single-threaded load).
+            int faceSize = resolution * resolution;
+            System.Threading.Tasks.Parallel.For(0, count, flat =>
             {
-                for (int y = 0; y < resolution; y++)
-                {
-                    float v = ((y + 0.5f) / resolution * 2f) - 1f;
-                    for (int x = 0; x < resolution; x++)
-                    {
-                        float u = ((x + 0.5f) / resolution * 2f) - 1f;
-                        Vector3 faceDir = FaceDirection(face, u, v).normalized;
-                        // Weather cubemap coordinates are the SHADER's body frame
-                        // (AstroFrame sim axes): the astro body-frame +Z north pole
-                        // was mapped to +Y by the (x, z, -y) bridge, so +Y is the
-                        // spin axis and longitude runs (cos L, 0, -sin L). The yaw
-                        // rotation below turns the field about +Y (the pole), so the
-                        // weather changes longitude without moving the poles or
-                        // changing the global coverage.
-                        Vector3 direction = new Vector3(
-                            (faceDir.x * yawCos) + (faceDir.z * yawSin),
-                            faceDir.y,
-                            (-faceDir.x * yawSin) + (faceDir.z * yawCos)).normalized;
-                        int flat = ((face * resolution) + y) * resolution + x;
+                int face = flat / faceSize;
+                int rem = flat - (face * faceSize);
+                int y = rem / resolution;
+                int x = rem - (y * resolution);
+                float v = ((y + 0.5f) / resolution * 2f) - 1f;
+                float u = ((x + 0.5f) / resolution * 2f) - 1f;
+                Vector3 faceDir = FaceDirection(face, u, v).normalized;
+                // Weather cubemap coordinates are the SHADER's body frame
+                // (AstroFrame sim axes): the astro body-frame +Z north pole
+                // was mapped to +Y by the (x, z, -y) bridge, so +Y is the
+                // spin axis and longitude runs (cos L, 0, -sin L). The yaw
+                // rotation below turns the field about +Y (the pole), so the
+                // weather changes longitude without moving the poles or
+                // changing the global coverage.
+                Vector3 direction = new Vector3(
+                    (faceDir.x * yawCos) + (faceDir.z * yawSin),
+                    faceDir.y,
+                    (-faceDir.x * yawSin) + (faceDir.z * yawCos)).normalized;
 
-                        Vector3 warped = WarpDirection(direction, weatherFrequency, seed);
-                        // Synoptic systems: one base frequency (weather cell) with
-                        // its own octave hierarchy, plus a half-frequency planetary
-                        // field so some systems grow much larger than others. The
-                        // smaller terms only rough the outlines into ragged fronts.
-                        float main = UnitNoise(warped, weatherFrequency, 4, 0.5f, seed + 71);
-                        float plan = UnitNoise(warped, planFrequency, 2, 0.5f, seed + 911);
-                        float meso = UnitNoise(direction, mesoFrequency, 2, 0.5f, seed + 173);
-                        float fine = UnitNoise(warped, fineFrequency, 2, 0.5f, seed + 311);
-                        float rawCov = 0.5f
-                            + (0.22f * (plan - 0.5f))
-                            + (0.52f * (main - 0.5f))
-                            + (0.12f * (meso - 0.5f))
-                            + (0.10f * (fine - 0.5f));
+                Vector3 warped = WarpDirection(direction, weatherFrequency, seed);
+                // Synoptic systems: one base frequency (weather cell) with
+                // its own octave hierarchy, plus a half-frequency planetary
+                // field so some systems grow much larger than others. The
+                // smaller terms only rough the outlines into ragged fronts.
+                float main = UnitNoise(warped, weatherFrequency, 4, 0.5f, seed + 71);
+                float plan = UnitNoise(warped, planFrequency, 2, 0.5f, seed + 911);
+                float meso = UnitNoise(direction, mesoFrequency, 2, 0.5f, seed + 173);
+                float fine = UnitNoise(warped, fineFrequency, 2, 0.5f, seed + 311);
+                float rawCov = 0.5f
+                    + (0.22f * (plan - 0.5f))
+                    + (0.52f * (main - 0.5f))
+                    + (0.12f * (meso - 0.5f))
+                    + (0.10f * (fine - 0.5f));
 
-                        // Independent mesoscale clumping field (its own warp and
-                        // seeds) so clusters do not line up with the cover contours.
-                        Vector3 clusterWarped = WarpDirection(direction, clusterFrequency, seed + 555);
-                        float rawCluster = UnitNoise(clusterWarped, clusterFrequency, 2, 0.5f, seed + 1051);
+                // Independent mesoscale clumping field (its own warp and
+                // seeds) so clusters do not line up with the cover contours.
+                Vector3 clusterWarped = WarpDirection(direction, clusterFrequency, seed + 555);
+                float rawCluster = UnitNoise(clusterWarped, clusterFrequency, 2, 0.5f, seed + 1051);
 
-                        // Vertical development and type are large-scale fields:
-                        // deep systems grow tall tops, their cores read as
-                        // stratiform decks, fair-weather fringes as cumulus.
-                        float rawDepth = (0.60f * (main - 0.5f)) + (0.40f * (plan - 0.5f)) + (0.25f * (meso - 0.5f));
-                        float typeNoise = UnitNoise(warped, typeFrequency, 2, 0.5f, seed + 733);
+                // Vertical development and type are large-scale fields:
+                // deep systems grow tall tops, their cores read as
+                // stratiform decks, fair-weather fringes as cumulus.
+                float rawDepth = (0.60f * (main - 0.5f)) + (0.40f * (plan - 0.5f)) + (0.25f * (meso - 0.5f));
+                float typeNoise = UnitNoise(warped, typeFrequency, 2, 0.5f, seed + 733);
 
-                        coverageRaw[flat] = rawCov;
-                        clusterValues[flat] = rawCluster;
-                        // Coverage-coupled part is added after rank equalisation.
-                        depthValues[flat] = 0.30f + (1.30f * rawDepth);
-                        typeValues[flat] = typeNoise;
-                    }
-                }
-            }
+                coverageRaw[flat] = rawCov;
+                clusterValues[flat] = rawCluster;
+                // Coverage-coupled part is added after rank equalisation.
+                depthValues[flat] = 0.30f + (1.30f * rawDepth);
+                typeValues[flat] = typeNoise;
+            });
 
             // Rank-equalise coverage and clumping to a uniform [0,1] over the
             // sphere: coverage then means an exact area fraction, and the clump

@@ -32,10 +32,60 @@ Two older bugs remain fixed for the same reason: the EarthClusters mask used to
 be 2D (`SampleCloudEarthMask` filled the whole shell wherever the 2D mask said
 cloud), and `_CldShapeTexelWorldSize` used to be clamped to 1 m so every shape
 lookup hit the top mip and erased all billows. The texel sizes are
-`1 / (freq * resolution)` (448 m shape, 15.7 m detail on Terra with the current
-profile).
+`1 / (freq * resolution)` (224 m shape at 128³, 7.8 m detail at 64³ on Terra
+with the current profile).
 
-## The EarthClusters field
+## Why ground-level clouds had lines and speckles (fixed)
+
+The user's launch-pad screenshot showed diagonal hatching across cloud faces and
+salt-and-pepper "вкрапления" along every edge. Four separate causes were found
+by A/B-toggling detail in the view march, detail in the shadow march, and the
+early-out:
+
+1. **The baked 3D noise was undersampled.** Shape 64³ stacked 4 Perlin / 3
+   Worley octaves, so the finest cells were only 1.33 voxels/cell; detail 32³
+   reached period 20 = 1.6 voxels/cell. Rank-equalising and thresholding that
+   alias grain produced pitted, noisy cloud edges. The bake is now band-limited:
+   `BuildShapeTexture` runs 3 octaves (periods 6/12/24) on a 128³ tile
+   (5.3 voxels/cell at the finest), `BuildDetailTexture` runs periods 3/6/10
+   × 2 octaves on 64³ (3.2 voxels/cell), and the detail field gets a periodic
+   low-frequency domain warp plus a 45 % Perlin fBm share per octave so its
+   Worley cells read as irregular puffs instead of a honeycomb. The bake is
+   `Parallel.For` over voxels/texels (weather 3.8 s, detail 1 s, shape ~10 s
+   on 32 threads instead of ~100 s single-threaded).
+2. **The shadow ray marched the 15-500 m detail field with 54-900 m steps.**
+   That aliased the sun transmittance into grid/stripes along the sun's screen
+   projection. `EarthLightOpticalDepth` is now shape-only (no billow detail) and
+   band-limits its shape LOD to the light step; the billow definition comes
+   from a directional shading term at the view sample: two blurry detail
+   fetches (`shadeLod = detailLod + 1.6`, i.e. ~300-500 m lumps) offset 150 m
+   toward the sun, used as `billowShade` 0.78..1.22. Using a sharper shader LOD
+   (`+0.85`) exposed the 167 m Worley lattice as a woven-mesh pattern, so the
+   blurry LOD is deliberate.
+3. **The view ray march sampled detail at mip 0 regardless of step size.** The
+   old spacing `shapeTexel * 0.35` gave ~31 steps of up to 200 m across the
+   4.5 km column from the ground, while the detail cells are 25-170 m. The
+   march is now uniform and adaptive: `targetDs = max(14 m, pixelCone * refT *
+   2.2)` (~35-50 m at ground level), capped by the profile's `StepCount` (96),
+   and every lookup is band-limited to `sampleWorld = max(pixelWorld, ds *
+   0.8)` (`shapeLod`, `detailLod`) with weather on the pixel footprint. The
+   density output also gets a smoothstep skirt so silhouettes fade in softly
+   instead of quantising onto step shells. A per-pixel interleaved-gradient
+   jitter shifts each ray's sample grid by a random fraction of one step, turning
+   the remaining coherent concentric-shell quadrature error into sub-pixel grain.
+4. **The clear-sky early-out used one midpoint weather sample.** Rays whose
+   midpoint direction fell in a clear column were discarded even when the
+   entry/exit crossed a cloudy column, cutting whole cloud systems with a hard
+   curved arc and straight-topped slivers. It now samples the synoptic cover at
+   12 %, 50 % and 88 % of the marched segment and discards only if all three are
+   clear (paths < 25 km; longer grazing paths are never discarded early).
+
+`pixelCone` no longer uses `fwidth(rd)`: on the old 24×48 dome the derivative
+jumped at triangle edges and fed seams into the LOD selection. `PlanetCloudsView`
+passes an analytic `_CldPixelAngle = 2·tan(fov/2)/pixelHeight` global and builds
+the dome at 48×96 minimum.
+
+## The EarthClusters field (unchanged layout, updated sizes)
 
 `CloudNoiseBaker.BuildEarthWeatherCubemap` bakes a 256² cubemap in the shader's
 body frame (the sim bridge maps the astro north pole +Z to **+Y**, so latitude is
@@ -120,25 +170,40 @@ of cumulus with blue gaps instead of clear sky or an overcast core.
 
 * Camera-centred dome with `SkyDomeLayout.Radius(camera)`; analytic shell
   intersection; `ZTest Always` + depth/planet occlusion as before.
-* Steps: `ceil(path / (shapeTexel * 0.35))`, clamped 16..72, spacing `u^1.3`.
+* Steps: uniform adaptive `targetDs = max(14, pixelCone * (marchStart +
+  totalPath/2) * 2.2)`, at least 16, at most the profile's `StepCount` (96);
+  per-pixel IGN jitter; `sampleWorld = max(pixelWorld, ds * 0.8)` drives
+  `shapeLod`/`detailLod` (weather uses the pixel footprint). Early-out: three
+  synoptic-cover samples at 12/50/88 % of the path, discard only if all clear
+  and `totalPath < 25000`.
 * **World-space lighting is radiometrically matched to the ground**:
   `_CldIntensity` scales `_CldRadianceScale` (`_TerrainRadianceScale = 2.8`),
   `_CldSkyAmbient` is `_SkyAmbientColor * _SkyAmbient * TerrainRadianceScale`,
-  and colour is kept a little toward neutral so clouds read white under warm
-  low sun. `Intensity = 1.15` is calibrated against the surface brightness.
-* Self-shadow: 5 steps towards the sun starting at `max(8, thickness * 0.012)`
-  (54 m) and doubling, **including the billow detail**; light optical depth
-  uses an effective extinction `lerp(1, 0.92, MultipleScattering)` and a
-  3-octave multiple-scattering transmittance; powder, Henyey-Greenstein phase
-  (g = 0.62) and a small sky + multiple-scattering ambient fill complete it.
+  `sunTint` is pulled 42 % toward neutral and warmed 25 % at low sun so clouds
+  read white under the warm low sun. `Intensity = 2.1` is calibrated against
+  the surface brightness.
+* Self-shadow: 5 doubling steps toward the sun starting at `max(8, thickness *
+  0.012)` (54 m), **shape-only** and band-limited to the light step; light
+  optical depth uses an effective extinction `lerp(1, 0.92, MultipleScattering)`
+  and the 3-octave transmittance `0.25·exp(-τ) + 0.42·exp(-0.30τ) +
+  0.33·exp(-0.08τ)` blended by `0.82·MS`. Powder, Henyey-Greenstein phase
+  (g = 0.78, forward-lobe weight 0.48), a directional billow shade (two
+  blurry detail fetches `shadeLod = detailLod + 1.6`, offset 0.30 tile toward
+  the sun) and a sky + multiple-scattering ambient that now drops from 0.86 at
+  cloud top to 0.28 at the base (`ambHeight = lerp(0.28, 0.86, smoothstep(0,1,
+  hFrac))`) complete it.
 * `PlanetCloudsView` sets only shader globals (`_CldDebugMode`,
-  `_CldNoiseStyle`, `_CldClusterStrength`, …); a loose material-property
-  override makes SRP Batcher shadow the global and breaks runtime profile
-  switches.
+  `_CldNoiseStyle`, `_CldClusterStrength`, `_CldPixelAngle`, …); a loose
+  material-property override makes SRP Batcher shadow the global and breaks
+  runtime profile switches.
 * Profile rebuild keys: changing `EarthClusterCellKm`, `EarthDetailCellKm`,
   `EarthWeatherCellKm`, `WeatherLongitudeOffsetDegrees`, `NoiseSeed`, texture
   resolutions or the body radius rebakes; `Coverage`, `ClusterStrength` and the
   optics are live shader globals.
+* Current `EarthClouds.asset` optics: `Extinction 0.009`, `PhaseAnisotropy
+  0.78`, `PowderStrength 0.30`, `MultipleScattering 0.88`, `Intensity 2.1`,
+  `DetailErosion 0.80`, `StepCount 96`, `LightSteps 5`,
+  `ShapeTextureResolution 128`, `DetailTextureResolution 64`.
 
 ## Ground shadows and other shaders
 
@@ -178,11 +243,12 @@ unity command run_script --file AgentScripts/CloudTools.cs --entry CloudTools.Re
 Debug modes on the profile: 1 alpha, 2 coverage (R), 3 transmittance, 4 step
 fraction, 5 shape LOD, 6 clump field (B), 7 vertical depth (G), 8 weather LOD.
 
-Expected numbers on Terra (seed 1337, final `EarthClouds.asset`): bake ≈ 12.8 s
-at weather 256², shape 64³, detail 32³; weather cell 197 347 m, clump ~76 km,
-cluster cell 28 705 m, detail cell 502 m; coverage 0.33 visible (alpha > 0.02)
-/ 0.28 opaque (alpha > 0.5). The volume shader did no extra texture fetches in
-the raymarch loop, so frame cost is the same as the previous EarthClusters pass.
+Expected numbers on Terra (seed 1337, final `EarthClouds.asset`): bake ≈ 15 s
+parallel (weather 256² ~3.8 s, shape 128³ ~10 s, detail 64³ ~1 s); weather cell
+197 347 m, clump ~76 km, cluster cell 28 705 m, detail cell 502 m; texel sizes
+224 m shape / 7.8 m detail; coverage ~0.33 visible (alpha > 0.02) / ~0.28
+opaque (alpha > 0.5). StepCount 96 / LightSteps 5 gave the same clean ground
+look as 128/6 in the final A/B.
 `recompile` alone does not pick up `.shader`/`.hlsl` edits when no C# changed:
 run `CloudTools.Reimport` after editing shaders.
 
@@ -198,5 +264,9 @@ run `CloudTools.Reimport` after editing shaders.
   (and ~9 px from 350 km); the field then reads as textured puffs inside
   coherent clusters. That is the 3D shape LOD, not weather speckle — the
   cluster layout stays driven by the synoptic + clump fields.
-* Shape texture is 64³; bumping it to 128³ would sharpen individual billows but
-  multiplies the CPU bake time (~5× the shape portion).
+* Shape texture is 128³ (bake ~10 s parallel, ~25 s cold single-threaded);
+  96³ is the minimum for the 3-octave period-24 lattice to stay at >= 4
+  voxels/cell. Detail is 64³ so the period-20 Worley octave is 3.2 voxels/cell.
+* Detail billow shading is deliberately evaluated at a blurred mip
+  (`detailLod + 1.6`); sharper LODs reveal the ~167 m Worley lattice as a
+  woven-mesh pattern even after the domain warp and Perlin mix.

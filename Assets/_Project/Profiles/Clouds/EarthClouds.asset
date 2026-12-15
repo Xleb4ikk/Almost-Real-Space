@@ -35,22 +35,22 @@ MonoBehaviour:
     ShapeCellMeters: 18000
     DetailCellMeters: 1800
     WeatherCellMeters: 200000
-    DetailErosion: 0.55
+    DetailErosion: 0.8
     BottomFeather: 0.015
     TopFeather: 0.03
     WindVelocityMps: {x: 6, y: 0, z: 2}
     CloudShadowStrength: 0.7
-    Extinction: 0.016
+    Extinction: 0.009
     ScatterAlbedo: 0.98
-    PhaseAnisotropy: 0.62
-    PowderStrength: 0.6
-    MultipleScattering: 0.75
-    Intensity: 1.15
+    PhaseAnisotropy: 0.78
+    PowderStrength: 0.3
+    MultipleScattering: 0.88
+    Intensity: 2.1
     AmbientTint: {r: 0.7, g: 0.78, b: 0.92, a: 1}
-    StepCount: 72
+    StepCount: 96
     LightSteps: 5
     EarlyExitTransmittance: 0.015
-    ShapeTextureResolution: 64
-    DetailTextureResolution: 32
+    ShapeTextureResolution: 128
+    DetailTextureResolution: 64
     WeatherTextureResolution: 256
     NoiseSeed: 1337

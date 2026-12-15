@@ -281,12 +281,13 @@ float CldEarthDensityWithWeather(float3 posRel, CldEarthWeather w, float shapeLo
         float4 det = SAMPLE_TEXTURE3D_LOD(_CldDetailTex, sampler_CldDetailTex, detailCoord, detailLod);
         detailFbm = dot(det.rgb, float3(0.57, 0.29, 0.14));
 
-        // Billows: the 100-500 m detail field also wrinkles the iso-surface
-        // itself, not only its rim, so tops are bumpy and cast their own
-        // micro-shadows instead of reading as smooth puddles.
-        // detailFbm has mean 0.485 and std 0.080 (Worley fBm averages 3 octaves):
-        // stretch it so the 100-500 m billows actually wrinkle the iso-surface.
-        normShape = saturate(normShape + ((detailFbm - 0.485) * 0.75));
+        // Billows: the 100-500 m detail field wrinkles the iso-surface itself,
+        // not only its rim, so tops are bumpy instead of reading as smooth
+        // puddles. The amplitude is deliberately moderate and band-limited by
+        // detailLod: a strong wrinkle turns into pixel-sized pitting as soon as
+        // the 50-150 m Worley cells approach the pixel/step footprint (the old
+        // 0.75 amplitude was the salt-and-pepper "вкрапления" at ground level).
+        normShape = saturate(normShape + ((detailFbm - 0.485) * 0.36));
     }
 
     float threshold = 1.0 - localCov;
@@ -302,13 +303,18 @@ float CldEarthDensityWithWeather(float3 posRel, CldEarthWeather w, float shapeLo
         float typeWeight = lerp(0.85, 1.12, w.type);
         float erode = _CldDetailErosion * typeWeight
             * (0.16 + (0.42 * topWeight) + (0.42 * edgeWeight))
-            * (1.0 - detailFbm) * 0.72;
+            * (1.0 - detailFbm) * 0.50;
         erode = saturate(erode);
         shapeDensity = saturate((shapeDensity - erode) / max(0.001, 1.0 - erode));
     }
 
-    return shapeDensity;
+    // Soft optical skirt: density ramps in gently at the cloud boundary instead
+    // of switching on linearly, so silhouettes stay wispy and stop quantising
+    // onto the ray-march step shells.
+    return shapeDensity * shapeDensity * (3.0 - (2.0 * shapeDensity));
 }
+
+
 
 float CldEarthDensity(float3 posRel, float shapeLod, float detailLod, float weatherLod, bool withDetail)
 {

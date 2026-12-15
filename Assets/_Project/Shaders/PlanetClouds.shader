@@ -66,6 +66,7 @@ Shader "Galilego/PlanetClouds"
             float _CldEarlyExitT;
             float _CldDebugMode;
             float _CldIgnoreCockpitDepth;
+            float _CldPixelAngle;
 
             #define CLD_PI 3.14159265358979
             #define CLD_NEAR_OCCLUDER_M 1000.0
@@ -208,14 +209,14 @@ Shader "Galilego/PlanetClouds"
             // =================================================================
 
             float EarthLightOpticalDepth(float3 posRel, float3 sunDir, CldEarthWeather w,
-                float shapeLod, float detailLod, float baseStep)
+                float pixelWorld, float baseStep)
             {
                 float opticalDepth = 0.0;
                 // Start with short steps inside the lit cloud skin (~30-60 m):
                 // under a low sun a 500 m first step sampled deep shadow and killed
                 // the whole sunlit top. Steps double each iteration so five samples
                 // still cover the full cloud depth for the dark base.
-                float stepSize = max(6.0, baseStep);
+                float stepSize = max(8.0, baseStep);
                 float t = stepSize * 0.5;
                 int steps = clamp((int)_CldLightSteps, 2, 8);
                 float sigmaExt = max(1e-5, _CldExtinction);
@@ -223,6 +224,7 @@ Shader "Galilego/PlanetClouds"
                 // one straight Beer-Lambert pass: the single-scatter shadow ray
                 // uses an effective extinction reduced by multiple scattering.
                 float sunExtinctionScale = lerp(1.0, 0.92, saturate(_CldMultipleScattering));
+                float shapeTexel = max(1.0, _CldShapeTexelWorldSize);
 
                 for (int i = 0; i < 8; i++)
                 {
@@ -239,9 +241,17 @@ Shader "Galilego/PlanetClouds"
                         break;
                     }
 
-                    // Include the billow detail in the shadow ray: without it the
-                    // micro-relief cast no shadow and sunlit tops read as flat white.
-                    float d = CldEarthDensityWithWeather(p, w, shapeLod + 1.5, detailLod + 1.0, true);
+                    // Band-limit the shadow density to the light sample spacing
+                    // (and the pixel footprint). Sampling the 20-500 m detail
+                    // octaves with 50-900 m light steps aliased the sun ray into
+                    // the fine stripes / hatching that ran along the sun direction.
+                    float foot = max(stepSize * 0.85, max(pixelWorld, 8.0));
+                    float shapeLod = clamp(log2(max(foot / shapeTexel, 1.0)), 0.0, 5.0) + 0.35;
+                    // Shadow density is shape-only (no billow detail): marching
+                    // the 100-500 m Worley field with 50-900 m light steps aliased
+                    // the sunlight into stripes/hatching along the sun direction.
+                    // Billow shading is applied analytically at the view sample.
+                    float d = CldEarthDensityWithWeather(p, w, shapeLod, 0.0, false);
                     opticalDepth += d * stepSize * sigmaExt * sunExtinctionScale;
                     if (opticalDepth > 14.0)
                     {
@@ -261,21 +271,21 @@ Shader "Galilego/PlanetClouds"
             {
                 float single = exp(-opticalDepth);
                 // Three scattering octaves (Schneider's approximation): sunlight
-                // diffuses ~1/8 extinction deep into the cloud, so sunlit tops stay
-                // bright and shadowed faces stay soft instead of collapsing black.
-                float multi = (0.30 * exp(-opticalDepth))
-                    + (0.40 * exp(-opticalDepth * 0.35))
-                    + (0.30 * exp(-opticalDepth * 0.12));
-                return lerp(single, multi, 0.72 * saturate(_CldMultipleScattering));
+                // diffuses deep into the cloud, so sunlit tops stay bright and
+                // shadowed faces keep a soft glow instead of collapsing black.
+                float multi = (0.25 * exp(-opticalDepth))
+                    + (0.42 * exp(-opticalDepth * 0.30))
+                    + (0.33 * exp(-opticalDepth * 0.08));
+                return lerp(single, multi, 0.82 * saturate(_CldMultipleScattering));
             }
 
             float EarthPhase(float cosTheta)
             {
                 float g = clamp(_CldPhaseG, 0.0, 0.9);
                 float hg = HenyeyGreenstein(cosTheta, g);
-                // Normalised so isotropic scattering is 1; 40% forward lobe gives the
-                // bright silver lining around the sun without killing the rest.
-                return lerp(1.0, hg, 0.40);
+                // Normalised so isotropic scattering is 1; the forward lobe gives
+                // the bright silver lining around the sun without killing the rest.
+                return lerp(1.0, hg, 0.48);
             }
 
             float4 Frag(Varyings input) : SV_Target
@@ -371,42 +381,60 @@ Shader "Galilego/PlanetClouds"
                 float debugLod = 0.0;
                 float debugWeatherLod = 0.0;
 
+                float pixelCone = max(_CldPixelAngle, 1e-6);
+
                 if (_CldNoiseStyle > 0.5)
                 {
                     // ---- EarthClusters: real volumetric cloud columns ----------
-                    float3 pm = ro + (rd * (marchStart + (totalPath * 0.5)));
-                    CldEarthWeather wMid = CldEarthSampleWeather(pm, 0.0);
-                    float midAmount;
-                    float midTop;
-                    float midBase;
-                    CldEarthColumn(wMid, midAmount, midTop, midBase);
-
-                    // Clear sky columns are by far the common case: one weather
-                    // lookup rejects them before any 3D texture fetch (valid for
-                    // rays that stay in one column, i.e. short paths).
-                    if (totalPath < 25000.0 && midAmount <= 0.001)
+                    // Clear-sky early-out: sample the synoptic cover at three
+                    // points along the ray and discard only if ALL of them are
+                    // clear. The old single mid-point test rejected rays whose
+                    // midpoint fell in a clear column while the entry/exit still
+                    // crossed a cloudy one — a hard curved edge that sliced whole
+                    // cloud systems out of the sky with straight-topped slivers.
+                    if (totalPath < 25000.0)
                     {
-                        discard;
+                        float3 p0 = ro + (rd * (marchStart + (totalPath * 0.12)));
+                        float3 p1 = ro + (rd * (marchStart + (totalPath * 0.50)));
+                        float3 p2 = ro + (rd * (marchStart + (totalPath * 0.88)));
+                        float maxCov = max(
+                            max(CldEarthSampleWeather(p0, 0.0).cov, CldEarthSampleWeather(p1, 0.0).cov),
+                            CldEarthSampleWeather(p2, 0.0).cov);
+                        float coverCols = min(1.0, clamp(_CldCoverage, 0.0001, 1.0) * 1.12);
+                        float amountCheck = saturate((maxCov - (1.0 - coverCols)) / coverCols);
+                        if (amountCheck <= 0.001)
+                        {
+                            discard;
+                        }
                     }
 
-                    float pixelCone = length(fwidth(rd));
                     float shapeTexel = max(1.0, _CldShapeTexelWorldSize);
                     float detailTexel = max(1.0, _CldDetailTexelWorldSize);
                     float weatherTexel = max(1.0, _CldWeatherTexelWorldSize);
 
-                    // Step count follows the 3D texel size (a third of a shape
-                    // texel per step, 16..max). Spacing is only mildly non-uniform
-                    // (u^1.3): a strong 1.7 power left ~17 steps on a 5 km oblique
-                    // path and terraced cloud tops into visible raymarch ripples.
-                    int steps = clamp((int)ceil(totalPath / max(shapeTexel * 0.35, 1.0)), 16, maxSteps);
-                    float stepPower = 1.30;
+                    // Uniform adaptive march: steps target ~2.2 pixel footprints at
+                    // the middle of the marched segment (never below 14 m), capped
+                    // by the profile's step budget. This replaces the old
+                    // shapeTexel*0.35 spacing, which at ground level gave ~31 steps
+                    // of up to 200 m across the 4.5 km column — far coarser than
+                    // the 20-500 m billow octaves it sampled.
+                    float refT = max(1.0, marchStart + (totalPath * 0.5));
+                    float targetDs = max(14.0, pixelCone * refT * 2.2);
+                    int steps = clamp((int)ceil(totalPath / targetDs), 16, maxSteps);
+                    float ds = totalPath / (float)steps;
 
                     float cosSunView = dot(rd, sunDir);
                     float phase = EarthPhase(cosSunView);
                     float sigmaExt = max(1e-5, _CldExtinction);
                     float lightStepBase = max(8.0, thickness * 0.012);
 
-                    float prevU = 0.0;
+                    // Per-pixel sample jitter (interleaved gradient noise): shifts
+                    // each ray's sample grid by a random fraction of one step.
+                    // Coherent uniform steps left faint concentric shells / vertical
+                    // striping in flat cloud faces; the jitter turns that quadrature
+                    // error into sub-pixel grain instead of visible lines.
+                    float ign = frac(52.9829189 * frac(dot(input.positionCS.xy, float2(0.06711056, 0.00583715))));
+
                     [loop]
                     for (int i = 0; i < 128; i++)
                     {
@@ -415,21 +443,19 @@ Shader "Galilego/PlanetClouds"
                             break;
                         }
 
-                        float nextU = (float)(i + 1) / (float)steps;
-                        float midU = ((float)i + 0.5) / (float)steps;
-                        float tPrev = marchStart + (totalPath * pow(prevU, stepPower));
-                        float tNext = marchStart + (totalPath * pow(nextU, stepPower));
-                        prevU = nextU;
-
-                        float ds = max(0.5, tNext - tPrev);
-                        float t = marchStart + (totalPath * pow(midU, stepPower));
+                        float t = marchStart + (((float)i + ign) * ds);
                         float3 p = ro + (rd * t);
 
                         float pixelWorld = max(pixelCone * max(t, 1.0), 1.0);
-                        float shapeLod = clamp(log2(max(pixelWorld / shapeTexel, 1.0)), 0.0, 5.0);
-                        float detailLod = clamp(log2(max(pixelWorld / detailTexel, 1.0)), 0.0, 5.0);
+                        // Band-limit every 3D noise lookup to the coarser of the
+                        // pixel footprint and the ray step. Sampling the detail
+                        // texture at mip 0 with 70-200 m steps aliased the billows
+                        // into the salt-and-pepper gravel on every cloud edge.
+                        float sampleWorld = max(pixelWorld, ds * 0.80);
+                        float shapeLod = clamp(log2(max(sampleWorld / shapeTexel, 1.0)), 0.0, 5.0);
+                        float detailLod = clamp(log2(max(sampleWorld / detailTexel, 1.0)), 0.0, 5.0);
                         float weatherLod = clamp(log2(max(pixelWorld / weatherTexel, 1.0)), 0.0, 5.0);
-                        debugLod = shapeLod;
+                        debugLod = max(shapeLod, detailLod);
                         debugWeatherLod = weatherLod;
 
                         CldEarthWeather w = CldEarthSampleWeather(p, weatherLod);
@@ -438,8 +464,28 @@ Shader "Galilego/PlanetClouds"
                         {
                             debugSteps += 1.0;
 
-                            float tauSun = EarthLightOpticalDepth(p, sunDir, w, shapeLod, detailLod, lightStepBase);
+                            float tauSun = EarthLightOpticalDepth(p, sunDir, w, pixelWorld, lightStepBase);
                             float sunTrans = EarthSunTransmittance(tauSun);
+                            // Directional billow shading: compare the billow field
+                            // at this sample with one offset 150 m toward the sun.
+                            // Slopes facing the sun brighten, lee sides cool — real
+                            // lumpy shading without the aliased detail shadow ray.
+                            // Shading samples use a much blurrier mip than density
+                            // (roughly 250-400 m billows, never Worley cell walls),
+                            // so the surface reads as soft cumulus, not leather grain.
+                            float shadeLod = min(detailLod + 1.6, 5.0);
+                            float3 sunBody = mul((float3x3)_CldWorldToBody, sunDir);
+                            float3 detailCoord = (mul(_CldWorldToBody, float4(p, 1.0)).xyz + _CldDetailWindOffset)
+                                * _CldDetailFreq;
+                            float4 detCenter = SAMPLE_TEXTURE3D_LOD(
+                                _CldDetailTex, sampler_CldDetailTex, detailCoord, shadeLod);
+                            float4 detSun = SAMPLE_TEXTURE3D_LOD(
+                                _CldDetailTex, sampler_CldDetailTex,
+                                detailCoord + (sunBody * 0.30), shadeLod);
+                            float detailCenterFbm = dot(detCenter.rgb, float3(0.57, 0.29, 0.14));
+                            float detailSunFbm = dot(detSun.rgb, float3(0.57, 0.29, 0.14));
+                            float billowLight = saturate(0.5 + ((detailSunFbm - detailCenterFbm) * 4.5));
+                            float billowShade = lerp(0.78, 1.22, billowLight);
                             float powder = 1.0 - exp(-density * sigmaExt * 16.0 * _CldPowderStrength);
 
                             float radialSunRaw = dot(normalize(p), sunDir);
@@ -453,26 +499,29 @@ Shader "Galilego/PlanetClouds"
                             // White droplets read white even under warm low sun; keep
                             // some of the solar tint but pull it toward neutral.
                             float sunLum = dot(sunTint, float3(0.2126, 0.7152, 0.0722));
-                            sunTint = lerp(sunTint, float3(sunLum, sunLum, sunLum), 0.30);
+                            sunTint = lerp(sunTint, float3(sunLum, sunLum, sunLum), 0.42);
                             float lowSun = 1.0 - smoothstep(0.02, 0.30, radialSun);
-                            sunTint = lerp(sunTint, sunTint * float3(1.06, 0.74, 0.50), lowSun * 0.35);
+                            sunTint = lerp(sunTint, sunTint * float3(1.06, 0.80, 0.60), lowSun * 0.25);
 
                             float3 sunE = sunTint * (_CldIntensity * _CldRadianceScale);
                             float hFrac = saturate((length(p) - _CldBottomRadius) / thickness);
 
                             float3 skyAmb = _CldSkyAmbient;
-                            float ambHeight = 0.42 + (0.34 * smoothstep(0.0, 0.72, hFrac));
+                            // Sky light comes from above: cloud undersides sit in
+                            // cooler, darker ambient than sunlit tops. The old
+                            // 0.42..0.76 range flattened every underside to gray.
+                            float ambHeight = lerp(0.28, 0.86, smoothstep(0.0, 1.0, hFrac));
                             float3 ambient = _CldAmbientTint.rgb * skyAmb * ambHeight;
                             // Multiple-scattered sunlight fills shadows on bodies seen
                             // from deep space, where _CldSkyAmbient is zero.
                             ambient += _CldAmbientTint.rgb * sunE
-                                * ((0.020 + (_CldMultipleScattering * 0.050)) * (0.40 + (0.60 * hFrac)));
+                                * ((0.016 + (_CldMultipleScattering * 0.036)) * (0.40 + (0.60 * hFrac)));
 
                             float powderWeight = saturate((cosSunView * 0.5) + 0.5) * 0.85;
                             float powderMul = lerp(1.0, powder, powderWeight);
 
                             float3 sunLit = sunE * (_CldScatterAlbedo * phase * sunTrans * powderMul * dayW);
-                            float3 lit = sunLit + (ambient * _CldScatterAlbedo * ambientW);
+                            float3 lit = (sunLit * billowShade) + (ambient * _CldScatterAlbedo * ambientW * lerp(1.0, billowShade, 0.45));
 
                             float sigmaT = sigmaExt * density;
                             float segT = exp(-sigmaT * ds);
@@ -489,14 +538,13 @@ Shader "Galilego/PlanetClouds"
                 else
                 {
                     // ---- LegacyBands -------------------------------------------
-                    float pixelCone = length(fwidth(rd));
                     float shapeTexel = max(1.0, _CldShapeTexelWorldSize);
                     float weatherTexel = max(1.0, _CldWeatherTexelWorldSize);
 
                     float dsTarget = max(1.0, shapeTexel * 0.5);
                     int steps = clamp((int)ceil(totalPath / dsTarget), 3, maxSteps);
                     float ds = totalPath / (float)steps;
-                    float pixelWorldSize = max(length(fwidth(rd)) * max(marchStart + ds, 1.0), ds);
+                    float pixelWorldSize = max(pixelCone * max(marchStart + ds, 1.0), ds);
                     float lod = clamp(log2(max(pixelWorldSize / shapeTexel, 1.0)), 0.0, 6.0);
                     float weatherLod = clamp(log2(max(pixelWorldSize / weatherTexel, 1.0)), 0.0, 5.0);
                     debugLod = lod;
