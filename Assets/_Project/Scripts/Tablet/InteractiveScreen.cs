@@ -28,6 +28,9 @@ namespace Galilego.Tablet
         [Tooltip("Приближаться только сидя (стоя экран не подсвечивается и не реагирует на E).")]
         public bool RequireSeated = true;
 
+        [Tooltip("Экран не реагирует на E, пока идёт стройка (у телевизора в стройке ПКМ переключает режим).")]
+        public bool HideInBuildMode;
+
         [Tooltip("Искать ShipTablet выше по иерархии. Выключено для планшетов со своим экраном (навигационный).")]
         public bool AutoResolve = true;
 
@@ -43,6 +46,8 @@ namespace Galilego.Tablet
         private float signNormal = 1f;
         private float signUp = 1f;
         private bool frameReady;
+        private Galilego.Universe.SimulationRunner runner;
+        private bool runnerSearched;
 
         public override string Prompt
         {
@@ -60,6 +65,20 @@ namespace Galilego.Tablet
             if (ScreenRenderer == null || (Tablet != null && Tablet.Expanded))
             {
                 return false;
+            }
+
+            if (HideInBuildMode)
+            {
+                if (!runnerSearched)
+                {
+                    runnerSearched = true;
+                    runner = FindAnyObjectByType<Galilego.Universe.SimulationRunner>();
+                }
+
+                if (runner != null && runner.BuildMode)
+                {
+                    return false;
+                }
             }
 
             return !RequireSeated || (player != null && player.Seated);

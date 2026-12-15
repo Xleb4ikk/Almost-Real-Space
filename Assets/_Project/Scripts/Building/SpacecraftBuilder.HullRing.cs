@@ -381,6 +381,13 @@ namespace Galilego.Building
                 return;
             }
 
+            // A wider pane must not grow across a wall-mounted television: stop
+            // the drag at the share where the glass would reach the panel.
+            if (TvBlocksWindowShare(index, share))
+            {
+                return;
+            }
+
             part.WindowShare = share;
             part.Metrics = PartCatalog.MeasureHullRingKind(
                 part.Kind, part.Metrics.Radius, part.Metrics.Height, part.Sealed, share);

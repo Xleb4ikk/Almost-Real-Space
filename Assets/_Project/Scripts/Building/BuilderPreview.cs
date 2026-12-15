@@ -57,6 +57,10 @@ namespace Galilego.Building
         private float topRadius = -1f;
         private float height = -1f;
         private bool hullRingSealed;
+        // Bounds centre of the live part in the spinner's local frame: the
+        // turntable spins around this point, not around the part pivot (radial
+        // parts such as the TV live at the ring axis, far from the panel centre).
+        private Vector3 visualCenterLocal;
 
         /// <summary>Rendered size of the live part (renderer bounds, not metrics).</summary>
         private float frameHeight = 1f;
@@ -138,6 +142,8 @@ namespace Galilego.Building
 
             spin += Time.unscaledDeltaTime * SpinDegreesPerSecond;
             spinner.localRotation = Quaternion.Euler(0f, spin, 0f);
+            spinner.localPosition = new Vector3(0f, frameHeight * 0.5f, 0f)
+                - (spinner.localRotation * visualCenterLocal);
 
             if (visual != null && visual.Root != null && Time.unscaledTime >= nextRender)
             {
@@ -242,6 +248,9 @@ namespace Galilego.Building
 
             // M-10 ladder: the default demo ladder (outer skin, 2.4 m under the landing).
             AddIconJob(PartKind.Ladder, null, PartCatalog.MeasureLadderDefault(), null);
+
+            // M-12 wall television: bent to a default 3 m ring's bore.
+            AddIconJob(PartKind.Tv, null, PartCatalog.MeasureTv(PartCatalog.TvDefaultRadius), null);
         }
 
         /// <summary>
@@ -319,9 +328,11 @@ namespace Galilego.Building
 
             Vector3 previousPosition = spinner.localPosition;
             Quaternion previousRotation = spinner.localRotation;
-            spinner.localRotation = Quaternion.identity;
-            StandOnGrid(probe.Root, onGrid, out float iconHeight, out float iconRadius);
+            // Spin FIRST, then centre: StandOnGrid shifts the spinner by the
+            // bounds centre measured in the current pose, so the portrait is
+            // centred even for radial parts whose pivot is far from the panel.
             spinner.localRotation = Quaternion.Euler(0f, IconSpinDegrees, 0f);
+            StandOnGrid(probe.Root, onGrid, out float iconHeight, out float iconRadius);
 
             Vector3 previousCameraPosition = camera.transform.position;
             Quaternion previousCameraRotation = camera.transform.rotation;
@@ -330,7 +341,8 @@ namespace Galilego.Building
             Vector3 previousFloor = floor != null ? floor.transform.localScale : Vector3.one;
 
             float iconMargin = kind == PartKind.Shelf ? IconMargin * 1.16f
-                : kind == PartKind.Floor || kind == PartKind.HullCap ? IconMargin * 1.20f : IconMargin;
+                : kind == PartKind.Floor || kind == PartKind.HullCap ? IconMargin * 1.20f
+                : kind == PartKind.Tv ? IconMargin * 1.14f : IconMargin;
             Frame(iconHeight, iconRadius, ViewDirection(kind), iconMargin, onGrid);
 
             // The icon is shot in the same studio as the live frame: without its own
@@ -890,6 +902,14 @@ namespace Galilego.Building
                 // seat, the arms and the backrest together.
                 direction = (direction + (Vector3.up * 0.45f)).normalized;
             }
+            else if (kind == PartKind.Tv)
+            {
+                // The panel is shot from the FRONT (its screen faces local -X)
+                // at a slight three-quarter angle, so the card shows the display
+                // and the bent chamfered housing, never the blank back.
+                direction = Quaternion.Euler(0f, IconSpinDegrees, 0f)
+                    * new Vector3(-1f, 0.34f, 0.30f).normalized;
+            }
 
             return direction;
         }
@@ -1087,9 +1107,11 @@ namespace Galilego.Building
             // its pivot, and would otherwise hang over the card edge).
             spinner.localRotation = Quaternion.identity;
             StandOnGrid(visual.Root, true, out frameHeight, out frameRadius);
+            visualCenterLocal = new Vector3(0f, frameHeight * 0.5f, 0f) - spinner.localPosition;
 
             float previewMargin = kind == PartKind.Shelf ? FrameMargin * 1.10f
-                : kind == PartKind.Floor || kind == PartKind.HullCap ? FrameMargin * 1.14f : FrameMargin;
+                : kind == PartKind.Floor || kind == PartKind.HullCap ? FrameMargin * 1.14f
+                : kind == PartKind.Tv ? FrameMargin * 1.10f : FrameMargin;
             Frame(frameHeight, frameRadius, ViewDirection(kind), previewMargin);
             BuildStudioLights(Mathf.Max(frameHeight, frameRadius * 2f), kind);
 

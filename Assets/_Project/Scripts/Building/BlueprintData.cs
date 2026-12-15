@@ -59,6 +59,9 @@ namespace Galilego.Building
         /// <summary>M-10 ladder: what it stands on (0 skin, 1 ring bore, 2 deck-hole rim). Old files: 0.</summary>
         public int LadderMode;
 
+        /// <summary>M-12 television: 0 — ship data screen, 1 — navigation screen. Old files: 0.</summary>
+        public int TvMode;
+
         public bool TopOccupied;
         public bool BottomOccupied;
         public string EngineId;

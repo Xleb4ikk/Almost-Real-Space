@@ -66,7 +66,15 @@ namespace Galilego.Building
         /// the landing, the held drag pulls the foot down to the floor. Not a stack
         /// node; the part rotation points the climber side away from the wall.
         /// </summary>
-        Ladder = 12
+        Ladder = 12,
+
+        /// <summary>
+        /// M-12 wall television: a thin flat panel bent to the inner wall of a hull
+        /// ring (metal sectors only — never over glazing). Shows the ship data
+        /// screen by default; empty-hand RMB in build mode toggles it to the
+        /// navigation screen. Not a stack node.
+        /// </summary>
+        Tv = 13
     }
 
     /// <summary>
@@ -304,6 +312,13 @@ namespace Galilego.Building
         /// the part metrics (Height, Radius, Top); the rotation carries the facing.
         /// </summary>
         public int LadderMode;
+
+        /// <summary>
+        /// Television only: what the screen shows. 0 — ship data tablet (default),
+        /// 1 — navigation map. Toggled by an empty-hand RMB on the placed TV in
+        /// build mode; kept in blueprints, launch history and undo/redo.
+        /// </summary>
+        public int TvMode;
 
         /// <summary>Something already sits on the top node.</summary>
         public bool TopOccupied;

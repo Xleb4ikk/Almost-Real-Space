@@ -24,6 +24,7 @@ namespace Galilego.Building
         private static Texture2D hullCap;
         private static Texture2D chair;
         private static Texture2D ladder;
+        private static Texture2D tv;
 
         private static readonly System.Collections.Generic.Dictionary<string, Texture2D> overrides =
             new System.Collections.Generic.Dictionary<string, Texture2D>();
@@ -113,6 +114,13 @@ namespace Galilego.Building
                     }
 
                     return ladder;
+                case PartKind.Tv:
+                    if (tv == null)
+                    {
+                        tv = DrawTv();
+                    }
+
+                    return tv;
                 default:
                     if (tank == null)
                     {
@@ -810,6 +818,115 @@ namespace Galilego.Building
             }
 
             return Finish(pixels);
+        }
+
+        // ─── M-12 wall television: curved flat panel, front view ─────────────
+
+        private static Texture2D DrawTv()
+        {
+            var pixels = NewCanvas(new Color(0f, 0f, 0f, 0f));
+            int left = 9;
+            int right = 86;
+            int top = 24;
+            int bottom = 70;
+
+            // Curved housing: the top and bottom edges bow slightly like the
+            // bent panel, the sides are darker anodised graphite.
+            for (int x = left; x <= right; x++)
+            {
+                float t = (x - ((left + right) * 0.5f)) / ((right - left) * 0.5f);
+                int bow = Mathf.RoundToInt(3f * (1f - (t * t)));
+                for (int y = top - bow; y <= bottom + bow; y++)
+                {
+                    float v = (y - top) / (float)(bottom - top);
+                    float shade = 0.85f + (0.25f * Mathf.Cos((t * Mathf.PI) * 0.5f));
+                    var c = new Color(0.085f * shade, 0.095f * shade, 0.110f * shade);
+                    if (y <= top - bow + 1 || y >= bottom + bow - 1 || x <= left + 1 || x >= right - 1)
+                    {
+                        c = new Color(0.24f, 0.26f, 0.29f);
+                    }
+
+                    Set(pixels, x, y, c);
+                }
+            }
+
+            // Satin chamfer line and glossy bezel.
+            for (int x = left + 3; x <= right - 3; x++)
+            {
+                float t = (x - ((left + right) * 0.5f)) / ((right - left) * 0.5f);
+                int bow = Mathf.RoundToInt(3f * (1f - (t * t)));
+                Set(pixels, x, top - bow + 3, new Color(0.46f, 0.49f, 0.53f));
+                Set(pixels, x, bottom + bow - 3, new Color(0.32f, 0.34f, 0.37f));
+            }
+
+            // Screen glass.
+            int sl = 14;
+            int sr = 81;
+            int st = 29;
+            int sb = 64;
+            for (int y = st; y <= sb; y++)
+            {
+                for (int x = sl; x <= sr; x++)
+                {
+                    float u = (x - sl) / (float)(sr - sl);
+                    float v = (y - st) / (float)(sb - st);
+                    var c = Color.Lerp(new Color(0.025f, 0.045f, 0.060f), new Color(0.045f, 0.095f, 0.115f), v);
+                    if (((x - sl) % 12) == 0 || ((y - st) % 12) == 0)
+                    {
+                        c = Color.Lerp(c, new Color(0.10f, 0.28f, 0.34f), 0.55f);
+                    }
+
+                    Set(pixels, x, y, c);
+                }
+            }
+
+            // Mini telemetry panels on the display.
+            FillTvRect(pixels, sl + 3, st + 3, 20, 14, new Color(0.045f, 0.085f, 0.105f));
+            FillTvRect(pixels, sl + 5, st + 5, 12, 2, new Color(0.28f, 0.76f, 0.88f));
+            FillTvRect(pixels, sl + 5, st + 9, 15, 1, new Color(0.15f, 0.38f, 0.46f));
+            FillTvRect(pixels, sl + 5, st + 12, 13, 1, new Color(0.15f, 0.38f, 0.46f));
+
+            FillTvRect(pixels, sl + 27, st + 3, 22, 14, new Color(0.045f, 0.085f, 0.105f));
+            FillTvRect(pixels, sl + 27, st + 3, 22, 1, new Color(0.15f, 0.38f, 0.46f));
+            FillTvRect(pixels, sl + 27, st + 16, 22, 1, new Color(0.15f, 0.38f, 0.46f));
+            FillTvRect(pixels, sl + 36, st + 7, 4, 4, new Color(0.66f, 0.93f, 0.98f));
+            FillTvRect(pixels, sl + 30, st + 14, 6, 1, new Color(0.28f, 0.76f, 0.88f));
+
+            FillTvRect(pixels, sl + 52, st + 4, 12, 12, new Color(0.045f, 0.085f, 0.105f));
+            FillTvRect(pixels, sl + 54, st + 6, 7, 2, new Color(0.28f, 0.76f, 0.88f));
+            FillTvRect(pixels, sl + 54, st + 10, 8, 1, new Color(0.15f, 0.38f, 0.46f));
+            FillTvRect(pixels, sl + 54, st + 13, 5, 1, new Color(0.15f, 0.38f, 0.46f));
+
+            FillTvRect(pixels, sl + 3, st + 21, 61, 10, new Color(0.045f, 0.085f, 0.105f));
+            FillTvRect(pixels, sl + 5, st + 25, 10, 3, new Color(0.28f, 0.76f, 0.88f));
+            FillTvRect(pixels, sl + 18, st + 25, 6, 3, new Color(0.15f, 0.38f, 0.46f));
+            FillTvRect(pixels, sl + 27, st + 25, 14, 3, new Color(0.15f, 0.38f, 0.46f));
+            FillTvRect(pixels, sl + 44, st + 25, 18, 3, new Color(0.28f, 0.76f, 0.88f));
+
+            // Cyan accent bar and power dot on the bottom bezel.
+            FillTvRect(pixels, 40, sb + 2, 16, 1, new Color(0.30f, 0.85f, 0.97f));
+            FillTvRect(pixels, sr - 5, sb + 2, 2, 2, new Color(0.45f, 0.92f, 1f));
+
+            // Small wall shadow line under the panel.
+            for (int x = left + 4; x <= right - 4; x++)
+            {
+                float t = (x - ((left + right) * 0.5f)) / ((right - left) * 0.5f);
+                int bow = Mathf.RoundToInt(3f * (1f - (t * t)));
+                Set(pixels, x, bottom + bow + 1, new Color(0f, 0f, 0f, 0.35f));
+            }
+
+            return Finish(pixels);
+        }
+
+        private static void FillTvRect(Color[] pixels, int x, int y, int w, int h, Color color)
+        {
+            for (int yy = y; yy < y + h; yy++)
+            {
+                for (int xx = x; xx < x + w; xx++)
+                {
+                    Set(pixels, xx, yy, color);
+                }
+            }
         }
 
         // ─── Primitives ──────────────────────────────────────────────────────

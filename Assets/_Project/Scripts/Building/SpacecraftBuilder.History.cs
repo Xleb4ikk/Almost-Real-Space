@@ -51,6 +51,7 @@ namespace Galilego.Building
             public float FloorHole;
             public float FloorAngle;
             public int LadderMode;
+            public int TvMode;
             public bool TopOccupied;
             public bool BottomOccupied;
             public string EngineId;
@@ -205,6 +206,7 @@ namespace Galilego.Building
                     FloorHole = p.FloorHole,
                     FloorAngle = p.FloorAngle,
                     LadderMode = p.LadderMode,
+                    TvMode = p.TvMode,
                     TopOccupied = p.TopOccupied,
                     BottomOccupied = p.BottomOccupied,
                     EngineId = p.EngineSpec != null ? p.EngineSpec.Id : null,
@@ -256,7 +258,7 @@ namespace Galilego.Building
                         s.Kind, s.Metrics, s.Pivot, s.ParentIndex, s.ParentOnTop,
                         EngineFor(s.EngineId), s.Rotation, s.Radial, s.Group, s.Sealed,
                         s.WindowShare, s.ShelfArc, s.ShelfDepth, s.ShelfAngle,
-                        s.FloorHole, s.FloorAngle, s.LadderMode);
+                        s.FloorHole, s.FloorAngle, s.LadderMode, s.TvMode);
                     if (part == null)
                     {
                         continue;
@@ -321,6 +323,7 @@ namespace Galilego.Building
                 hash = (hash * 31) + Mathf.RoundToInt(p.FloorHole * 10000f);
                 hash = (hash * 31) + Mathf.RoundToInt(p.FloorAngle * 10000f);
                 hash = (hash * 31) + p.LadderMode;
+                hash = (hash * 31) + p.TvMode;
                 hash = (hash * 31) + p.Group;
                 hash = (hash * 31) + (p.EngineSpec != null ? p.EngineSpec.Id.GetHashCode() : 0);
                 if (p.Fairing != null)
