@@ -214,7 +214,13 @@ namespace Galilego.Universe
             resolution = Mathf.Clamp(resolution, 8, 128);
             var pixels = new Color[resolution * resolution * resolution];
 
-            const int basePeriod = 3;
+            // Six base cells per tile: on the 8.6 km Terra tile this gives ~1.4 km
+            // cumulus masses instead of a 3×3×3 lattice whose every cell was a
+            // visible ball. The periodic domain warp bends the lattice into
+            // organic, connected shapes (and stays seamless across the tile edge:
+            // q(p+1) = q(p) + 1 because the warp itself has integer periods).
+            const int basePeriod = 6;
+            const float warpAmplitude = 0.055f;
             for (int z = 0; z < resolution; z++)
             {
                 for (int y = 0; y < resolution; y++)
@@ -223,22 +229,64 @@ namespace Galilego.Universe
                     {
                         Vector3 uvw = new Vector3(x, y, z) / resolution;
 
-                        float perlin = CloudNoiseGen.PerlinFbm(uvw * basePeriod, basePeriod, 4, 0.5f, seed);
+                        float warpX = CloudNoiseGen.PerlinFbm(uvw * 3f, 3, 2, 0.5f, seed + 811);
+                        float warpY = CloudNoiseGen.PerlinFbm(uvw * 3f, 3, 2, 0.5f, seed + 1223);
+                        float warpZ = CloudNoiseGen.PerlinFbm(uvw * 3f, 3, 2, 0.5f, seed + 1637);
+                        Vector3 q = uvw + (new Vector3(warpX, warpY, warpZ) * warpAmplitude);
+
+                        float perlin = CloudNoiseGen.PerlinFbm(q * basePeriod, basePeriod, 4, 0.5f, seed);
                         perlin = (perlin * 0.5f) + 0.5f; // -> [0,1]
 
-                        float worleyBase = CloudNoiseGen.WorleyFbm(uvw * basePeriod, basePeriod, 3, 0.5f, seed + 991);
+                        float worleyBase = CloudNoiseGen.WorleyFbm(q * basePeriod, basePeriod, 3, 0.5f, seed + 991);
 
                         // Horizon Zero Dawn recipe: Worley "inflates" Perlin while keeping connectivity.
                         float perlinWorley = CloudNoiseGen.Remap(perlin, worleyBase - 1f, 1f, 0f, 1f);
 
-                        float w1 = CloudNoiseGen.WorleyFbm(uvw * 4, 4, 3, 0.5f, seed + 13);
-                        float w2 = CloudNoiseGen.WorleyFbm(uvw * 7, 7, 3, 0.5f, seed + 29);
-                        float w3 = CloudNoiseGen.WorleyFbm(uvw * 11, 11, 3, 0.5f, seed + 47);
+                        float w1 = CloudNoiseGen.WorleyFbm(q * 4, 4, 3, 0.5f, seed + 13);
+                        float w2 = CloudNoiseGen.WorleyFbm(q * 7, 7, 3, 0.5f, seed + 29);
+                        float w3 = CloudNoiseGen.WorleyFbm(q * 11, 11, 3, 0.5f, seed + 47);
 
                         int i = x + (y * resolution) + (z * resolution * resolution);
                         pixels[i] = new Color(perlinWorley, w1, w2, w3);
                     }
                 }
+            }
+
+            // Equalise the Perlin-Worley base (R) to a uniform [0,1] distribution.
+            // Raw Perlin-Worley sits in a narrow band (~0.45..0.84, mean 0.67) and
+            // left almost no billow contrast: a low coverage threshold filled the
+            // whole cell into flat slabs. A uniform base makes the shader's
+            // coverage threshold mean exactly "fraction of the cell above threshold",
+            // so puffs break into real cumulus with holes between them.
+            var sortedR = new float[pixels.Length];
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                sortedR[i] = pixels[i].r;
+            }
+
+            Array.Sort(sortedR);
+            int count = sortedR.Length;
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                float value = pixels[i].r;
+                int lo = 0;
+                int hi = count;
+                while (lo < hi)
+                {
+                    int mid = (lo + hi) >> 1;
+                    if (sortedR[mid] < value)
+                    {
+                        lo = mid + 1;
+                    }
+                    else
+                    {
+                        hi = mid;
+                    }
+                }
+
+                float uniform = Mathf.Clamp01((lo + 0.5f) / count);
+                Color c = pixels[i];
+                pixels[i] = new Color(uniform, c.g, c.b, c.a);
             }
 
             return ToTexture3D(pixels, resolution, TextureFormat.RGBA32);
@@ -391,17 +439,31 @@ namespace Galilego.Universe
         /// <summary>
         /// Earth-like meteorological field for the volumetric EarthClusters renderer.
         ///
-        /// R — cloud-cover potential, rank-equalised to a uniform distribution over
-        ///     the sphere. The shader thresholds it at (1 - Coverage), so the
-        ///     profile's Coverage is the real fraction of columns that contain cloud
-        ///     (0.68 ≈ Earth's annual mean total cloud cover) instead of an arbitrary
-        ///     multiplier.
-        /// G — vertical development / cloud-top height potential: high in the ITCZ
-        ///     and mid-latitude storm tracks, low in the subtropical dry belts.
-        /// B — cloud type: 0 = smooth stratiform deck, 1 = cellular cumulus /
-        ///     convective field.
-        /// A — deep-convection / storm-core strength (drives dense cores and the
-        ///     thin high anvil veil in the shader).
+        /// R — synoptic cloud-cover potential, rank-equalised to a uniform
+        ///     distribution over the sphere. Thresholded at (1 - Coverage * 1.12),
+        ///     so Coverage is the fraction of the sphere that belongs to a cloud
+        ///     system. Because the base wavelength is the synoptic cell (see
+        ///     SCALE below), the covered area forms large coherent systems with
+        ///     clear sky between them instead of fine scattered speckle.
+        /// G — vertical development / cloud-top height potential (0..1), correlated
+        ///     with the systems (deep cores are taller, fringes are low cumulus).
+        /// B — mesoscale clumping field, rank-equalised to uniform [0,1]: cloud
+        ///     clumps and lanes at ~1/2.6 of the synoptic wavelength. The shader
+        ///     uses it to split the fringe of a system into separate clusters and
+        ///     open gaps between them while the dense core stays solid.
+        /// A — cloud type: 0 = smooth stratiform deck, 1 = cellular cumulus /
+        ///     puffy convective field. Cores of systems read as stratiform sheets,
+        ///     fair-weather fringes and gaps as cellular cumulus.
+        ///
+        /// SCALE: UnitNoise samples Perlin at direction * frequency with
+        /// |direction| = 1, i.e. frequency is lattice cells per radian: one cell
+        /// spans R / frequency metres on the surface. Frequency = R / cell gives
+        /// one synoptic cell per weatherCellMeters (for Terra's 197 km cell that
+        /// is 6 cells/radian). Earlier code passed 2πR / cell, which put 2π more
+        /// cells around the sphere than intended — a 197 km synoptic cell became
+        /// a ~30 km ripple, and the 4 stacked octaves turned the whole weather
+        /// map into uniform salt-and-pepper noise. The octaves inside UnitNoise
+        /// then supply the real L/2, L/4 hierarchy.
         ///
         /// weatherCellMeters is the ALREADY planet-scaled synoptic wavelength
         /// (Earth reference × body.Radius / Earth radius), so cloud systems keep
@@ -411,18 +473,28 @@ namespace Galilego.Universe
             int resolution,
             float weatherCellMeters,
             double planetRadius,
-            int seed)
+            int seed,
+            float weatherLongitudeOffsetDegrees = 0f)
         {
-            resolution = Mathf.Clamp(resolution, 32, 256);
-            int weatherPeriod = Mathf.Clamp(
-                Mathf.RoundToInt((float)((2.0 * Math.PI * planetRadius) / Math.Max(1.0, weatherCellMeters))),
-                4, 64);
+            resolution = Mathf.Clamp(resolution, 32, 512);
+            // Lattice cells per radian: one synoptic cell ~ weatherCellMeters across.
+            int weatherFrequency = Mathf.Clamp(
+                Mathf.RoundToInt((float)(planetRadius / Math.Max(1.0, weatherCellMeters))),
+                2, 32);
+            int planFrequency = Mathf.Max(2, Mathf.RoundToInt(weatherFrequency * 0.5f));
+            int mesoFrequency = Mathf.Max(2, Mathf.RoundToInt(weatherFrequency * 2.5f));
+            int fineFrequency = Mathf.Max(2, Mathf.RoundToInt(weatherFrequency * 4.5f));
+            int clusterFrequency = Mathf.Max(2, Mathf.RoundToInt(weatherFrequency * 2.6f));
+            int typeFrequency = Mathf.Max(2, weatherFrequency * 2);
+            float yaw = weatherLongitudeOffsetDegrees * Mathf.Deg2Rad;
+            float yawCos = Mathf.Cos(yaw);
+            float yawSin = Mathf.Sin(yaw);
 
             int count = resolution * resolution * 6;
             var coverageRaw = new float[count];
-            var depthRaw = new float[count];
+            var clusterValues = new float[count];
+            var depthValues = new float[count];
             var typeValues = new float[count];
-            var stormValues = new float[count];
 
             for (int face = 0; face < 6; face++)
             {
@@ -432,87 +504,60 @@ namespace Galilego.Universe
                     for (int x = 0; x < resolution; x++)
                     {
                         float u = ((x + 0.5f) / resolution * 2f) - 1f;
-                        Vector3 direction = FaceDirection(face, u, v).normalized;
+                        Vector3 faceDir = FaceDirection(face, u, v).normalized;
+                        // Weather cubemap coordinates are the SHADER's body frame
+                        // (AstroFrame sim axes): the astro body-frame +Z north pole
+                        // was mapped to +Y by the (x, z, -y) bridge, so +Y is the
+                        // spin axis and longitude runs (cos L, 0, -sin L). The yaw
+                        // rotation below turns the field about +Y (the pole), so the
+                        // weather changes longitude without moving the poles or
+                        // changing the global coverage.
+                        Vector3 direction = new Vector3(
+                            (faceDir.x * yawCos) + (faceDir.z * yawSin),
+                            faceDir.y,
+                            (-faceDir.x * yawSin) + (faceDir.z * yawCos)).normalized;
                         int flat = ((face * resolution) + y) * resolution + x;
 
-                        float lat = Mathf.Asin(Mathf.Clamp(direction.y, -1f, 1f));
-                        float absLat = Mathf.Abs(lat);
-                        float itcz = Mathf.Exp(-(lat * lat) / (0.125f * 0.125f));
-                        float subtrop = Mathf.Exp(-((absLat - 0.40f) * (absLat - 0.40f)) / (0.145f * 0.145f));
-                        float stormTrack = Mathf.Exp(-((absLat - 0.88f) * (absLat - 0.88f)) / (0.21f * 0.21f));
-                        float polar = Mathf.Clamp01((absLat - 1.02f) / 0.35f);
+                        Vector3 warped = WarpDirection(direction, weatherFrequency, seed);
+                        // Synoptic systems: one base frequency (weather cell) with
+                        // its own octave hierarchy, plus a half-frequency planetary
+                        // field so some systems grow much larger than others. The
+                        // smaller terms only rough the outlines into ragged fronts.
+                        float main = UnitNoise(warped, weatherFrequency, 4, 0.5f, seed + 71);
+                        float plan = UnitNoise(warped, planFrequency, 2, 0.5f, seed + 911);
+                        float meso = UnitNoise(direction, mesoFrequency, 2, 0.5f, seed + 173);
+                        float fine = UnitNoise(warped, fineFrequency, 2, 0.5f, seed + 311);
+                        float rawCov = 0.5f
+                            + (0.22f * (plan - 0.5f))
+                            + (0.52f * (main - 0.5f))
+                            + (0.12f * (meso - 0.5f))
+                            + (0.10f * (fine - 0.5f));
 
-                        Vector3 warped = WarpDirection(direction, weatherPeriod, seed);
+                        // Independent mesoscale clumping field (its own warp and
+                        // seeds) so clusters do not line up with the cover contours.
+                        Vector3 clusterWarped = WarpDirection(direction, clusterFrequency, seed + 555);
+                        float rawCluster = UnitNoise(clusterWarped, clusterFrequency, 2, 0.5f, seed + 1051);
 
-                        // Synoptic systems: domain-warped multi-octave noise plus the
-                        // zonal belts that make the distribution read as a climate.
-                        float n1 = (UnitNoise(warped, weatherPeriod, 4, 0.53f, seed + 71) * 2f) - 1f;
-                        float n2 = (UnitNoise(direction, Mathf.Max(2, weatherPeriod * 2), 3, 0.5f, seed + 173) * 2f) - 1f;
-                        float n3 = (UnitNoise(warped, Mathf.Max(2, weatherPeriod * 3), 3, 0.52f, seed + 311) * 2f) - 1f;
-                        float rawCov = 0.58f
-                            + (0.50f * n1)
-                            + (0.19f * n2)
-                            + (0.12f * n3)
-                            + (0.23f * itcz)
-                            + (0.20f * stormTrack)
-                            - (0.22f * subtrop)
-                            - (0.08f * polar);
-
-                        float deepNoise = UnitNoise(warped, Mathf.Max(2, weatherPeriod * 2), 3, 0.55f, seed + 521);
-                        // Local coverage strength is added after rank-equalisation;
-                        // keep the climate + synoptic pattern here.
-                        float rawDepth = 0.26f
-                            + (0.38f * itcz)
-                            + (0.34f * stormTrack)
-                            - (0.24f * subtrop)
-                            - (0.10f * polar)
-                            + (0.32f * (deepNoise - 0.5f));
-
-                        float typeNoise = UnitNoise(warped, Mathf.Max(2, (weatherPeriod * 2) + 1), 3, 0.5f, seed + 733);
-                        float cellNoise = UnitNoise(warped, Mathf.Max(2, (weatherPeriod * 3) + 1), 2, 0.5f, seed + 947);
+                        // Vertical development and type are large-scale fields:
+                        // deep systems grow tall tops, their cores read as
+                        // stratiform decks, fair-weather fringes as cumulus.
+                        float rawDepth = (0.60f * (main - 0.5f)) + (0.40f * (plan - 0.5f)) + (0.25f * (meso - 0.5f));
+                        float typeNoise = UnitNoise(warped, typeFrequency, 2, 0.5f, seed + 733);
 
                         coverageRaw[flat] = rawCov;
-                        // Temporarily store raw depth; the coverage-coupled part is
-                        // added once the uniformised coverage rank is known.
-                        depthRaw[flat] = rawDepth;
-                        typeValues[flat] = Mathf.Clamp01(0.5f + (0.95f * (typeNoise - 0.5f)) + (0.18f * (cellNoise - 0.5f)));
-                        stormValues[flat] = cellNoise;
+                        clusterValues[flat] = rawCluster;
+                        // Coverage-coupled part is added after rank equalisation.
+                        depthValues[flat] = 0.30f + (1.30f * rawDepth);
+                        typeValues[flat] = typeNoise;
                     }
                 }
             }
 
-            // Rank-equalise coverage: uniform over the whole sphere. Ties are
-            // impossible for continuous float noise in practice.
-            var order = new int[count];
-            var sorted = new float[count];
-            Array.Copy(coverageRaw, sorted, count);
-            for (int i = 0; i < count; i++)
-            {
-                order[i] = i;
-            }
-
-            Array.Sort(sorted, order);
-            var uniformCov = new float[count];
-            for (int rank = 0; rank < count; rank++)
-            {
-                int index = order[rank];
-                float uCov = (rank + 0.5f) / count;
-                uniformCov[index] = uCov;
-
-                // Deep systems are the strong (high-rank) systems; add that link
-                // so storm depth is coherent with cloud coverage.
-                float depthNoise = depthRaw[index];
-                float rawDepth = depthNoise + (0.30f * (uCov - 0.5f));
-                float depth = Mathf.Clamp01((rawDepth - 0.02f) / 0.78f);
-
-                float cellNoise = stormValues[index];
-                float storm = Mathf.Clamp01((depth - 0.48f) * 2.1f) * Mathf.Clamp01(0.35f + (0.85f * cellNoise));
-                float type = Mathf.Clamp01(typeValues[index] + (0.22f * (uCov - 0.5f)) + (0.20f * depth));
-
-                depthRaw[index] = depth;
-                typeValues[index] = type;
-                stormValues[index] = storm;
-            }
+            // Rank-equalise coverage and clumping to a uniform [0,1] over the
+            // sphere: coverage then means an exact area fraction, and the clump
+            // field has a known distribution for the shader's cluster threshold.
+            float[] uniformCov = RankEqualise(coverageRaw);
+            float[] uniformCluster = RankEqualise(clusterValues);
 
             var weather = new Cubemap(resolution, TextureFormat.RGBAHalf, true)
             {
@@ -530,11 +575,16 @@ namespace Galilego.Universe
                     for (int x = 0; x < resolution; x++)
                     {
                         int flat = ((face * resolution) + y) * resolution + x;
-                        pixels[(y * resolution) + x] = new Color(
-                            uniformCov[flat],
-                            depthRaw[flat],
-                            typeValues[flat],
-                            stormValues[flat]);
+                        float uCov = uniformCov[flat];
+                        float uCluster = uniformCluster[flat];
+
+                        float depth = Mathf.Clamp01(depthValues[flat] + (0.40f * (uCov - 0.5f)));
+                        float type = Mathf.Clamp01(
+                            0.52f
+                            + (0.62f * (typeValues[flat] - 0.5f))
+                            + (0.18f * (uCluster - 0.5f))
+                            + (0.20f * (depth - 0.35f)));
+                        pixels[(y * resolution) + x] = new Color(uCov, depth, uCluster, type);
                     }
                 }
 
@@ -543,6 +593,28 @@ namespace Galilego.Universe
 
             weather.Apply(true, false);
             return weather;
+        }
+
+        /// <summary>Maps values to uniform [0,1] by rank (ties impossible for continuous noise).</summary>
+        private static float[] RankEqualise(float[] values)
+        {
+            int count = values.Length;
+            var order = new int[count];
+            var sorted = new float[count];
+            Array.Copy(values, sorted, count);
+            for (int i = 0; i < count; i++)
+            {
+                order[i] = i;
+            }
+
+            Array.Sort(sorted, order);
+            var uniform = new float[count];
+            for (int rank = 0; rank < count; rank++)
+            {
+                uniform[order[rank]] = (rank + 0.5f) / count;
+            }
+
+            return uniform;
         }
 
         private static Texture3D ToTexture3D(Color[] pixels, int resolution, TextureFormat format)

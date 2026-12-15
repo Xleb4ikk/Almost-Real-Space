@@ -18,10 +18,12 @@ MonoBehaviour:
     VisualEnabled: 1
     DebugMode: 0
     NoiseStyle: 1
-    Coverage: 0.68
-    EarthClusterCellKm: 22
+    Coverage: 0.45
+    ClusterStrength: 0.55
+    EarthClusterCellKm: 160
     EarthDetailCellKm: 2.8
     EarthWeatherCellKm: 1100
+    WeatherLongitudeOffsetDegrees: 164
     SmallCloudCellMeters: 8000
     MediumCloudCellMeters: 40000
     LargeCloudCellMeters: 200000
@@ -33,22 +35,22 @@ MonoBehaviour:
     ShapeCellMeters: 18000
     DetailCellMeters: 1800
     WeatherCellMeters: 200000
-    DetailErosion: 0.62
+    DetailErosion: 0.55
     BottomFeather: 0.015
     TopFeather: 0.03
     WindVelocityMps: {x: 6, y: 0, z: 2}
     CloudShadowStrength: 0.7
-    Extinction: 0.024
+    Extinction: 0.016
     ScatterAlbedo: 0.98
     PhaseAnisotropy: 0.62
     PowderStrength: 0.6
     MultipleScattering: 0.75
-    Intensity: 1
+    Intensity: 1.15
     AmbientTint: {r: 0.7, g: 0.78, b: 0.92, a: 1}
-    StepCount: 56
-    LightSteps: 4
+    StepCount: 72
+    LightSteps: 5
     EarlyExitTransmittance: 0.015
     ShapeTextureResolution: 64
     DetailTextureResolution: 32
-    WeatherTextureResolution: 128
+    WeatherTextureResolution: 256
     NoiseSeed: 1337

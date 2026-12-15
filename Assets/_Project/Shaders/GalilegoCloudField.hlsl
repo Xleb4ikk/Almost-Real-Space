@@ -18,6 +18,7 @@ float _CldNoiseStyle;
 float _CldCloudActive;
 float _CldShadowStrength;
 float _CldExtinction;
+float _CldClusterStrength;
 float _CldBottomFeather;
 float _CldTopFeather;
 
@@ -128,10 +129,10 @@ bool CloudRaySphere(float3 ro, float3 rd, float radius, out float t0, out float 
 
 struct CldEarthWeather
 {
-    float cov;    // R: rank-equalised cloud-cover potential, uniform 0..1
-    float depth;  // G: vertical development potential 0..1
-    float type;   // B: 0 = stratiform deck, 1 = cellular cumulus / convective
-    float storm;  // A: deep-convection core strength 0..1
+    float cov;      // R: rank-equalised synoptic cloud-cover potential, uniform 0..1
+    float depth;    // G: vertical development / cloud-top potential 0..1
+    float cluster;  // B: mesoscale clumping field, uniform 0..1
+    float type;     // A: 0 = stratiform deck, 1 = cellular cumulus / convective
 };
 
 CldEarthWeather CldEarthWeatherUnpack(float4 w)
@@ -139,9 +140,16 @@ CldEarthWeather CldEarthWeatherUnpack(float4 w)
     CldEarthWeather o;
     o.cov = w.r;
     o.depth = w.g;
-    o.type = w.b;
-    o.storm = w.a;
+    o.cluster = w.b;
+    o.type = w.a;
     return o;
+}
+
+// Deep-convection strength of a column: only the dense cores of well-developed
+// systems get it. Drives the tallest tops and the solid overcast core fill.
+float CldEarthStorm(CldEarthWeather w, float amount)
+{
+    return saturate((w.depth - 0.55) * 2.2) * saturate((amount - 0.45) * 2.0);
 }
 
 CldEarthWeather CldEarthSampleWeather(float3 posRel, float weatherLod)
@@ -152,18 +160,27 @@ CldEarthWeather CldEarthSampleWeather(float3 posRel, float weatherLod)
     return CldEarthWeatherUnpack(w);
 }
 
-// Local cloudy-column fraction (0 = clear column, 1 = overcast core) and the
-// cloud top / base tuned by climate depth and cloud type. With the uniformised
-// weather R, cloud columns occupy exactly _CldCoverage of the sphere.
+// Column cloud amount (0 = clear sky outside the systems, 1 = dense synoptic
+// core) and the cloud top / base tuned by vertical development and cloud type.
+// With the uniformised weather R, the systems occupy _CldCoverage of the sphere.
 void CldEarthColumn(CldEarthWeather w, out float amount, out float topH, out float baseH)
 {
+    // Coverage is the fraction of the sphere that belongs to a cloud system.
+    // The synoptic cover field is rank-equalised to uniform [0,1], so the
+    // threshold selects exactly that area; the small 12% margin is the ragged
+    // fringe where 3D shape + erosion breaks a system into separate clusters.
+    // Earth's annual mean total cover is ~0.67, but that includes thin high
+    // cirrus this single opaque deck does not model; the broken cumulus /
+    // stratocumulus systems that read as Earth from space are ~0.45.
     float cover = clamp(_CldCoverage, 0.0001, 1.0);
-    amount = saturate((w.cov - (1.0 - cover)) / cover);
+    float coverCols = min(1.0, cover * 1.12);
+    amount = saturate((w.cov - (1.0 - coverCols)) / coverCols);
 
-    float dev = saturate((w.depth * 0.88) + (w.storm * 0.22) + ((w.type - 0.5) * 0.12));
-    float top = lerp(0.25, 1.0, pow(dev, 1.08));
-    top = lerp(top * 0.72, top, saturate(amount * 1.35));
-    top *= lerp(0.94, 1.04, w.type);
+    float storm = CldEarthStorm(w, amount);
+    float dev = saturate((w.depth * 0.90) + (storm * 0.20) + ((w.type - 0.5) * 0.12));
+    float top = lerp(0.34, 1.0, pow(dev, 0.92));
+    top = lerp(top * 0.78, top, saturate(amount * 1.50));
+    top *= lerp(0.96, 1.04, w.type);
     topH = saturate(top);
     baseH = 0.015;
 }
@@ -172,9 +189,11 @@ float CldEarthEnvelope(float h, float hn, CldEarthWeather w)
 {
     float shellBottom = smoothstep(0.0, max(0.001, _CldBottomFeather), h);
     float shellTop = 1.0 - smoothstep(1.0 - max(0.001, _CldTopFeather), 1.0, h);
-    float baseFade = smoothstep(0.0, 0.13, hn);
-    float puffyTop = 1.0 - smoothstep(0.50, 1.0, hn);
-    float flatTop = 1.0 - smoothstep(0.74, 1.0, hn);
+    float baseFade = smoothstep(0.0, 0.10, hn);
+    // Cumulus: the height envelope narrows from low-mid height upward, so only
+    // the peaks of the 3D shape survive -> rounded cauliflower tops.
+    float puffyTop = 1.0 - smoothstep(0.12, 1.0, hn);
+    float flatTop = 1.0 - smoothstep(0.62, 1.0, hn);
     float topFade = lerp(puffyTop, flatTop, saturate(1.0 - w.type));
     return shellBottom * shellTop * baseFade * topFade;
 }
@@ -209,52 +228,86 @@ float CldEarthDensityWithWeather(float3 posRel, CldEarthWeather w, float shapeLo
         return 0.0;
     }
 
-    float localCov = saturate(amount * env * 1.15);
+    float storm = CldEarthStorm(w, amount);
+
+    // Mesoscale clumping: the clump field (independent noise at ~2.6x the
+    // synoptic frequency) turns each synoptic system into banks / clusters of
+    // cloud with open lanes between them. Multiplicative over the whole
+    // system, not just the edge: a core where the clump field is high stays
+    // dense, while a low clump region opens a clear gap, and the 0.45..1.55
+    // range keeps the mean coverage unchanged (ClusterStrength = 0 disables
+    // the modulation and leaves smooth systems).
+    float clump = 1.0 + ((w.cluster - 0.5) * (2.0 * _CldClusterStrength));
+    float amountEff = saturate(amount * clump);
+
+    float localAmount = pow(amountEff, 0.60);
+    float fillMax = lerp(1.14, 0.85, saturate(w.type)) + (0.16 * storm);
+    // Deep cores of strong systems close into an overcast shield: from orbit
+    // they read as solid white cloud masses instead of 2.5 km confetti, while
+    // the fringe stays a field of separate puffs.
+    float core = smoothstep(0.55, 0.92, amountEff);
+    fillMax = lerp(fillMax, 1.38, core);
+    float localCov = min(1.18, localAmount * env * fillMax);
     if (localCov <= 0.004)
     {
         return 0.0;
     }
 
+    // Two shape octaves on non-commensurate lattices (1 : 1.93): the 4.8 km
+    // cumulus masses from the tile (default profile) and ~2.5 km puffs from the
+    // second sample break tiling and give a real size hierarchy. A gentle
+    // radial flatten (0.90) keeps a cloud's footprint coherent with height
+    // so gaps between puffs stay open.
+    const float kVerticalFlatten = 0.90;
     float3 bodyPos = mul(_CldWorldToBody, float4(posRel, 1.0)).xyz;
-    float3 shapeCoord = (bodyPos + _CldWindOffset) * _CldShapeFreq;
+    float3 upBody = bodyPos / max(length(bodyPos), 1e-3);
+    float3 shapeBody = bodyPos - (upBody * (length(bodyPos) * (1.0 - kVerticalFlatten)));
+    float3 shapeCoord = (shapeBody + _CldWindOffset) * _CldShapeFreq;
     float4 shape = SAMPLE_TEXTURE3D_LOD(_CldShapeTex, sampler_CldShapeTex, shapeCoord, shapeLod);
+    float3 shapeCoord2 = (shapeBody + (_CldWindOffset * 1.37) + float3(131.0, 71.0, 197.0))
+        * (_CldShapeFreq * 1.93);
+    float4 shape2 = SAMPLE_TEXTURE3D_LOD(_CldShapeTex, sampler_CldShapeTex, shapeCoord2, shapeLod + 0.5);
 
-    // Perlin-Worley shape thresholded by the local column fraction: dense core at
-    // the base/middle, rounded billowing top where the envelope shrinks.
-    float normShape = saturate((shape.r - 0.12) / 0.68);
-    float threshold = 1.0 - localCov;
-    float density = saturate((normShape - threshold) / max(0.02, localCov)) * localCov;
-    if (density <= 0.0005)
-    {
-        return 0.0;
-    }
+    // R is rank-equalised to uniform [0,1] at bake time. The blend of two
+    // uniforms has std ~0.22; stretching it by 1.33 restores uniform-like
+    // coverage so thresholding at (1 - localCov) fills ~localCov of the cell.
+    float shapeBlend = (shape.r * 0.68) + (shape2.r * 0.32);
+    float normShape = saturate(((shapeBlend - 0.5) * 1.33) + 0.5);
 
+    float detailFbm = 0.5;
     if (withDetail)
     {
         float3 detailCoord = (bodyPos + _CldDetailWindOffset) * _CldDetailFreq;
         float4 det = SAMPLE_TEXTURE3D_LOD(_CldDetailTex, sampler_CldDetailTex, detailCoord, detailLod);
-        float detailFbm = dot(det.rgb, float3(0.57, 0.29, 0.14));
+        detailFbm = dot(det.rgb, float3(0.57, 0.29, 0.14));
 
-        // Wisps: thin bases and edges are eaten away; dense cores survive. A
-        // cellular column erodes a little more than a stratiform deck.
-        float topWeight = lerp(0.35, 1.0, saturate((hn - 0.20) / 0.80));
-        float edgeWeight = 1.0 - saturate(density * 1.7);
-        float typeWeight = lerp(0.85, 1.10, w.type);
-        float erode = _CldDetailErosion * typeWeight
-            * (0.18 + (0.42 * topWeight) + (0.40 * edgeWeight))
-            * (1.0 - detailFbm) * 1.25;
-        erode = saturate(erode);
-        density = saturate((density - erode) / max(0.001, 1.0 - erode));
-
-        // Thin high ice veil (anvil / cirrus shield) above deep convective cores.
-        float iceMask = smoothstep(0.55, 0.95, w.storm) * smoothstep(0.54, 0.72, w.depth);
-        float iceBand = smoothstep(0.58, 0.78, h) * (1.0 - smoothstep(0.93, 1.0, h));
-        float iceShape = dot(shape.gba, float3(0.55, 0.30, 0.15));
-        float ice = smoothstep(0.42, 0.74, iceShape) * iceMask * iceBand * 0.42;
-        density = saturate(density + ice);
+        // Billows: the 100-500 m detail field also wrinkles the iso-surface
+        // itself, not only its rim, so tops are bumpy and cast their own
+        // micro-shadows instead of reading as smooth puddles.
+        // detailFbm has mean 0.485 and std 0.080 (Worley fBm averages 3 octaves):
+        // stretch it so the 100-500 m billows actually wrinkle the iso-surface.
+        normShape = saturate(normShape + ((detailFbm - 0.485) * 0.75));
     }
 
-    return density;
+    float threshold = 1.0 - localCov;
+    float shapeDensity = saturate((normShape - threshold) / max(0.02, localCov));
+    shapeDensity *= saturate(localCov * 1.15);
+
+    if (withDetail)
+    {
+        // Wisps: thin bases and edges are eaten away; dense cores survive. A
+        // cellular column erodes a little more than a stratiform deck.
+        float topWeight = lerp(0.30, 1.0, saturate((hn - 0.20) / 0.80));
+        float edgeWeight = 1.0 - saturate(shapeDensity * 1.6);
+        float typeWeight = lerp(0.85, 1.12, w.type);
+        float erode = _CldDetailErosion * typeWeight
+            * (0.16 + (0.42 * topWeight) + (0.42 * edgeWeight))
+            * (1.0 - detailFbm) * 0.72;
+        erode = saturate(erode);
+        shapeDensity = saturate((shapeDensity - erode) / max(0.001, 1.0 - erode));
+    }
+
+    return shapeDensity;
 }
 
 float CldEarthDensity(float3 posRel, float shapeLod, float detailLod, float weatherLod, bool withDetail)

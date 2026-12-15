@@ -6,10 +6,10 @@ Shader "Galilego/PlanetClouds"
     //
     // Two styles share this pass:
     //  * EarthClusters (_CldNoiseStyle > 0.5): Earth-like weather systems (baked
-    //    Earth weather cubemap: cover, vertical development, cloud type, storm),
+    //    Earth weather cubemap: cover, vertical development, clump field, type),
     //    real 3D Perlin-Worley cloud columns and Worley billow/detail erosion.
-    //    Sizes are authored in real-Earth km and scaled by the body radius, the
-    //    cover fraction is the actual fraction of cloud columns.
+    //    Sizes are authored in real-Earth km and scaled by the body radius; the
+    //    clump field splits each synoptic system into clusters and clear lanes.
     //  * LegacyBands (_CldNoiseStyle < 0.5): the original three-band shape field.
     //
     // Lighting: extinction + multi-octave (multiple-scattering) sun optical depth,
@@ -208,13 +208,21 @@ Shader "Galilego/PlanetClouds"
             // =================================================================
 
             float EarthLightOpticalDepth(float3 posRel, float3 sunDir, CldEarthWeather w,
-                float shapeLod, float baseStep)
+                float shapeLod, float detailLod, float baseStep)
             {
                 float opticalDepth = 0.0;
-                float stepSize = max(1.0, baseStep);
+                // Start with short steps inside the lit cloud skin (~30-60 m):
+                // under a low sun a 500 m first step sampled deep shadow and killed
+                // the whole sunlit top. Steps double each iteration so five samples
+                // still cover the full cloud depth for the dark base.
+                float stepSize = max(6.0, baseStep);
                 float t = stepSize * 0.5;
                 int steps = clamp((int)_CldLightSteps, 2, 8);
                 float sigmaExt = max(1e-5, _CldExtinction);
+                // Sunlight reaches cloud tops through many scattering events, not
+                // one straight Beer-Lambert pass: the single-scatter shadow ray
+                // uses an effective extinction reduced by multiple scattering.
+                float sunExtinctionScale = lerp(1.0, 0.92, saturate(_CldMultipleScattering));
 
                 for (int i = 0; i < 8; i++)
                 {
@@ -231,17 +239,17 @@ Shader "Galilego/PlanetClouds"
                         break;
                     }
 
-                    // Light march skips the fine erosion sample: density is smooth
-                    // enough at the sun step scale and this is the hot inner loop.
-                    float d = CldEarthDensityWithWeather(p, w, shapeLod + 1.5, 6.0, false);
-                    opticalDepth += d * stepSize * sigmaExt;
+                    // Include the billow detail in the shadow ray: without it the
+                    // micro-relief cast no shadow and sunlit tops read as flat white.
+                    float d = CldEarthDensityWithWeather(p, w, shapeLod + 1.5, detailLod + 1.0, true);
+                    opticalDepth += d * stepSize * sigmaExt * sunExtinctionScale;
                     if (opticalDepth > 14.0)
                     {
                         break;
                     }
 
                     t += stepSize;
-                    stepSize *= 1.65;
+                    stepSize *= 2.0;
                 }
 
                 return opticalDepth;
@@ -252,10 +260,13 @@ Shader "Galilego/PlanetClouds"
             float EarthSunTransmittance(float opticalDepth)
             {
                 float single = exp(-opticalDepth);
-                float multi = (exp(-opticalDepth)
-                    + (0.5 * exp(-opticalDepth * 0.42))
-                    + (0.25 * exp(-opticalDepth * 0.18))) / 1.75;
-                return lerp(single, multi, saturate(_CldMultipleScattering));
+                // Three scattering octaves (Schneider's approximation): sunlight
+                // diffuses ~1/8 extinction deep into the cloud, so sunlit tops stay
+                // bright and shadowed faces stay soft instead of collapsing black.
+                float multi = (0.30 * exp(-opticalDepth))
+                    + (0.40 * exp(-opticalDepth * 0.35))
+                    + (0.30 * exp(-opticalDepth * 0.12));
+                return lerp(single, multi, 0.72 * saturate(_CldMultipleScattering));
             }
 
             float EarthPhase(float cosTheta)
@@ -383,18 +394,17 @@ Shader "Galilego/PlanetClouds"
                     float detailTexel = max(1.0, _CldDetailTexelWorldSize);
                     float weatherTexel = max(1.0, _CldWeatherTexelWorldSize);
 
-                    int steps = clamp((int)ceil(totalPath / max(shapeTexel * 1.35, 1.0)), 12, maxSteps);
-                    // Non-uniform spacing: fine near the layer entry where cumulus
-                    // silhouettes are resolved, coarser toward the planet limb where
-                    // the ray has already crossed many cloud cells and the footprint
-                    // is far larger than a texel. Sum of all ds is exactly totalPath.
-                    float stepPower = 1.7;
+                    // Step count follows the 3D texel size (a third of a shape
+                    // texel per step, 16..max). Spacing is only mildly non-uniform
+                    // (u^1.3): a strong 1.7 power left ~17 steps on a 5 km oblique
+                    // path and terraced cloud tops into visible raymarch ripples.
+                    int steps = clamp((int)ceil(totalPath / max(shapeTexel * 0.35, 1.0)), 16, maxSteps);
+                    float stepPower = 1.30;
 
                     float cosSunView = dot(rd, sunDir);
                     float phase = EarthPhase(cosSunView);
                     float sigmaExt = max(1e-5, _CldExtinction);
-                    float lightSteps = max(2.0, _CldLightSteps);
-                    float lightStepBase = max(1.0, thickness / (2.2 * lightSteps));
+                    float lightStepBase = max(8.0, thickness * 0.012);
 
                     float prevU = 0.0;
                     [loop]
@@ -428,7 +438,7 @@ Shader "Galilego/PlanetClouds"
                         {
                             debugSteps += 1.0;
 
-                            float tauSun = EarthLightOpticalDepth(p, sunDir, w, shapeLod, lightStepBase);
+                            float tauSun = EarthLightOpticalDepth(p, sunDir, w, shapeLod, detailLod, lightStepBase);
                             float sunTrans = EarthSunTransmittance(tauSun);
                             float powder = 1.0 - exp(-density * sigmaExt * 16.0 * _CldPowderStrength);
 
@@ -440,19 +450,23 @@ Shader "Galilego/PlanetClouds"
                             // Warm the low-sun limb of foreign-body views (local
                             // atmosphere is not in _CldSunColor there).
                             float3 sunTint = _CldSunColor;
+                            // White droplets read white even under warm low sun; keep
+                            // some of the solar tint but pull it toward neutral.
+                            float sunLum = dot(sunTint, float3(0.2126, 0.7152, 0.0722));
+                            sunTint = lerp(sunTint, float3(sunLum, sunLum, sunLum), 0.30);
                             float lowSun = 1.0 - smoothstep(0.02, 0.30, radialSun);
-                            sunTint = lerp(sunTint, sunTint * float3(1.06, 0.74, 0.50), lowSun * 0.40);
+                            sunTint = lerp(sunTint, sunTint * float3(1.06, 0.74, 0.50), lowSun * 0.35);
 
                             float3 sunE = sunTint * (_CldIntensity * _CldRadianceScale);
                             float hFrac = saturate((length(p) - _CldBottomRadius) / thickness);
 
                             float3 skyAmb = _CldSkyAmbient;
-                            float ambHeight = 0.58 + (0.42 * smoothstep(0.0, 0.72, hFrac));
+                            float ambHeight = 0.42 + (0.34 * smoothstep(0.0, 0.72, hFrac));
                             float3 ambient = _CldAmbientTint.rgb * skyAmb * ambHeight;
                             // Multiple-scattered sunlight fills shadows on bodies seen
                             // from deep space, where _CldSkyAmbient is zero.
                             ambient += _CldAmbientTint.rgb * sunE
-                                * (_CldMultipleScattering * 0.055 * (0.40 + (0.60 * hFrac)));
+                                * ((0.020 + (_CldMultipleScattering * 0.050)) * (0.40 + (0.60 * hFrac)));
 
                             float powderWeight = saturate((cosSunView * 0.5) + 0.5) * 0.85;
                             float powderMul = lerp(1.0, powder, powderWeight);
@@ -543,40 +557,22 @@ Shader "Galilego/PlanetClouds"
                     }
                 }
 
-                float3 highlight = max(inScatter - 0.55, 0.0);
-                inScatter -= highlight / (1.0 + (1.5 * highlight));
+                float3 highlight = max(inScatter - 1.2, 0.0);
+                inScatter -= highlight / (1.0 + (0.8 * highlight));
                 float alpha = saturate(1.0 - transmittance);
 
                 if (_CldDebugMode > 0.5)
                 {
-                    // Debug probes always sample the weather field at the layer mid-point.
-                    if (_CldDebugMode < 3.5 || _CldDebugMode > 5.5)
+                    // Weather-channel probes need one sample at the layer mid-point.
+                    if ((_CldDebugMode > 1.5 && _CldDebugMode < 2.5)
+                        || (_CldDebugMode > 5.5 && _CldDebugMode < 7.5))
                     {
                         float3 pmDbg = ro + (rd * (marchStart + (totalPath * 0.5)));
                         if (_CldNoiseStyle > 0.5)
                         {
                             CldEarthWeather wd = CldEarthSampleWeather(pmDbg, 0.0);
                             debugCoverage = wd.cov;
-                            debugClear = wd.type;
-                            debugSize = wd.depth;
-                        }
-                        else
-                        {
-                            float4 wdLegacy = SampleLegacyWeather(pmDbg, 0.0);
-                            debugCoverage = wdLegacy.x;
-                            debugClear = wdLegacy.z;
-                            debugSize = wdLegacy.y;
-                        }
-                    }
-                    else if (_CldDebugMode > 1.5 && _CldDebugMode < 2.5)
-                    {
-                        // Coverage debug still needs the weather sample.
-                        float3 pmDbg = ro + (rd * (marchStart + (totalPath * 0.5)));
-                        if (_CldNoiseStyle > 0.5)
-                        {
-                            CldEarthWeather wd = CldEarthSampleWeather(pmDbg, 0.0);
-                            debugCoverage = wd.cov;
-                            debugClear = wd.type;
+                            debugClear = wd.cluster;
                             debugSize = wd.depth;
                         }
                         else

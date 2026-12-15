@@ -87,6 +87,7 @@ namespace Galilego.Universe
         private float bakedEarthClusterCellKm;
         private float bakedEarthDetailCellKm;
         private float bakedEarthWeatherCellKm;
+        private float bakedWeatherLongitudeOffsetDegrees;
         private float bakedPlanetRadiusMeters;
 
         private void Start()
@@ -203,6 +204,7 @@ namespace Galilego.Universe
                 || bakedEarthClusterCellKm != profile.EarthClusterCellKm
                 || bakedEarthDetailCellKm != profile.EarthDetailCellKm
                 || bakedEarthWeatherCellKm != profile.EarthWeatherCellKm
+                || bakedWeatherLongitudeOffsetDegrees != profile.WeatherLongitudeOffsetDegrees
                 || bakedPlanetRadiusMeters != (float)body.Radius
                 || bakedSeed != profile.NoiseSeed;
         }
@@ -226,7 +228,8 @@ namespace Galilego.Universe
                     profile.WeatherTextureResolution,
                     effectiveWeatherCell,
                     body.Radius,
-                    profile.NoiseSeed);
+                    profile.NoiseSeed,
+                    profile.WeatherLongitudeOffsetDegrees);
             }
             else
             {
@@ -252,6 +255,7 @@ namespace Galilego.Universe
             bakedEarthClusterCellKm = profile.EarthClusterCellKm;
             bakedEarthDetailCellKm = profile.EarthDetailCellKm;
             bakedEarthWeatherCellKm = profile.EarthWeatherCellKm;
+            bakedWeatherLongitudeOffsetDegrees = profile.WeatherLongitudeOffsetDegrees;
             bakedPlanetRadiusMeters = (float)body.Radius;
             bakedSeed = profile.NoiseSeed;
             texturesBuilt = true;
@@ -428,8 +432,12 @@ namespace Galilego.Universe
 
             float cloudIntensity = (float)(profile.Intensity * bodyStarLight * eyeGain);
 
-            float shapeTexelWorldSize = 1f / Mathf.Max(1f, shapeFreq * Mathf.Max(1, bakedShapeRes));
-            float detailTexelWorldSize = 1f / Mathf.Max(1f, detailFreq * Mathf.Max(1, bakedDetailRes));
+            // World size of one texture texel. Do NOT clamp the denominator to 1:
+            // shapeFreq * resolution is ~0.007 (texel ~134 m), and clamping it
+            // produced "texel = 1 m", forcing every lookup to the top mip (an
+            // almost flat average) — the reason clouds rendered as smooth slabs.
+            float shapeTexelWorldSize = 1f / Mathf.Max(1e-6f, shapeFreq * Mathf.Max(1, bakedShapeRes));
+            float detailTexelWorldSize = 1f / Mathf.Max(1e-6f, detailFreq * Mathf.Max(1, bakedDetailRes));
             // Cubemap face spans 90°; EarthClusters weather is a hemispheric-scale
             // pattern, so use the true angular texel size at the cloud layer.
             float weatherTexelWorldSize = EarthStyle
@@ -472,11 +480,11 @@ namespace Galilego.Universe
             Shader.SetGlobalFloat("_CldWeatherTexelWorldSize", weatherTexelWorldSize);
             Shader.SetGlobalFloat("_CldSizeVariation", profile.SizeVariation);
             Shader.SetGlobalFloat("_CldNoiseStyle", (float)profile.NoiseStyle);
-            materialCache.SetFloat("_CldNoiseStyle", (float)profile.NoiseStyle);
             Shader.SetGlobalFloat("_CldShapeWarp", Mathf.Max(0f, profile.ShapeWarpMeters));
             Shader.SetGlobalFloat("_CldRadianceScale", EarthStyle ? terrainRadianceScale : 1f);
 
             Shader.SetGlobalFloat("_CldCoverage", profile.Coverage);
+            Shader.SetGlobalFloat("_CldClusterStrength", Mathf.Clamp01(profile.ClusterStrength));
             Shader.SetGlobalFloat("_CldDetailErosion", profile.DetailErosion);
             Shader.SetGlobalFloat("_CldBottomFeather", profile.BottomFeather);
             Shader.SetGlobalFloat("_CldTopFeather", profile.TopFeather);
@@ -493,7 +501,6 @@ namespace Galilego.Universe
             Shader.SetGlobalFloat("_CldLightSteps", Mathf.Clamp(profile.LightSteps, 2, 8));
             Shader.SetGlobalFloat("_CldEarlyExitT", Mathf.Clamp(profile.EarlyExitTransmittance, 0.001f, 0.1f));
             Shader.SetGlobalFloat("_CldDebugMode", (float)(int)profile.DebugMode);
-            materialCache.SetFloat("_CldDebugMode", (float)(int)profile.DebugMode);
 
             if (shapeTex != null) Shader.SetGlobalTexture("_CldShapeTex", shapeTex);
             if (detailTex != null) Shader.SetGlobalTexture("_CldDetailTex", detailTex);
