@@ -696,6 +696,7 @@ namespace Galilego.Building
 
             UpdateRHold();
             hullRingSealTarget = -1;
+            tvAimTarget = -1;
             aim = default;
             feedback.Hide();
             HistoryTick();
@@ -758,6 +759,14 @@ namespace Galilego.Building
                 else if (!UiOpen && !HasSelection && fairingBuild == null)
                 {
                     hullRingSealTarget = FindAimedHullRingIndex(out hullRingAimOnGlass);
+                    // A TV mounted on the ring wall is in front of the wall: it
+                    // takes the empty-hand RMB (data ↔ navigation), not the ring.
+                    int tv = FindAimedTvIndex();
+                    if (tv >= 0)
+                    {
+                        tvAimTarget = tv;
+                        hullRingSealTarget = -1;
+                    }
                 }
 
                 // The ghost only makes sense near the build site: snapping and
@@ -1950,6 +1959,14 @@ namespace Galilego.Building
                         Radius = 1.5f,
                         Height = PartCatalog.LadderDefaultBelow + LadderMesh.GrabHeight,
                     };
+                case PartKind.Tv:
+                    // The host ring supplies the bend radius; the panel size is fixed.
+                    return new PartPreset
+                    {
+                        Kind = kind,
+                        Radius = PartCatalog.TvDefaultRadius,
+                        Height = TvMesh.Height,
+                    };
                 default:
                     PartCatalog.EngineTemplate engine = DefaultEngine;
                     return new PartPreset
@@ -2027,6 +2044,12 @@ namespace Galilego.Building
                     Mathf.Max(LadderMesh.MinWallRadius, preset.Radius), LadderMount.Exterior);
             }
 
+            if (preset.Kind == PartKind.Tv)
+            {
+                return PartCatalog.MeasureTv(preset.Radius > 0.2f
+                    ? preset.Radius : PartCatalog.TvDefaultRadius);
+            }
+
             return PartCatalog.Measure(preset.Kind, preset.Radius, 0f, DefaultEngine);
         }
 
@@ -2049,7 +2072,8 @@ namespace Galilego.Building
             bool hullRingSealed = false,
             float hullRingWindowShare = PartCatalog.HullRingWindowShareDefault,
             float shelfArc = 0f, float shelfDepth = 0f, float shelfAngle = 0f,
-            float floorHole = 0f, float floorAngle = 0f, int ladderMode = 0)
+            float floorHole = 0f, float floorAngle = 0f, int ladderMode = 0,
+            int tvMode = 0)
         {
             PartCatalog.EngineTemplate visualEngine = kind == PartKind.Engine
                 ? (engineTemplate != null ? engineTemplate : DefaultEngine)
@@ -2110,9 +2134,13 @@ namespace Galilego.Building
                             : kind == PartKind.Ladder
                                 // The frame's mass centre sits between the wall line and the rails.
                                 ? new Vector3(0f, 0f, LadderMesh.Standoff * 0.5f)
-                                : radial
-                                    ? new Vector3(0f, 0f, RcsBlockPlacement.BodyCenterOutward)
-                                    : Vector3.zero,
+                                : kind == PartKind.Tv
+                                    // The panel hugs the ring wall: mass at the housing mid-thickness.
+                                    ? new Vector3(
+                                        PartCatalog.TvMeshCenterRadius(metrics.Radius), 0f, 0f)
+                                    : radial
+                                        ? new Vector3(0f, 0f, RcsBlockPlacement.BodyCenterOutward)
+                                        : Vector3.zero,
                 EngineSpec = visualEngine != null ? visualEngine.Spec : null,
                 Sealed = PartCatalog.IsHullRing(kind) && hullRingSealed,
                 WindowShare = kind == PartKind.HullRingWindow ? hullRingWindowShare : 0f,
@@ -2122,6 +2150,7 @@ namespace Galilego.Building
                 FloorHole = kind == PartKind.Floor ? floorHole : 0f,
                 FloorAngle = kind == PartKind.Floor ? floorAngle : 0f,
                 LadderMode = kind == PartKind.Ladder ? Mathf.Clamp(ladderMode, 0, 2) : 0,
+                TvMode = kind == PartKind.Tv ? Mathf.Clamp(tvMode, 0, 1) : 0,
             };
 
             part.Visual = PartCatalog.CreateVisual(
@@ -2129,6 +2158,18 @@ namespace Galilego.Building
                 ShipTransform, hullRingSealed: part.Sealed, hullRingWindowShare: part.WindowShare,
                 shelfArc: part.ShelfArc, shelfDepth: part.ShelfDepth, floorHole: part.FloorHole,
                 ladderMode: part.LadderMode);
+
+            // A placed television gets its runtime screen stack: the ship data
+            // tablet + navigation station + the shared InteractiveScreen.
+            // Ghosts, icons and previews have withCollider=false and never
+            // reach this code path (AddPart is the placed-part entry point).
+            if (kind == PartKind.Tv && part.Visual != null && part.Visual.Root != null
+                && Application.isPlaying)
+            {
+                ProceduralTv tv = part.Visual.Root.GetComponent<ProceduralTv>();
+                TvScreenController controller = part.Visual.Root.AddComponent<TvScreenController>();
+                controller.Initialize(tv, part.TvMode);
+            }
 
             // The lid was built for the plain M-05 wall; on a glazed M-05W the
             // spigot and the ceiling liner follow the 10 mm thicker wall.
@@ -2273,7 +2314,8 @@ namespace Galilego.Building
                 {
                     if (i != index && parts[i].ParentIndex == index
                         && (parts[i].Kind == PartKind.Shelf || parts[i].Kind == PartKind.Floor
-                            || parts[i].Kind == PartKind.HullCap || parts[i].Kind == PartKind.Chair))
+                            || parts[i].Kind == PartKind.HullCap || parts[i].Kind == PartKind.Chair
+                            || parts[i].Kind == PartKind.Tv))
                     {
                         RemoveAt(i);
                         if (i < index)
@@ -2543,6 +2585,7 @@ namespace Galilego.Building
                         && part.Kind != PartKind.Shelf
                         && part.Kind != PartKind.Floor
                         && part.Kind != PartKind.Ladder
+                        && part.Kind != PartKind.Tv
                         && !PartCatalog.IsHullRing(part.Kind);
                 }
 
@@ -2663,6 +2706,12 @@ namespace Galilego.Building
             if (SelectedPreset.Kind == PartKind.Ladder)
             {
                 UpdateLadderPlacement();
+                return;
+            }
+
+            if (SelectedPreset.Kind == PartKind.Tv)
+            {
+                UpdateTvPlacement();
                 return;
             }
 
@@ -3468,6 +3517,12 @@ namespace Galilego.Building
             if (SelectedPreset.Kind == PartKind.Ladder)
             {
                 BeginLadderAim();
+                return;
+            }
+
+            if (SelectedPreset.Kind == PartKind.Tv)
+            {
+                PlaceTv();
                 return;
             }
 

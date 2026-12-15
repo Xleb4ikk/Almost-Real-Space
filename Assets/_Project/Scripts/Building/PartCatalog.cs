@@ -193,6 +193,7 @@ namespace Galilego.Building
                 case PartKind.HullCap: return "Крышка корпуса M-08";
                 case PartKind.Chair: return "Кресло оператора M-09";
                 case PartKind.Ladder: return "Лестница M-10";
+                case PartKind.Tv: return "Телевизор M-12";
                 default: return "Отделитель";
             }
         }
@@ -260,6 +261,11 @@ namespace Galilego.Building
                     // value is only the demo size.
                     radius = Mathf.Clamp(radius, LadderMesh.MinWallRadius, HullRingMaxRadius);
                     height = LadderDefaultBelow + LadderMesh.GrabHeight;
+                    break;
+                case PartKind.Tv:
+                    // The host ring supplies the bend radius; the panel size is fixed.
+                    radius = Mathf.Clamp(radius, TvMesh.MinBoreRadius, HullRingMaxRadius);
+                    height = TvMesh.Height;
                     break;
                 case PartKind.Capsule:
                     // Capsule sizes are fixed by the model — leave them alone.
@@ -355,6 +361,9 @@ namespace Galilego.Building
 
                 case PartKind.Ladder:
                     return MeasureLadderDefault();
+
+                case PartKind.Tv:
+                    return MeasureTv(bottomRadius);
 
                 case PartKind.Capsule:
                     // Dimensions come from the model (CapsuleTemplate); input numbers are irrelevant.
@@ -1984,6 +1993,16 @@ namespace Galilego.Building
                     break;
                 }
 
+                case PartKind.Tv:
+                {
+                    EnsureTvMaterials();
+                    var tv = root.AddComponent<ProceduralTv>();
+                    tv.Radius = Mathf.Clamp(metrics.Radius, TvMesh.MinBoreRadius, HullRingMaxRadius);
+                    ApplyTvMaterials(tv, tankSide, tankCap != null ? tankCap : tankSide);
+                    tv.Rebuild();
+                    break;
+                }
+
                 case PartKind.Capsule:
                 {
                     if (Capsule == null || Capsule.Prefab == null)
@@ -2124,6 +2143,17 @@ namespace Galilego.Building
                         // Two thin rail boxes: the player cannot walk through the
                         // ladder, the rungs and the gap to the wall stay open.
                         BuildLadderColliders(root.transform, ladder);
+                    }
+                }
+                else if (kind == PartKind.Tv)
+                {
+                    ProceduralTv tv = root.GetComponent<ProceduralTv>();
+                    if (tv != null)
+                    {
+                        // Thin chord boxes against the wall: a panel is an obstacle,
+                        // not a deck, and it must not wall off the ring bore.
+                        BuildTvColliders(root.transform, tv);
+                        root.AddComponent<PlayerObstacleOnly>();
                     }
                 }
                 else if (kind == PartKind.Capsule)

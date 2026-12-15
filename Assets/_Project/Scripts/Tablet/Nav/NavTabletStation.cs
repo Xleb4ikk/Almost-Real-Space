@@ -121,6 +121,81 @@ namespace Galilego.Tablet
         }
 
         /// <summary>
+        /// Standalone station for a screen that is not a capsule ShipTablet (the
+        /// M-12 wall television in a hull ring): the same live navigation map,
+        /// full-screen UI Toolkit overlay and camera hand-over, bound directly
+        /// to the given screen renderer and an existing InteractiveScreen on its
+        /// root. Wall televisions work on foot, so the default is not seated-only.
+        /// </summary>
+        public void InitializeStandalone(Renderer renderer, bool requireSeated = false)
+        {
+            if (initialized)
+            {
+                return;
+            }
+
+            initialized = true;
+            SourceTablet = null;
+            if (renderer == null)
+            {
+                enabled = false;
+                return;
+            }
+
+            runner = FindAnyObjectByType<SimulationRunner>();
+            BuildOn(renderer, requireSeated);
+        }
+
+        /// <summary>
+        /// Called after the station was re-enabled (data ↔ navigation toggle in
+        /// build mode): force a fresh screen material instance and redraw so the
+        /// shared template left by the builder is replaced immediately.
+        /// </summary>
+        public void Reactivate()
+        {
+            if (!initialized || view == null || !view.Bound)
+            {
+                return;
+            }
+
+            if (screenMaterial != null)
+            {
+                Destroy(screenMaterial);
+            }
+
+            screenMaterial = null;
+            nextMapBuild = 0f;
+            lastBuiltTime = double.NaN;
+            mapDirty = true;
+            if (runner == null)
+            {
+                runner = FindAnyObjectByType<SimulationRunner>();
+            }
+
+            if (runner != null && runner.SystemState != null)
+            {
+                RebuildMap(true);
+            }
+            else
+            {
+                AssignPreviewTexture();
+            }
+        }
+
+        private void OnDisable()
+        {
+            if (overlay)
+            {
+                SetOverlay(false);
+            }
+
+            if (view != null)
+            {
+                view.ResetCursor();
+            }
+        }
+
+        /// <summary>
         /// The other operator monitor. The main tablet is Monitor_Operator_2; the
         /// navigation one is Monitor_Operator_1 (the screen to its right when the
         /// player faces the operator desk). Falls back to any other *_Screen mesh.
@@ -152,7 +227,7 @@ namespace Galilego.Tablet
             return fallback;
         }
 
-        private void BuildOn(Renderer screenRenderer)
+        private void BuildOn(Renderer screenRenderer, bool requireSeated = true)
         {
             this.screenRenderer = screenRenderer;
             PanelSettings panel = Resources.Load<PanelSettings>("NavTablet/NavTabletPanelSettings");
@@ -218,11 +293,16 @@ namespace Galilego.Tablet
 
             Transform monitor = screenRenderer.transform.parent;
             monitor.gameObject.AddComponent<NavTabletScreenMarker>();
-            screen = monitor.gameObject.AddComponent<InteractiveScreen>();
+            screen = monitor.GetComponent<InteractiveScreen>();
+            if (screen == null)
+            {
+                screen = monitor.gameObject.AddComponent<InteractiveScreen>();
+            }
+
             screen.AutoResolve = false;
             screen.Tablet = null;
             screen.ScreenRenderer = screenRenderer;
-            screen.RequireSeated = true;
+            screen.RequireSeated = requireSeated;
             screen.FitMargin = FitMargin;
             screen.HighlightRoot = monitor;
 

@@ -92,6 +92,7 @@ namespace Galilego.Building
                     FloorHole = p.FloorHole,
                     FloorAngle = p.FloorAngle,
                     LadderMode = p.LadderMode,
+                    TvMode = p.TvMode,
                     TopOccupied = p.TopOccupied,
                     BottomOccupied = p.BottomOccupied,
                     EngineId = p.EngineSpec != null ? p.EngineSpec.Id : null,
@@ -168,11 +169,12 @@ namespace Galilego.Building
                 float floorHole = kind == PartKind.Floor ? d.FloorHole : 0f;
                 float floorAngle = kind == PartKind.Floor ? d.FloorAngle : 0f;
                 int ladderMode = kind == PartKind.Ladder ? Mathf.Clamp(d.LadderMode, 0, 2) : 0;
+                int tvMode = kind == PartKind.Tv ? Mathf.Clamp(d.TvMode, 0, 1) : 0;
 
                 PlacedPart part = AddPart(
                     kind, metrics, new Vector3(d.Px, d.Py, d.Pz), parent, d.ParentOnTop,
                     engine, rotation, d.Radial, Mathf.Max(0, d.Group), d.Sealed, windowShare,
-                    shelfArc, shelfDepth, shelfAngle, floorHole, floorAngle, ladderMode);
+                    shelfArc, shelfDepth, shelfAngle, floorHole, floorAngle, ladderMode, tvMode);
 
                 if (part == null)
                 {
@@ -243,7 +245,7 @@ namespace Galilego.Building
                 return false;
             }
 
-            if (d.Kind < (int)PartKind.Engine || d.Kind > (int)PartKind.Ladder)
+            if (d.Kind < (int)PartKind.Engine || d.Kind > (int)PartKind.Tv)
             {
                 return false;
             }

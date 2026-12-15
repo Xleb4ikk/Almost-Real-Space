@@ -646,6 +646,19 @@ namespace Galilego.Building
         private void UpdateEmptyHand()
         {
             HideGhost();
+
+            // A placed television answers the empty-hand RMB first: it toggles
+            // between the ship data screen and the navigation screen.
+            if (tvAimTarget >= 0 && tvAimTarget < parts.Count)
+            {
+                if (!PhysicsOn && PlayerInput.Down(GameAction.BuildPlace))
+                {
+                    ToggleTvMode(tvAimTarget);
+                }
+
+                return;
+            }
+
             if (fairingBuild != null || PhysicsOn || !PlayerInput.Down(GameAction.BuildPlace))
             {
                 return;
@@ -1096,6 +1109,7 @@ namespace Galilego.Building
             DrawRotateHud();
             DrawLadderHud();
             DrawHullRingSealPrompt();
+            DrawTvTogglePrompt();
         }
 
         private void DrawFairingHud()

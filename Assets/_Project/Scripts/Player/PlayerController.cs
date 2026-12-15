@@ -180,6 +180,25 @@ namespace Galilego.Universe
                 return;
             }
 
+            // On foot: a screen that does not require a seat (a wall television
+            // inside a hull ring) is focused the same way. Walking is frozen while
+            // the camera is on the screen; E / Esc backs away.
+            if (screenFocusActive)
+            {
+                Focused = null;
+                Runner.PlayerIntent = PlayerIntent.Idle;
+                if (FocusedScreen == null || PlayerInput.Down(GameAction.Interact) || PlayerInput.EscapeDown())
+                {
+                    ExitScreenFocus();
+                }
+                else
+                {
+                    Cursor.visible = true;
+                }
+
+                return;
+            }
+
             bool jetpackToggle = PlayerInput.DoubleDown(GameAction.Jump);
             bool hoverToggle = PlayerInput.DoubleDown(GameAction.Sprint);
             UpdateFocus();
@@ -372,11 +391,12 @@ namespace Galilego.Universe
 
         /// <summary>
         /// Move close to the screen: the camera smoothly flies right up to it, the cursor
-        /// is released (Confined), and buttons on the screen are clicked with the mouse. Seated only.
+        /// is released (Confined), and buttons on the screen are clicked with the mouse.
+        /// Chair-mounted screens require a seat; a wall television works on foot too.
         /// </summary>
         public bool EnterScreenFocus(InteractiveScreen screen)
         {
-            if (screen == null || screenFocusActive || !Seated)
+            if (screen == null || screenFocusActive || (!Seated && screen.RequireSeated))
             {
                 return false;
             }

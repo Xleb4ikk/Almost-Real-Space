@@ -74,6 +74,7 @@ namespace Galilego.Building
             entries.Add(new CatalogEntry(PartKind.HullCap, null));
             entries.Add(new CatalogEntry(PartKind.Chair, null));
             entries.Add(new CatalogEntry(PartKind.Ladder, null));
+            entries.Add(new CatalogEntry(PartKind.Tv, null));
             entries.Add(new CatalogEntry(PartKind.Capsule, null));
             entries.Add(new CatalogEntry(PartKind.RcsBlock, null));
             return entries.ToArray();
@@ -1017,9 +1018,11 @@ namespace Galilego.Building
             bool floor = kind == PartKind.Floor;
             bool hullCap = kind == PartKind.HullCap;
             bool chair = kind == PartKind.Chair;
+            bool tv = kind == PartKind.Tv;
             bool hasSize = kind != PartKind.Engine && kind != PartKind.Shelf
                 && kind != PartKind.Floor && kind != PartKind.HullCap
-                && kind != PartKind.Chair && kind != PartKind.Ladder && !rcs && !hullRing;
+                && kind != PartKind.Chair && kind != PartKind.Ladder
+                && kind != PartKind.Tv && !rcs && !hullRing;
             int editors = tank ? (slot.Preset.Form == TankForm.Cone ? 3 : 2) : (hullRing ? 2 : 1);
             float bodyH = hasSize || rcs || hullRing
                 ? (tank ? ShapeRowHeight + LoadRowHeight(PropellantLoads.All.Count) : 0f)
@@ -1145,6 +1148,12 @@ namespace Galilego.Building
                 AddRow(px, ref py, pw, "Установка", "внутри кольца, спиной к стене");
                 AddRow(px, ref py, pw, "Лицом", "к оси кольца");
                 AddRow(px, ref py, pw, "Масса", FormatMass(Builder.MetricsFor(preset).MassKg));
+            }
+            else if (tv)
+            {
+                AddRow(px, ref py, pw, "Установка", "стенка кольца, кроме стекла");
+                AddRow(px, ref py, pw, "Экран", "данные · ПКМ пустой рукой — навигация");
+                AddRow(px, ref py, pw, "Изгиб", "по обводу кольца");
             }
             else if (hasSize)
             {
@@ -1446,6 +1455,10 @@ namespace Galilego.Building
                 dims = "ширина " + (2f * Galilego.Spacecraft.LadderMesh.HalfWidth).ToString("F1")
                     + " м  ·  длина по протяжке";
             }
+            else if (preset.Kind == PartKind.Tv)
+            {
+                dims = "экран 1,04 × 0,60 м  ·  изгиб по кольцу  ·  ПКМ (пусто) — данные / навигация";
+            }
 
             string name = PartCatalog.DisplayName(preset.Kind, EngineSpecFor(preset));
             if (preset.Kind == PartKind.FuelTank && IsCone(m))
@@ -1579,11 +1592,12 @@ namespace Galilego.Building
             string status;
             Color statusColor;
             if (kind == PartKind.Shelf || kind == PartKind.Floor || kind == PartKind.Chair
-                || kind == PartKind.Ladder)
+                || kind == PartKind.Ladder || kind == PartKind.Tv)
             {
                 string label = kind == PartKind.Floor ? "ПОЛ"
                     : kind == PartKind.Chair ? "КРЕСЛО"
-                        : kind == PartKind.Ladder ? "ЛЕСТНИЦА" : "ПОЛКА";
+                        : kind == PartKind.Ladder ? "ЛЕСТНИЦА"
+                            : kind == PartKind.Tv ? "ТЕЛЕВИЗОР" : "ПОЛКА";
                 status = aim.Valid
                     ? "● " + label + " · " + (aim.TargetName ?? "стенка кольца")
                     : "● НЕЛЬЗЯ · " + aim.Reason;
@@ -1722,6 +1736,7 @@ namespace Galilego.Building
                 new HintRow("Удалить по прицелу", new[] { "Alt", "ПКМ" }),
                 new HintRow("Отменить / повторить", new[] { "Ctrl+Z/Y" }),
                 new HintRow("Пустой рукой: лайнер", new[] { "ПКМ" }),
+                new HintRow("Пустой рукой: ТВ данные / навигация", new[] { "ПКМ" }),
                 new HintRow("Пустой рукой: ширина стекла", new[] { "ЛКМ", "←/→" })),
             new HintGroup("ДЕТАЛЬ",
                 new HintRow("Размеры слота", new[] { "ПКМ" }, "слот"),
@@ -2162,7 +2177,7 @@ namespace Galilego.Building
                     || kind == PartKind.Fairing || PartCatalog.IsHullRing(kind)
                     || kind == PartKind.Shelf || kind == PartKind.Floor
                     || kind == PartKind.HullCap || kind == PartKind.Chair
-                    || kind == PartKind.Ladder;
+                    || kind == PartKind.Ladder || kind == PartKind.Tv;
                 default: return true;
             }
         }
@@ -2615,6 +2630,11 @@ namespace Galilego.Building
                         + (p.LadderMode == 1 ? "в кольце"
                             : (p.LadderMode == 2 ? "на кромке полки" : "снаружи"));
 
+                case PartKind.Tv:
+                    return "экран 1,04 × 0,60 м · "
+                        + (p.TvMode == 1 ? "навигационный" : "данные корабля")
+                        + " · изгиб по кольцу";
+
                 case PartKind.RcsBlock:
                     return "блок РСУ";
 
@@ -2721,6 +2741,7 @@ namespace Galilego.Building
             bool hullCap = kind == PartKind.HullCap;
             bool chair = kind == PartKind.Chair;
             bool ladder = kind == PartKind.Ladder;
+            bool tv = kind == PartKind.Tv;
 
             // Stats rows: an engine has mass, propellant, thrust, Isp, flow,
             // expansion ratio, joint strength. A capsule has mass, diameter,
@@ -2762,11 +2783,15 @@ namespace Galilego.Building
             {
                 rows = 6;
             }
+            else if (tv)
+            {
+                rows = 6;
+            }
             else
             {
                 rows = ladder ? 5 : 3;
             }
-            int editors = engine || capsule || shelf || floor || hullCap || chair || ladder
+            int editors = engine || capsule || shelf || floor || hullCap || chair || ladder || tv
                 ? 0
                 : (tank ? (IsCone(m) ? 3 : 2) : (hullRing ? 2 : 1));
 
@@ -2941,6 +2966,12 @@ namespace Galilego.Building
                     AddStat(x, ref y, w, "Ступени", "через ~0,3 м, ровно");
                     AddStat(x, ref y, w, "Ширина", "0,5 м между рейками");
                     break;
+                case PartKind.Tv:
+                    AddStat(x, ref y, w, "Установка", "внутренняя стенка кольца M-05/M-05W");
+                    AddStat(x, ref y, w, "Экран", "1,04 × 0,60 м · гнётся по ободу");
+                    AddStat(x, ref y, w, "Стекло", "не вешается на остекление M-05W");
+                    AddStat(x, ref y, w, "Режим", "данные корабля · ПКМ пустой рукой — навигация");
+                    break;
             }
 
             AddStat(x, ref y, w, "Прочность стыка", (m.JointStrengthNewtons / 1e6).ToString("F1") + " МН");
@@ -2956,7 +2987,7 @@ namespace Galilego.Building
             if (kind == PartKind.Engine || kind == PartKind.Capsule
                 || kind == PartKind.Shelf || kind == PartKind.Floor
                 || kind == PartKind.HullCap || kind == PartKind.Chair
-                || kind == PartKind.Ladder)
+                || kind == PartKind.Ladder || kind == PartKind.Tv)
             {
                 // An engine has no sizes: the model is chosen by the inventory
                 // card (each engine has its own card). Capsule sizes are fixed
@@ -3387,6 +3418,11 @@ namespace Galilego.Building
                         + "\n<b>ПКМ на стенке — верх лестницы (этаж, на который она выходит). Не отпуская ПКМ, ведите прицел вниз до пола; отпустите — поставить.</b>"
                         + "\n<b>У пола M-07 лестница сама поворачивается к лазу. Вниз её можно тянуть через несколько деталей одного радиуса (кольцо → отделитель → бак); двигатели, конусы, капсулу и обтекатель она не пересекает.</b>"
                         + "\n<b>С зажатой СКМ ←/→ — поворот лестницы по кругу вокруг оси детали на 90°.</b>";
+                case PartKind.Tv:
+                    return "Телевизор M-12: тонкая плоская панель, изогнутая по внутренней стенке кольца корпуса. Показывает экран данных корабля; пустой рукой в стройке ПКМ по установленному телевизору переключает его на навигационный экран (карта системы и план полёта) и обратно."
+                        + "\n<b>Прицельтесь во внутреннюю стенку кольца M-05/M-05W и нажмите ПКМ. Панель сама гнётся по ободу кольца; на остекление M-05W не вешается — только на металлические секторы.</b>"
+                        + "\n<b>С зажатой СКМ ←/→ — поворот по кругу кольца на 90°. Снятие кольца снимает и телевизор.</b>"
+                        + "\n<b>В полёте — обычный интерактивный экран: навелись и E; у экрана данных кликайте кнопки мышью, навигационный открывает карту и планировщик.</b>";
                 default:
                     return "Блок системы ориентации (РСУ) с пятью соплами. Ставится радиально по кольцу вокруг бака."
                         + "\n<b>Блоков в кольце: клавиши X / Z.</b>";
@@ -4015,6 +4051,7 @@ namespace Galilego.Building
                 case PartKind.HullCap: return "Крышка корпуса M-08 · на верхнюю деталь";
                 case PartKind.Chair: return "Кресло оператора M-09 · интерьер";
                 case PartKind.Ladder: return "Лестница M-10 · на стенку или кромку полки";
+                case PartKind.Tv: return "Телевизор M-12 · экран данных / навигация · гнётся по кольцу";
                 default: return "Разделение ступеней";
             }
         }

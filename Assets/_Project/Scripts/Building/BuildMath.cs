@@ -814,6 +814,11 @@ namespace Galilego.Building
                 return RayLadder(part, rayOrigin, rayDirection, out distance);
             }
 
+            if (part.Kind == PartKind.Tv)
+            {
+                return RayTv(part, rayOrigin, rayDirection, out distance);
+            }
+
             // Work in the part's own frame so a tilted (pitched) stack part is hit
             // where it is drawn, not where its upright metrics would have been.
             Quaternion inverse = Quaternion.Inverse(part.Rotation);
@@ -889,6 +894,81 @@ namespace Galilego.Building
             }
 
             distance = tNear;
+            return true;
+        }
+
+        /// <summary>
+        /// Ray against the M-12 wall television: the curved front/back shell in
+        /// the part frame, limited to the panel's arc and height. Without this
+        /// the solid body of revolution would block the whole bore and hide the
+        /// wall and furniture behind the panel from the aim.
+        /// </summary>
+        private static bool RayTv(PlacedPart part, Vector3 rayOrigin, Vector3 rayDirection,
+            out float distance)
+        {
+            distance = 0f;
+            if (part.Metrics.Radius <= 0.05f)
+            {
+                return false;
+            }
+
+            Quaternion inverse = Quaternion.Inverse(part.Rotation);
+            Vector3 o = inverse * (rayOrigin - part.Pivot);
+            Vector3 d = inverse * rayDirection;
+
+            float rBack, rEdgeFront, rFace, rScreen;
+            TvMesh.Radii(part.Metrics.Radius, out rBack, out rEdgeFront, out rFace, out rScreen);
+            float half = TvMesh.HalfAngle(part.Metrics.Radius) + 0.002f;
+            float halfH = (TvMesh.Height * 0.5f) + 0.002f;
+            float a = (d.x * d.x) + (d.z * d.z);
+            if (a < 1e-10f)
+            {
+                return false;
+            }
+
+            float b = 2f * ((o.x * d.x) + (o.z * d.z));
+            float best = float.MaxValue;
+            for (int side = 0; side < 2; side++)
+            {
+                float r = side == 0 ? rFace : rBack;
+                float c = (o.x * o.x) + (o.z * o.z) - (r * r);
+                float disc = (b * b) - (4f * a * c);
+                if (disc < 0f)
+                {
+                    continue;
+                }
+
+                float root = Mathf.Sqrt(disc);
+                for (int k = 0; k < 2; k++)
+                {
+                    float t = (k == 0 ? -b - root : -b + root) / (2f * a);
+                    if (t < 1e-4f || t >= best)
+                    {
+                        continue;
+                    }
+
+                    float y = o.y + (d.y * t);
+                    if (y < -halfH || y > halfH)
+                    {
+                        continue;
+                    }
+
+                    float x = o.x + (d.x * t);
+                    float z = o.z + (d.z * t);
+                    float phi = Mathf.Atan2(z, x);
+                    if (phi >= -half && phi <= half)
+                    {
+                        best = t;
+                    }
+                }
+            }
+
+            if (best == float.MaxValue)
+            {
+                return false;
+            }
+
+            distance = best;
             return true;
         }
 
@@ -1329,7 +1409,8 @@ namespace Galilego.Building
                 bool shelf = p.Kind == PartKind.Shelf;
                 bool floor = p.Kind == PartKind.Floor;
                 bool ladder = p.Kind == PartKind.Ladder;
-                bool flat = shelf || floor || ladder;
+                bool tv = p.Kind == PartKind.Tv;
+                bool flat = shelf || floor || ladder || tv;
                 bool box = p.Kind == PartKind.RcsBlock;
                 bool chair = p.Kind == PartKind.Chair;
                 Vector3 localCenter = new Vector3(0f, p.Metrics.Center, 0f) + p.PhysicsCenterLocal;
@@ -1368,6 +1449,21 @@ namespace Galilego.Building
                     shape = PartShape.Box;
                     dimensions = new Vector3(2f * LadderMesh.HalfWidth, p.Metrics.Height,
                         LadderMesh.FrontZ);
+                }
+                else if (tv)
+                {
+                    // A thin curved panel against the ring wall. Its inertia is a
+                    // box of the housing thickness, height and chord; the contact
+                    // zone builds no collider (InertiaOnly) — the chord boxes on
+                    // the visual are what the player meets, and a solid body would
+                    // wall off the bore.
+                    float r = Mathf.Max(TvMesh.MinBoreRadius, p.Metrics.Radius);
+                    float half = TvMesh.HalfAngle(r);
+                    float rMid = PartCatalog.TvMeshCenterRadius(r);
+                    float chord = 2f * rMid * Mathf.Sin(Mathf.Clamp(half, 0.02f, Mathf.PI * 0.5f));
+                    shape = PartShape.Box;
+                    dimensions = new Vector3(TvMesh.Depth + 0.01f, TvMesh.Height,
+                        Mathf.Max(0.1f, chord));
                 }
                 else if (floor)
                 {
