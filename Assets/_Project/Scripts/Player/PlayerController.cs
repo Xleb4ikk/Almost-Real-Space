@@ -1,4 +1,5 @@
 using Galilego.Core;
+using Galilego.Simulation.ContactZone;
 using Galilego.Simulation.Player;
 using Galilego.Tablet;
 using Galilego.UI;
@@ -106,6 +107,12 @@ namespace Galilego.Universe
 
         /// <summary>Aim-cone (AimCone) probes — buffer to avoid per-frame allocation.</summary>
         private readonly Vector3[] focusDirections = new Vector3[AimCone.Samples];
+
+        /// <summary>Hit buffer for the aim-cone raycasts (non-alloc); a dense ship can stack several colliders per probe.</summary>
+        private readonly RaycastHit[] focusHits = new RaycastHit[64];
+
+        /// <summary>Focus reach for the E-target aim cone, m.</summary>
+        private const float FocusReachMeters = 4f;
 
         private void Start()
         {
@@ -460,9 +467,13 @@ namespace Galilego.Universe
         }
 
         /// <summary>
-        /// E target is the nearest collider IN THE AIM AREA: AimCone probes
-        /// (center + ring). The nearest hit over ANY probe wins: a wall in front
-        /// of a seat blocks it just the same.
+        /// E target is the nearest VISIBLE interactable in the aim area: AimCone
+        /// probes (center + ring). Each probe picks its own nearest real collider;
+        /// a wall in front of a seat blocks that probe just the same, but a floor
+        /// or wall caught by another probe (or a contact-zone proxy body: those
+        /// are physics stand-ins for the same vessel and live on top of the
+        /// visual colliders when flight physics is on) must not clear an
+        /// interactable that another probe sees unobstructed.
         /// </summary>
         private void UpdateFocus()
         {
@@ -476,19 +487,58 @@ namespace Galilego.Universe
             AimCone.FillDirections(camera.transform.forward, AimCone.Tangent(camera), focusDirections);
             float bestDistance = float.MaxValue;
             Interactable best = null;
+            Vector3 origin = camera.transform.position;
             for (int i = 0; i < AimCone.Samples; i++)
             {
-                if (Physics.Raycast(
-                        new Ray(camera.transform.position, focusDirections[i]),
-                        out RaycastHit hit,
-                        4f)
-                    && hit.distance < bestDistance)
+                int count = Physics.RaycastNonAlloc(
+                    new Ray(origin, focusDirections[i]),
+                    focusHits,
+                    FocusReachMeters,
+                    ~0,
+                    QueryTriggerInteraction.Ignore);
+                if (count == 0)
                 {
-                    bestDistance = hit.distance;
-                    // InParent: the collider may be a housing/screen inside a group with
-                    // an Interactable. An unavailable target still occludes what is behind it.
-                    Interactable candidate = hit.collider.GetComponentInParent<Interactable>();
-                    best = candidate != null && candidate.IsAvailableTo(this) ? candidate : null;
+                    continue;
+                }
+
+                // This probe's own nearest collider decides what the probe sees:
+                // a wall/floor first means the probe cannot see an interactable
+                // behind it, but it must not veto what the other probes see.
+                int nearest = -1;
+                float nearestDistance = float.MaxValue;
+                for (int h = 0; h < count; h++)
+                {
+                    Collider collider = focusHits[h].collider;
+                    if (collider == null || focusHits[h].distance >= nearestDistance)
+                    {
+                        continue;
+                    }
+
+                    // Contact-zone proxy bodies (ContactZone/Part_*): physics
+                    // stand-ins built from the part shape, not the visual mesh.
+                    // They overlay/trail the visual colliders in flight and used
+                    // to steal the ray from the chair/screen behind them.
+                    if (collider.GetComponentInParent<ContactZoneProxy>() != null)
+                    {
+                        continue;
+                    }
+
+                    nearestDistance = focusHits[h].distance;
+                    nearest = h;
+                }
+
+                if (nearest < 0 || nearestDistance >= bestDistance)
+                {
+                    continue;
+                }
+
+                // InParent: the collider may be a housing/screen inside a group with
+                // an Interactable. An unavailable target still occludes what is behind it.
+                Interactable candidate = focusHits[nearest].collider.GetComponentInParent<Interactable>();
+                if (candidate != null && candidate.IsAvailableTo(this))
+                {
+                    best = candidate;
+                    bestDistance = nearestDistance;
                 }
             }
 

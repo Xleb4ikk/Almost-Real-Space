@@ -2167,6 +2167,16 @@ namespace Galilego.Building
                 controller.Initialize(tv, part.TvMode);
             }
 
+            // A placed operator chair is sittable furniture: its CockpitSeat
+            // (eye anchor + a clear stand-up spot on the deck) is assembled at
+            // runtime like the TV stack. Ghosts, icons and previews stay plain
+            // models (AddPart is the placed-part entry point).
+            if (kind == PartKind.Chair && part.Visual != null && part.Visual.Root != null
+                && Application.isPlaying)
+            {
+                ConfigureChairSeat(part, parentIndex);
+            }
+
             // The lid was built for the plain M-05 wall; on a glazed M-05W the
             // spigot and the ceiling liner follow the 10 mm thicker wall.
             if (kind == PartKind.HullCap && parentIndex >= 0 && parentIndex < parts.Count
@@ -2379,6 +2389,9 @@ namespace Galilego.Building
                 }
             }
 
+            // A player seated in this part (a chair) must stand up BEFORE its
+            // visual — and the seat anchor — is destroyed.
+            StandUpIfSeatedIn(part);
             if (part.Visual != null)
             {
                 Destroy(part.Visual.Root);
@@ -2512,6 +2525,7 @@ namespace Galilego.Building
             feedback.Hide();
             for (int i = 0; i < parts.Count; i++)
             {
+                StandUpIfSeatedIn(parts[i]);
                 if (parts[i].Visual != null)
                 {
                     Destroy(parts[i].Visual.Root);

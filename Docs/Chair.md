@@ -34,6 +34,32 @@ by MMB. Its footprint is fitted to the bore for that global orientation.
   apart). Removing the ring removes its chairs. Blueprints, launch history and
   undo/redo keep the position and the global facing (the part rotation).
 
+## Seating
+
+A placed chair is sittable like the capsule's `CockpitSeat`: `ConfigureChairSeat`
+(`SpacecraftBuilder.Chair.cs`) adds the component at runtime in `AddPart` (the
+same placed-part path as the TV stack; ghosts, icons and previews never get it).
+Its collider is the chair root's `BoxCollider`, so `PlayerController.UpdateFocus`
+finds the `Interactable` on the same object; aiming at the chair shows the
+existing white `InteractionHighlighter` outline and the `Сесть в кресло (E)`
+prompt. E sits, E again (or looking away and pressing E) stands up.
+
+* The `SeatAnchor` child sits at 1.15 m above the deck (the model cushion tops
+  out at 0.54 m plus a 0.61 m torso — the camera's `SeatedEyeMeters`), with
+  local +Z = the chair's up and `EyeHeightMeters = 1.15`, so the feet land on
+  the deck. `LocalLookDirection` is the chair's +Z: after sitting the player
+  faces where the chair faces and can look around freely.
+* `StandOffsetMeters` is computed per chair, not hard-coded: four candidates
+  around the chair box (front, both sides, back), each a player capsule plus
+  8 cm clear of the measured Width/Depth, must stay inside the host ring's bore
+  and on the same deck (an M-07 floor outside its hatch hole, an M-06 shelf
+  inside its sector, or the ring's bottom flange). If the wall crowds all four,
+  it steps toward the ring axis. Blueprints/undo recreate the seat
+  deterministically from the part and its host ring.
+* Removing the chair, undoing its placement or clearing the draft stands the
+  player up first (`StandUpIfSeatedIn`), so the controller never keeps a
+  destroyed anchor.
+
 ## Model
 
 `Assets/_Project/Models/Parts/Chair/Operator_Chair.obj` (10 432 vertices,

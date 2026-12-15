@@ -243,6 +243,7 @@ namespace Galilego.Building
 
                 for (int i = 0; i < parts.Count; i++)
                 {
+                    StandUpIfSeatedIn(parts[i]);
                     if (parts[i].Visual != null && parts[i].Visual.Root != null)
                     {
                         Destroy(parts[i].Visual.Root);

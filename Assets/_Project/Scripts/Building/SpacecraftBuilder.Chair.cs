@@ -1,4 +1,6 @@
+using Galilego.Simulation.Player;
 using Galilego.Spacecraft;
+using Galilego.Universe;
 using UnityEngine;
 
 namespace Galilego.Building
@@ -747,6 +749,319 @@ namespace Galilego.Building
             Debug.Log(string.Format(
                 "[Build] кресло M-09: {0:F0} кг, глобальный поворот {1:F0}°, настил y = {2:F2} м",
                 metrics.MassKg, Mathf.Repeat(chairCandidateYaw, 360f), chairCandidatePivot.y));
+        }
+
+        // ─── Seating (runtime CockpitSeat) ──────────────────────────────────
+
+        /// <summary>
+        /// Seated eyes above the deck, m. The chair model's cushion top sits at
+        /// 0.54 m (measured on Operator_Chair.obj: seat pad top 0.54 m, pedestal
+        /// top 0.404 m) plus a 0.61 m torso — the 1.15 m the first-person camera
+        /// already uses for a seated eye (FirstPersonCamera.SeatedEyeMeters).
+        /// </summary>
+        private const float ChairSeatEyeHeight = 1.15f;
+
+        /// <summary>Air left beyond the player capsule around the chair box when picking where to stand up, m.</summary>
+        private const float ChairStandMargin = 0.08f;
+
+        /// <summary>
+        /// Give a placed chair its runtime CockpitSeat: the eye anchor, the
+        /// look direction and a stand-up spot clear of the chair box, the ring
+        /// wall and the floor hatch. CockpitSeat is an Interactable, so the
+        /// existing PlayerController aim raycast (its collider is on the same
+        /// root) picks it up and InteractionHighlighter outlines the chair.
+        /// Ghosts, icons and blueprint previews never come through AddPart and
+        /// therefore carry no seat.
+        /// </summary>
+        private void ConfigureChairSeat(PlacedPart part, int hostIndex)
+        {
+            if (part == null || part.Visual == null || part.Visual.Root == null)
+            {
+                return;
+            }
+
+            Transform root = part.Visual.Root.transform;
+            if (root.GetComponent<CockpitSeat>() != null)
+            {
+                return;
+            }
+
+            // The anchor is the seated player's EYE point in the chair frame:
+            // local +Z is the seat's "up" (the chair model's +Y) and local +X
+            // stays the chair's right. CockpitSeat/PlayerView subtract
+            // EyeHeightMeters along +Z, so the feet land on the deck (y = 0).
+            var anchorObject = new GameObject("SeatAnchor");
+            Transform anchor = anchorObject.transform;
+            anchor.SetParent(root, false);
+            anchor.localPosition = new Vector3(0f, ChairSeatEyeHeight, 0f);
+            anchor.localRotation = Quaternion.LookRotation(Vector3.up, Vector3.back);
+
+            CockpitSeat seat = root.gameObject.AddComponent<CockpitSeat>();
+            seat.Anchor = anchor;
+            seat.EyeHeightMeters = ChairSeatEyeHeight;
+
+            Quaternion anchorInverse = Quaternion.Inverse(anchor.localRotation);
+            // Sitting turns the player to face where the chair faces (its +Z);
+            // the mouse then looks around freely.
+            seat.LocalLookDirection = anchorInverse * Vector3.forward;
+
+            Vector3 standRoot = ChairStandDirection(part, hostIndex);
+            Vector3 standLocal = anchorInverse * standRoot;
+            standLocal.z = 0f;
+            seat.StandOffsetMeters = standLocal;
+
+            // Outline the whole chair through the shared InteractionHighlighter
+            // when the player aims at it.
+            seat.HighlightRoot = root;
+            seat.HighlightNodeName = string.Empty;
+        }
+
+        /// <summary>
+        /// Where to put the feet when standing up, in the chair root's local
+        /// horizontal plane (x, z relative to the pivot; y = 0). Tries the four
+        /// chair-axis directions first so the player stands in front of / beside
+        /// the chair, and falls back to stepping toward the ring axis when the
+        /// wall crowds the chair. Every candidate must keep the player capsule
+        /// inside the bore and on the same deck (not over a floor hatch hole or
+        /// off a shelf edge).
+        /// </summary>
+        private Vector3 ChairStandDirection(PlacedPart part, int hostIndex)
+        {
+            PartCatalog.ChairTemplate chair = PartCatalog.Chair;
+            float halfWidth = chair != null ? chair.Width * 0.5f : 0.36f;
+            float rear = chair != null ? chair.RearReach : PartCatalog.ChairFallbackRadius;
+            float front = chair != null ? chair.FrontReach : 0.36f;
+            float capsule = (float)PlayerSurfaceController.CapsuleRadius;
+            float xLimit = halfWidth + capsule + ChairStandMargin;
+            float zFront = front + capsule + ChairStandMargin;
+            float zRear = rear + capsule + ChairStandMargin;
+
+            bool hasRing = false;
+            Vector2 ringAxis = Vector2.zero;
+            float ringReach = 0f;
+            if (hostIndex >= 0 && hostIndex < parts.Count)
+            {
+                PlacedPart ring = parts[hostIndex];
+                if (PartCatalog.IsHullRing(ring.Kind))
+                {
+                    hasRing = true;
+                    Vector3 axis = Quaternion.Inverse(part.Rotation) * (ring.Pivot - part.Pivot);
+                    ringAxis = new Vector2(axis.x, axis.z);
+                    float inner = Mathf.Max(0.05f,
+                        ring.Metrics.Radius - PartCatalog.HullRingWallThickness(ring.Kind));
+                    ringReach = Mathf.Max(0f, inner - capsule - ChairStandMargin);
+                }
+            }
+
+            Vector3[] directions =
+            {
+                Vector3.forward,
+                Vector3.right,
+                Vector3.left,
+                Vector3.back,
+            };
+
+            Vector3 fallback = Vector3.zero;
+            bool hasFallback = false;
+            for (int i = 0; i < directions.Length; i++)
+            {
+                Vector3 d = directions[i];
+                Vector3 candidate = d * ChairStandExitDistance(d, xLimit, zFront, zRear);
+                bool inBore = !hasRing || ChairPointInsideBore(candidate, ringAxis, ringReach);
+                if (!hasFallback && inBore)
+                {
+                    fallback = candidate;
+                    hasFallback = true;
+                }
+
+                if (inBore && ChairPointSupported(part, hostIndex, candidate, capsule))
+                {
+                    return candidate;
+                }
+            }
+
+            if (hasRing)
+            {
+                Vector2 toAxis = -ringAxis;
+                if (toAxis.sqrMagnitude > 1e-6f)
+                {
+                    toAxis.Normalize();
+                    Vector3 d = new Vector3(toAxis.x, 0f, toAxis.y);
+                    Vector3 candidate = d * ChairStandExitDistance(d, xLimit, zFront, zRear);
+                    if (ChairPointInsideBore(candidate, ringAxis, ringReach))
+                    {
+                        if (ChairPointSupported(part, hostIndex, candidate, capsule))
+                        {
+                            return candidate;
+                        }
+
+                        if (!hasFallback)
+                        {
+                            fallback = candidate;
+                            hasFallback = true;
+                        }
+                    }
+                }
+            }
+
+            return hasFallback ? fallback : new Vector3(0f, 0f, zFront);
+        }
+
+        /// <summary>
+        /// Distance along a horizontal direction from the pivot to leave the
+        /// chair's box expanded by a player capsule plus ChairStandMargin.
+        /// </summary>
+        private static float ChairStandExitDistance(Vector3 direction, float xLimit, float zFront, float zRear)
+        {
+            float t = float.PositiveInfinity;
+            if (direction.x > 1e-5f)
+            {
+                t = Mathf.Min(t, xLimit / direction.x);
+            }
+            else if (direction.x < -1e-5f)
+            {
+                t = Mathf.Min(t, -xLimit / direction.x);
+            }
+
+            if (direction.z > 1e-5f)
+            {
+                t = Mathf.Min(t, zFront / direction.z);
+            }
+            else if (direction.z < -1e-5f)
+            {
+                t = Mathf.Min(t, -zRear / direction.z);
+            }
+
+            return float.IsInfinity(t) ? 0f : t;
+        }
+
+        /// <summary>True when a chair-local horizontal point lies inside the ring bore for the player capsule.</summary>
+        private static bool ChairPointInsideBore(Vector3 point, Vector2 ringAxis, float reach)
+        {
+            float dx = point.x - ringAxis.x;
+            float dz = point.z - ringAxis.y;
+            return (dx * dx) + (dz * dz) <= reach * reach;
+        }
+
+        /// <summary>
+        /// True when the deck under the stand-up point is solid at the chair's
+        /// level: the ring's own bottom flange, an M-07 floor plate (outside
+        /// its hatch hole) or an M-06 shelf (inside its annulus with capsule
+        /// clearance from the edges).
+        /// </summary>
+        private bool ChairPointSupported(PlacedPart part, int hostIndex, Vector3 rootLocalPoint, float capsule)
+        {
+            if (hostIndex < 0 || hostIndex >= parts.Count)
+            {
+                return true;
+            }
+
+            PlacedPart ring = parts[hostIndex];
+            if (!PartCatalog.IsHullRing(ring.Kind))
+            {
+                return true;
+            }
+
+            float bottom = ring.Pivot.y + ring.Metrics.Bottom;
+            if (part.Pivot.y <= bottom + 0.02f)
+            {
+                return true; // the ring's own bottom flange is a continuous deck
+            }
+
+            Vector3 site = part.Pivot + (part.Rotation * rootLocalPoint);
+            float inner = Mathf.Max(0.05f,
+                ring.Metrics.Radius - PartCatalog.HullRingWallThickness(ring.Kind));
+            Vector2 relative = new Vector2(site.x - ring.Pivot.x, site.z - ring.Pivot.z);
+            float rho = relative.magnitude;
+            if (rho > inner + 0.01f)
+            {
+                return false;
+            }
+
+            bool hasDeckPart = false;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                PlacedPart p = parts[i];
+                if (p.ParentIndex != hostIndex || Mathf.Abs(p.Pivot.y - part.Pivot.y) > 0.06f)
+                {
+                    continue;
+                }
+
+                if (p.Kind == PartKind.Floor)
+                {
+                    hasDeckPart = true;
+                    float hole = p.FloorHole > 0f ? p.FloorHole : PartCatalog.FloorDefaultHole;
+                    if (rho >= hole + capsule && rho <= inner - (capsule * 0.5f))
+                    {
+                        return true;
+                    }
+                }
+                else if (p.Kind == PartKind.Shelf)
+                {
+                    hasDeckPart = true;
+                    if (ChairPointOnShelf(p, relative, rho, capsule))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            // Floor/shelf parts placed after the chair are not in the list yet
+            // (blueprint restore order): do not reject every candidate then.
+            return !hasDeckPart;
+        }
+
+        /// <summary>Stand-up point inside a shelf's annular sector with capsule clearance from its walls and hole.</summary>
+        private static bool ChairPointOnShelf(PlacedPart shelf, Vector2 relative, float rho, float capsule)
+        {
+            if (shelf.ShelfArc <= 0.01f)
+            {
+                return false;
+            }
+
+            float outer = Mathf.Max(0.05f, shelf.Metrics.Radius);
+            float inner = Mathf.Max(0f, outer - shelf.ShelfDepth);
+            if (rho < inner + capsule || rho > outer - capsule)
+            {
+                return false;
+            }
+
+            float half = Mathf.Clamp(shelf.ShelfArc / (2f * outer), 0f, Mathf.PI);
+            if (half >= Mathf.PI - 1e-3f)
+            {
+                return true;
+            }
+
+            float angle = Mathf.Atan2(relative.y, relative.x) * Mathf.Rad2Deg;
+            float margin = Mathf.Asin(Mathf.Clamp(capsule / Mathf.Max(rho, 0.01f), 0f, 1f)) * Mathf.Rad2Deg;
+            float halfDeg = half * Mathf.Rad2Deg;
+            float shelfDeg = shelf.ShelfAngle * Mathf.Rad2Deg;
+            return Mathf.Abs(Mathf.DeltaAngle(shelfDeg, angle)) <= halfDeg - margin;
+        }
+
+        /// <summary>
+        /// If the local player is seated on a seat that belongs to this part
+        /// (a chair about to be removed, undone or replaced), stand up first so
+        /// the controller never keeps a reference to a destroyed anchor.
+        /// </summary>
+        private void StandUpIfSeatedIn(PlacedPart part)
+        {
+            if (part == null || part.Visual == null || part.Visual.Root == null)
+            {
+                return;
+            }
+
+            CockpitSeat seat = part.Visual.Root.GetComponentInChildren<CockpitSeat>(true);
+            if (seat == null)
+            {
+                return;
+            }
+
+            PlayerController player = FindAnyObjectByType<PlayerController>();
+            if (player != null && player.SeatedSeat == seat)
+            {
+                player.StandUp();
+            }
         }
     }
 }
