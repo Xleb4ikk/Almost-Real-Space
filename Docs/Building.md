@@ -38,9 +38,10 @@ The three mouse buttons do one job each (`SpacecraftBuilder.UpdatePartDrag` /
   smoothly to it (exponential settle, ~0.15 s). The ghost rotates about its
   visual centre, which stays anchored over the reticle cell / node; a pitched
   commit changes only the resting height, never the horizontal centre. The
-  ghost stays the blue hologram until installation. A tilted free stack part is
-  placed off the node grid (its rotated footprint and lowest side rest on the
-  slab/air), while upright parts keep node snapping. M-07 hatch and
+  ghost stays the blue hologram until installation. A tilted stack part placed
+  in free space is placed off the node grid (its rotated footprint and lowest
+  side rest on the slab/air); aiming at a free node snaps it in ANY rotation
+  (its axis aligns with the node's part, see below). M-07 hatch and
   host-mounted furniture/RCS use the 90° step around their host axis (vertical
   tilt applies to free stack parts: tank, separator, engine, capsule, hull
   ring, hull cap, fairing base). A **short MMB click** (no drag) still picks the
@@ -84,12 +85,22 @@ skipping a repaint (a procedural ghost rebuilds itself in `OnEnable` and
 rewrites natural materials when reactivated after a slot switch), so the ghost
 stays blue until installed. shelf/chair/RCS shift their host angle by
 the yaw offset (their ghost pose follows the animated visual yaw, their stored
-angle/pose stays strict). A tilted rotation is not upright
-(`BuildMath.IsUprightRotation`): placement skips node/proximity snapping and uses
-the rotated bounds (`RotatedLocalMinY/MaxY`, `RotatedFootprintInside`), overlap
-tests with a tilted part use OBB SAT (`BuildMath.OverlapsAny`), the vessel bottom
-and HUD height use the rotated bounds, and a tilted hull ring does not weld/join
-a vertical tube or take a launch lid. The base quarter of the M-07 hatch is
+angle/pose stays strict). **Snapping works in any rotation**: every part's free
+top/bottom nodes follow its own rotation (`BuildMath.NodePoint`), and
+`TryFindSnap` / `TryFindProximitySnap` take the ghost pose and return the
+aligned pose (`BuildMath.SnapHit.Rotation` from `SnapRotationAligned`): the
+ghost's axis is laid along the partner's axis so the two ends meet face to face
+with the ghost's yaw kept as far as possible. A ring tipped on its side stacks
+onto another tipped ring, a sideways ghost aimed at an upright node turns
+upright onto it, an upright ghost aimed at a tilted node turns with the tilted
+host, and the hull ring inherits the tilted host's diameter. The socket collar
+follows the node axis (`BuilderFeedback.ShowSocket`), and coaxial tilted rings
+join seamlessly into one horizontal tube (`RefreshHullRingJoins`). A tilted
+rotation still uses the rotated bounds (`RotatedLocalMinY/MaxY`,
+`RotatedFootprintInside`), overlap tests with a tilted part use OBB SAT
+(`BuildMath.OverlapsAny`), the vessel bottom and HUD height use the rotated
+bounds, a tilted hull ring does not take a launch lid, and the launch weld only
+pulls upright stacks. The base quarter of the M-07 hatch is
 locked for the rotation drag and snapped half-up (never `Mathf.Round`: banker's
 rounding at 45° skipped every other quarter); the step threshold has hysteresis.
 Both drags start as soon as the ghost is on screen — a red (blocked) node does
@@ -101,7 +112,12 @@ plate only promises `ЛКМ — форма` for the kinds that actually have a l
 size. `AgentScripts/RotateProbe.cs` checks the 40 px quarter threshold, the
 visual preview/animation, the tilted tank lying centred and blue on the pad,
 size/pose preserved by installation and the next-part handover, and the
-mounted-part quarter turns in Play mode.
+mounted-part quarter turns in Play mode. `AgentScripts/SnapRotationProbe.cs`
+checks node/proximity snapping in any rotation: a tilted ring snapping onto a
+tilted ring (and joining seamlessly), a tilted ghost aligning upright onto an
+upright node, an upright ghost aligning sideways onto a tilted node, the bottom
+node under a tilted part, proximity along a tilted axis and a generic stack
+part installing linked to a tilted host.
 
 **The M-10 ladder is the one exception to "RMB never drags".** Its length is not
 a size but a position — the ends stand on the floor and the deck — so the aim

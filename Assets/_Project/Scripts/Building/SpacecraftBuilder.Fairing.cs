@@ -220,32 +220,34 @@ namespace Galilego.Building
             Vector3 pivot;
             bool valid;
             Quaternion rotation = InHandRotation();
-            bool upright = BuildMath.IsUprightRotation(rotation);
+            Quaternion placeRotation = rotation;
             float localMinY = BuildMath.RotatedLocalMinY(metrics, rotation);
             float localMaxY = BuildMath.RotatedLocalMaxY(metrics, rotation);
 
             BuildMath.SnapHit snap = default;
-            bool hasSnap = upright
-                && BuildMath.TryFindSnap(parts, preset, rayOrigin, rayDirection, coneTangent, out snap);
+            bool hasSnap = BuildMath.TryFindSnap(parts, preset, rotation,
+                rayOrigin, rayDirection, coneTangent, out snap);
             if (hasSnap)
             {
+                placeRotation = snap.Rotation;
                 metrics = FairingFitMetrics(snap, preset);
                 pivot = snap.Pivot;
-                valid = CheckPlacement(pivot, metrics, snap.PartIndex, PartKind.Fairing, rotation);
+                valid = CheckPlacement(pivot, metrics, snap.PartIndex, PartKind.Fairing, placeRotation);
             }
             else if (TryRayToSurface(camera, out Vector3 hitPoint, out bool onPad))
             {
                 Vector3 cell = BuildGrid.SnapXZ(hitPoint);
                 pivot = FreePlacementPivot(metrics, rotation, cell.x, cell.z, hitPoint.y);
                 valid = onPad && CheckPlacement(pivot, metrics, -1, PartKind.Fairing, rotation);
-                if (onPad && upright
-                    && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near))
+                if (onPad
+                    && BuildMath.TryFindProximitySnap(parts, metrics, rotation, pivot, out BuildMath.SnapHit near))
                 {
                     snap = near;
                     hasSnap = true;
+                    placeRotation = near.Rotation;
                     metrics = FairingFitMetrics(near, preset);
                     pivot = near.Pivot;
-                    valid = CheckPlacement(pivot, metrics, near.PartIndex, PartKind.Fairing, rotation);
+                    valid = CheckPlacement(pivot, metrics, near.PartIndex, PartKind.Fairing, placeRotation);
                 }
             }
             else
@@ -257,14 +259,15 @@ namespace Galilego.Building
                 bool above = (pivot.y + localMinY) >= (padTop - 0.05f);
                 bool notTooHigh = (pivot.y + localMaxY) - padTop <= MaxBuildHeight;
                 valid = above && notTooHigh && CheckPlacement(pivot, metrics, -1, PartKind.Fairing, rotation);
-                if (valid && upright
-                    && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near))
+                if (valid
+                    && BuildMath.TryFindProximitySnap(parts, metrics, rotation, pivot, out BuildMath.SnapHit near))
                 {
                     snap = near;
                     hasSnap = true;
+                    placeRotation = near.Rotation;
                     metrics = FairingFitMetrics(near, preset);
                     pivot = near.Pivot;
-                    valid = CheckPlacement(pivot, metrics, near.PartIndex, PartKind.Fairing, rotation);
+                    valid = CheckPlacement(pivot, metrics, near.PartIndex, PartKind.Fairing, placeRotation);
                 }
             }
 
@@ -276,10 +279,12 @@ namespace Galilego.Building
             ghostVisible = true;
             ghostValid = valid;
 
-            lastRotation = rotation;
+            lastRotation = placeRotation;
+            Quaternion visualRotation = GhostVisualRotation(hasSnap, snap);
             ghost.Root.SetActive(true);
-            ghost.Root.transform.localPosition = VisualGhostPosition(pivot, metrics, rotation);
-            ghost.Root.transform.localRotation = VisualHandRotation();
+            ghost.Root.transform.localPosition = VisualGhostPosition(
+                pivot, metrics, placeRotation, visualRotation);
+            ghost.Root.transform.localRotation = visualRotation;
             ghost.SetMaterial(valid ? ghostMaterial : invalidMaterial);
         }
 

@@ -309,7 +309,7 @@ namespace Galilego.Building
 
         // ─── Snapping ────────────────────────────────────────────────────────────
 
-        /// <summary>Where a snap was found: the partner part and which of its nodes is taken.</summary>
+        /// <summary>Where a snap was found: the partner part, the node it takes and the aligned pose.</summary>
         public readonly struct SnapHit
         {
             public readonly int PartIndex;
@@ -320,12 +320,56 @@ namespace Galilego.Building
             /// <summary>Desired ghost pivot (site axes).</summary>
             public readonly Vector3 Pivot;
 
-            public SnapHit(int partIndex, bool onTop, Vector3 pivot)
+            /// <summary>
+            /// Desired ghost rotation (site axes): the ghost axis is aligned with
+            /// the partner axis so the two ends meet face to face. Equal to the
+            /// in-hand rotation when the axes already match.
+            /// </summary>
+            public readonly Quaternion Rotation;
+
+            public SnapHit(int partIndex, bool onTop, Vector3 pivot, Quaternion rotation)
             {
                 PartIndex = partIndex;
                 OnTop = onTop;
                 Pivot = pivot;
+                Rotation = rotation;
             }
+
+            public SnapHit(int partIndex, bool onTop, Vector3 pivot)
+                : this(partIndex, onTop, pivot, Quaternion.identity)
+            {
+            }
+        }
+
+        /// <summary>World-space point of a part's top (true) or bottom node, following its rotation.</summary>
+        public static Vector3 NodePoint(PlacedPart part, bool top)
+        {
+            return part.Pivot + (part.Rotation
+                * new Vector3(0f, top ? part.Metrics.Top : part.Metrics.Bottom, 0f));
+        }
+
+        /// <summary>
+        /// The smallest rotation of <paramref name="ghostRotation"/> that lays the
+        /// ghost's axis along the partner's axis (same direction: a stack keeps
+        /// its tube direction). A half-turn flips about the ghost's own right
+        /// axis so the yaw around the axis stays readable.
+        /// </summary>
+        public static Quaternion SnapRotationAligned(Quaternion ghostRotation, Quaternion partnerRotation)
+        {
+            Vector3 ghostAxis = ghostRotation * Vector3.up;
+            Vector3 partnerAxis = partnerRotation * Vector3.up;
+            float dot = Vector3.Dot(ghostAxis, partnerAxis);
+            if (dot > 0.99999f)
+            {
+                return ghostRotation;
+            }
+
+            if (dot < -0.99999f)
+            {
+                return Quaternion.AngleAxis(180f, ghostRotation * Vector3.right) * ghostRotation;
+            }
+
+            return Quaternion.FromToRotation(ghostAxis, partnerAxis) * ghostRotation;
         }
 
         /// <summary>
@@ -342,6 +386,26 @@ namespace Galilego.Building
             Vector3 rayOrigin, Vector3 rayDirection, float coneTangent,
             out SnapHit hit)
         {
+            return TryFindSnap(parts, ghost, Quaternion.identity,
+                rayOrigin, rayDirection, coneTangent, out hit);
+        }
+
+        /// <summary>
+        /// A free node under the aiming RETICLE the ghost can stick to, in ANY
+        /// rotation of the ghost and of the partner: every part's top/bottom
+        /// nodes follow its own rotation (NodePoint), and the snap aligns the
+        /// ghost's axis with the partner's axis so the two ends meet face to
+        /// face (SnapRotationAligned). A candidate is a node inside the reticle
+        /// cone (perpendicular distance ≤ along × coneTangent, range ≤ SnapReach);
+        /// the node closest BY ANGLE to the reticle center wins, distance only
+        /// breaks near-ties. Candidates: ghost bottom onto the partner's top and
+        /// ghost top under the partner's bottom.
+        /// </summary>
+        public static bool TryFindSnap(
+            IReadOnlyList<PlacedPart> parts, PartMetrics ghost, Quaternion ghostRotation,
+            Vector3 rayOrigin, Vector3 rayDirection, float coneTangent,
+            out SnapHit hit)
+        {
             hit = default;
             bool found = false;
             float bestOffset = float.MaxValue;
@@ -353,26 +417,30 @@ namespace Galilego.Building
 
                 if (!p.TopOccupied)
                 {
-                    Vector3 node = p.Pivot + new Vector3(0f, p.Metrics.Top, 0f);
+                    Vector3 node = NodePoint(p, true);
                     if (RayHitsNode(rayOrigin, rayDirection, node, coneTangent, out float t, out float offset)
                         && IsCloserToCenter(offset, t, found, bestOffset, bestT))
                     {
+                        Quaternion aligned = SnapRotationAligned(ghostRotation, p.Rotation);
                         bestOffset = offset;
                         bestT = t;
-                        hit = new SnapHit(i, true, node - new Vector3(0f, ghost.Bottom, 0f));
+                        hit = new SnapHit(i, true,
+                            node - (aligned * new Vector3(0f, ghost.Bottom, 0f)), aligned);
                         found = true;
                     }
                 }
 
                 if (!p.BottomOccupied)
                 {
-                    Vector3 node = p.Pivot + new Vector3(0f, p.Metrics.Bottom, 0f);
+                    Vector3 node = NodePoint(p, false);
                     if (RayHitsNode(rayOrigin, rayDirection, node, coneTangent, out float t, out float offset)
                         && IsCloserToCenter(offset, t, found, bestOffset, bestT))
                     {
+                        Quaternion aligned = SnapRotationAligned(ghostRotation, p.Rotation);
                         bestOffset = offset;
                         bestT = t;
-                        hit = new SnapHit(i, false, node - new Vector3(0f, ghost.Top, 0f));
+                        hit = new SnapHit(i, false,
+                            node - (aligned * new Vector3(0f, ghost.Top, 0f)), aligned);
                         found = true;
                     }
                 }
@@ -395,6 +463,19 @@ namespace Galilego.Building
             IReadOnlyList<PlacedPart> parts, Vector3 rayOrigin, Vector3 rayDirection,
             float toleranceScale, out SnapHit hit)
         {
+            return TryFindTopNodeAim(parts, rayOrigin, rayDirection, toleranceScale,
+                Quaternion.identity, out hit);
+        }
+
+        /// <summary>
+        /// Same generous top-node aim, aware of the ghost pose: the returned
+        /// rotation aligns the ghost axis with the partner axis (a lid on a
+        /// tilted ring lies square to that ring's face).
+        /// </summary>
+        public static bool TryFindTopNodeAim(
+            IReadOnlyList<PlacedPart> parts, Vector3 rayOrigin, Vector3 rayDirection,
+            float toleranceScale, Quaternion ghostRotation, out SnapHit hit)
+        {
             hit = default;
             bool found = false;
             float bestAlong = float.MaxValue;
@@ -408,7 +489,8 @@ namespace Galilego.Building
                 }
 
                 float radius = Mathf.Max(0.05f, p.Metrics.TopRadius);
-                Vector3 node = p.Pivot + new Vector3(0f, p.Metrics.Top, 0f);
+                Vector3 axis = p.Rotation * Vector3.up;
+                Vector3 node = NodePoint(p, true);
                 Vector3 d = node - rayOrigin;
                 float along = Vector3.Dot(d, rayDirection);
                 if (along < 0.2f || along > SnapReach)
@@ -420,17 +502,19 @@ namespace Galilego.Building
                 bool nearNode = lateral.sqrMagnitude <= (radius * toleranceScale) * (radius * toleranceScale);
                 bool throughTop = false;
 
-                // Looking down into a wide ring: the ray crosses the top plane
-                // inside the opening before it reaches the far wall.
-                if (Mathf.Abs(rayDirection.y) > 1e-4f)
+                // Looking down into a wide ring: the ray crosses the top face
+                // (the plane through the node, square to the part axis) inside
+                // the opening before it reaches the far wall.
+                float denom = Vector3.Dot(rayDirection, axis);
+                if (Mathf.Abs(denom) > 1e-4f)
                 {
-                    float t = (node.y - rayOrigin.y) / rayDirection.y;
+                    float t = Vector3.Dot(d, axis) / denom;
                     if (t >= 0.2f && t <= SnapReach)
                     {
                         Vector3 point = rayOrigin + (rayDirection * t);
-                        float dx = point.x - p.Pivot.x;
-                        float dz = point.z - p.Pivot.z;
-                        if (((dx * dx) + (dz * dz)) <= radius * radius)
+                        Vector3 radial = point - node;
+                        radial -= axis * Vector3.Dot(radial, axis);
+                        if (radial.sqrMagnitude <= radius * radius)
                         {
                             throughTop = true;
                             along = t;
@@ -446,7 +530,8 @@ namespace Galilego.Building
                 if (along < bestAlong)
                 {
                     bestAlong = along;
-                    hit = new SnapHit(i, true, node);
+                    Quaternion aligned = SnapRotationAligned(ghostRotation, p.Rotation);
+                    hit = new SnapHit(i, true, node, aligned);
                     found = true;
                 }
             }
@@ -509,31 +594,49 @@ namespace Galilego.Building
         public static bool TryFindProximitySnap(
             IReadOnlyList<PlacedPart> parts, PartMetrics ghost, Vector3 pivot, out SnapHit hit)
         {
+            return TryFindProximitySnap(parts, ghost, Quaternion.identity, pivot, out hit);
+        }
+
+        /// <summary>
+        /// Second snap pass in any rotation: the ghost already stands at a free
+        /// point (floating over or next to the stack, possibly tilted) — if its
+        /// rotated bottom end passed right over a free part TOP (or its rotated
+        /// top end under the part's bottom) and the end centres nearly match in
+        /// the plane square to the partner axis, it snaps face to face and takes
+        /// the aligned rotation. This guarantees "no need to catch millimeters":
+        /// a tank placed with a gap over an engine still lands on it.
+        /// </summary>
+        public static bool TryFindProximitySnap(
+            IReadOnlyList<PlacedPart> parts, PartMetrics ghost, Quaternion ghostRotation,
+            Vector3 pivot, out SnapHit hit)
+        {
             hit = default;
             bool found = false;
             float bestGap = float.MaxValue;
-            float ghostBottom = pivot.y + ghost.Bottom;
-            float ghostTop = pivot.y + ghost.Top;
+            Vector3 ghostBottom = pivot + (ghostRotation * new Vector3(0f, ghost.Bottom, 0f));
+            Vector3 ghostTop = pivot + (ghostRotation * new Vector3(0f, ghost.Top, 0f));
 
             for (int i = 0; i < parts.Count; i++)
             {
                 PlacedPart p = parts[i];
-                float dx = pivot.x - p.Pivot.x;
-                float dz = pivot.z - p.Pivot.z;
-                float lateral = (dx * dx) + (dz * dz);
+                Vector3 axis = p.Rotation * Vector3.up;
 
-                // XZ tolerance follows the CONTACTING ends (a cone has different
+                // Tolerance follows the CONTACTING ends (a cone has different
                 // radii): ghost bottom to partner top and ghost top to its bottom.
                 if (!p.TopOccupied)
                 {
                     float reach = Mathf.Max(0.05f, Mathf.Min(ghost.Radius, p.Metrics.TopRadius) * 0.85f);
-                    float node = p.Pivot.y + p.Metrics.Top;
-                    float gap = ghostBottom - node;
-                    if (lateral <= reach * reach
+                    Vector3 node = NodePoint(p, true);
+                    Vector3 d = ghostBottom - node;
+                    float gap = Vector3.Dot(d, axis);
+                    Vector3 lateral = d - (axis * gap);
+                    if (lateral.sqrMagnitude <= reach * reach
                         && gap >= -0.25f && gap <= 1.5f && Mathf.Abs(gap) < Mathf.Abs(bestGap))
                     {
                         bestGap = gap;
-                        hit = new SnapHit(i, true, new Vector3(p.Pivot.x, node - ghost.Bottom, p.Pivot.z));
+                        Quaternion aligned = SnapRotationAligned(ghostRotation, p.Rotation);
+                        hit = new SnapHit(i, true,
+                            node - (aligned * new Vector3(0f, ghost.Bottom, 0f)), aligned);
                         found = true;
                     }
                 }
@@ -541,13 +644,17 @@ namespace Galilego.Building
                 if (!p.BottomOccupied)
                 {
                     float reach = Mathf.Max(0.05f, Mathf.Min(ghost.TopRadius, p.Metrics.Radius) * 0.85f);
-                    float node = p.Pivot.y + p.Metrics.Bottom;
-                    float gap = node - ghostTop;
-                    if (lateral <= reach * reach
+                    Vector3 node = NodePoint(p, false);
+                    Vector3 d = node - ghostTop;
+                    float gap = Vector3.Dot(d, axis);
+                    Vector3 lateral = d - (axis * gap);
+                    if (lateral.sqrMagnitude <= reach * reach
                         && gap >= -0.25f && gap <= 1.5f && Mathf.Abs(gap) < Mathf.Abs(bestGap))
                     {
                         bestGap = gap;
-                        hit = new SnapHit(i, false, new Vector3(p.Pivot.x, node - ghost.Top, p.Pivot.z));
+                        Quaternion aligned = SnapRotationAligned(ghostRotation, p.Rotation);
+                        hit = new SnapHit(i, false,
+                            node - (aligned * new Vector3(0f, ghost.Top, 0f)), aligned);
                         found = true;
                     }
                 }

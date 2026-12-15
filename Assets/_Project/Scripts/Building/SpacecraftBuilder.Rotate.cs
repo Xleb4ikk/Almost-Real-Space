@@ -134,11 +134,29 @@ namespace Galilego.Building
         /// Ghost root position so the part rotates about its visual centre: the
         /// centre stays at the anchor (crosshair / node) for every preview angle.
         /// </summary>
-        private Vector3 VisualGhostPosition(Vector3 strictPivot, PartMetrics metrics, Quaternion strictRotation)
+        private Vector3 VisualGhostPosition(
+            Vector3 strictPivot, PartMetrics metrics, Quaternion strictRotation, Quaternion visualRotation)
         {
             Vector3 centerLocal = RotationCenterLocal(metrics);
             Vector3 anchor = strictPivot + (strictRotation * centerLocal);
-            return anchor - (VisualHandRotation() * centerLocal);
+            return anchor - (visualRotation * centerLocal);
+        }
+
+        /// <summary>
+        /// Rotation the ghost visual shows: the hand's animated pose, re-aimed to
+        /// the partner axis while a node snap is engaged (SnapHit.Rotation is the
+        /// same alignment applied to the strict pose). Free placement shows the
+        /// hand pose unchanged.
+        /// </summary>
+        private Quaternion GhostVisualRotation(bool hasSnap, BuildMath.SnapHit snap)
+        {
+            Quaternion hand = VisualHandRotation();
+            if (!hasSnap || snap.PartIndex < 0 || snap.PartIndex >= parts.Count)
+            {
+                return hand;
+            }
+
+            return BuildMath.SnapRotationAligned(hand, parts[snap.PartIndex].Rotation);
         }
 
         /// <summary>

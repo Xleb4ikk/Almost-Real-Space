@@ -67,18 +67,20 @@ namespace Galilego.Building
             Hide();
         }
 
-        /// <summary>Connection collar at the target node (site-local point).</summary>
-        public void ShowSocket(Vector3 localNode, float nodeRadius, bool valid, float time)
+        /// <summary>Connection collar at the target node (site-local point), square to the node axis.</summary>
+        public void ShowSocket(Vector3 localNode, Vector3 axis, float nodeRadius, bool valid, float time)
         {
             if (socket == null)
             {
                 return;
             }
 
+            Vector3 normal = axis.sqrMagnitude > 1e-8f ? axis.normalized : Vector3.up;
             float radius = Mathf.Clamp(nodeRadius, 0.25f, 6f);
             float pulse = valid ? 1f + (0.025f * Mathf.Sin(time * 6f)) : 1f;
-            socket.transform.localPosition = localNode + (Vector3.up * 0.012f);
-            socket.transform.localRotation = Quaternion.Euler(0f, time * 22f, 0f);
+            socket.transform.localPosition = localNode + (normal * 0.012f);
+            socket.transform.localRotation =
+                Quaternion.FromToRotation(Vector3.up, normal) * Quaternion.Euler(0f, time * 22f, 0f);
             socket.transform.localScale = Vector3.one * (radius * 1.06f * pulse);
             socketRenderer.sharedMaterial = valid ? socketOk : socketBad;
             socket.SetActive(true);

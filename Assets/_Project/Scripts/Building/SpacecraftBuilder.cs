@@ -1499,8 +1499,10 @@ namespace Galilego.Building
             for (int i = 0; i < parts.Count; i++)
             {
                 PlacedPart p = parts[i];
-                if (p.ParentIndex >= 0)
+                if (p.ParentIndex >= 0 || !BuildMath.IsUprightRotation(p.Rotation))
                 {
+                    // The launch weld only pulls vertical stacks flush; a tilted
+                    // free part keeps the pose the player placed it in.
                     continue;
                 }
 
@@ -1515,6 +1517,11 @@ namespace Galilego.Building
                     }
 
                     PlacedPart q = parts[j];
+                    if (!BuildMath.IsUprightRotation(q.Rotation))
+                    {
+                        continue;
+                    }
+
                     float dx = p.Pivot.x - q.Pivot.x;
                     float dz = p.Pivot.z - q.Pivot.z;
                     float reach = Mathf.Max(0.1f, Mathf.Min(p.Metrics.Radius, q.Metrics.Radius));
@@ -2667,7 +2674,7 @@ namespace Galilego.Building
 
             PartMetrics metrics = MetricsForInHand();
             Quaternion partRotation = InHandRotation();
-            bool upright = BuildMath.IsUprightRotation(partRotation);
+            Quaternion placeRotation = partRotation;
             PartCatalog.EngineTemplate selectedEngine = SelectedPreset.Kind == PartKind.Engine
                 ? EngineFor(SelectedPreset)
                 : null;
@@ -2689,29 +2696,33 @@ namespace Galilego.Building
 
             bool hasSnap = false;
             BuildMath.SnapHit snap = default;
-            if (upright)
+            if (SelectedPreset.Kind == PartKind.HullCap)
             {
-                if (SelectedPreset.Kind == PartKind.HullCap)
+                // A lid is a universal cap: aim anywhere at the top of the stack.
+                // The generous top aim catches a wide ring's opening (the strict
+                // node cone needs the crosshair on the axis point in empty air);
+                // the ring/tank below then dictates the lid's diameter and its
+                // axis dictates the lid's pose.
+                hasSnap = BuildMath.TryFindTopNodeAim(
+                        parts, rayOrigin, rayDirection, HullCapAimScale, partRotation, out snap)
+                    || (BuildMath.TryFindSnap(parts, metrics, partRotation, rayOrigin, rayDirection,
+                            coneTangent, out snap)
+                        && snap.OnTop);
+                if (hasSnap)
                 {
-                    // A lid is a universal cap: aim anywhere at the top of the stack.
-                    // The generous top aim catches a wide ring's opening (the strict
-                    // node cone needs the crosshair on the axis point in empty air);
-                    // the ring/tank below then dictates the lid's diameter.
-                    hasSnap = BuildMath.TryFindTopNodeAim(
-                            parts, rayOrigin, rayDirection, HullCapAimScale, out snap)
-                        || (BuildMath.TryFindSnap(parts, metrics, rayOrigin, rayDirection, coneTangent, out snap)
-                            && snap.OnTop);
-                    if (hasSnap)
-                    {
-                        metrics = PartCatalog.MeasureHullCap(
-                            Mathf.Max(0.05f, parts[snap.PartIndex].Metrics.TopRadius));
-                    }
+                    metrics = PartCatalog.MeasureHullCap(
+                        Mathf.Max(0.05f, parts[snap.PartIndex].Metrics.TopRadius));
                 }
-                else
-                {
-                    hasSnap = BuildMath.TryFindSnap(
-                        parts, metrics, rayOrigin, rayDirection, coneTangent, out snap);
-                }
+            }
+            else
+            {
+                hasSnap = BuildMath.TryFindSnap(
+                    parts, metrics, partRotation, rayOrigin, rayDirection, coneTangent, out snap);
+            }
+
+            if (hasSnap)
+            {
+                placeRotation = snap.Rotation;
             }
 
             // Shift — fit the contacting diameter to the node. This is the
@@ -2735,7 +2746,7 @@ namespace Galilego.Building
             if (hasSnap)
             {
                 pivot = snap.Pivot;
-                valid = CheckPlacement(pivot, metrics, snap.PartIndex, SelectedPreset.Kind, partRotation, out reason);
+                valid = CheckPlacement(pivot, metrics, snap.PartIndex, SelectedPreset.Kind, placeRotation, out reason);
             }
             else if (TryRayToSurface(camera, out Vector3 hitPoint, out bool onPad))
             {
@@ -2753,12 +2764,13 @@ namespace Galilego.Building
                 }
 
                 // Second pass: the point is in free space but maybe a couple of
-                // centimetres above a part node — snap edge to edge (upright only).
-                if (onPad && upright
-                    && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near))
+                // centimetres above a part node — snap face to face in any rotation.
+                if (onPad
+                    && BuildMath.TryFindProximitySnap(parts, metrics, partRotation, pivot, out BuildMath.SnapHit near))
                 {
                     snap = near;
                     hasSnap = true;
+                    placeRotation = near.Rotation;
                     if (CanFitToNode(SelectedPreset.Kind) && PlayerInput.ShiftHeld())
                     {
                         metrics = FitMetricsToNode(SelectedPreset, metrics, near);
@@ -2766,7 +2778,7 @@ namespace Galilego.Building
                     }
 
                     pivot = near.Pivot;
-                    valid = CheckPlacement(pivot, metrics, near.PartIndex, SelectedPreset.Kind, partRotation, out reason);
+                    valid = CheckPlacement(pivot, metrics, near.PartIndex, SelectedPreset.Kind, placeRotation, out reason);
                 }
             }
             else
@@ -2790,11 +2802,12 @@ namespace Galilego.Building
                     reason = "выше предела стройки";
                 }
 
-                if (valid && upright
-                    && BuildMath.TryFindProximitySnap(parts, metrics, pivot, out BuildMath.SnapHit near))
+                if (valid
+                    && BuildMath.TryFindProximitySnap(parts, metrics, partRotation, pivot, out BuildMath.SnapHit near))
                 {
                     snap = near;
                     hasSnap = true;
+                    placeRotation = near.Rotation;
                     if (CanFitToNode(SelectedPreset.Kind) && PlayerInput.ShiftHeld())
                     {
                         metrics = FitMetricsToNode(SelectedPreset, metrics, near);
@@ -2802,7 +2815,7 @@ namespace Galilego.Building
                     }
 
                     pivot = near.Pivot;
-                    valid = CheckPlacement(pivot, metrics, near.PartIndex, SelectedPreset.Kind, partRotation, out reason);
+                    valid = CheckPlacement(pivot, metrics, near.PartIndex, SelectedPreset.Kind, placeRotation, out reason);
                 }
             }
 
@@ -2823,7 +2836,7 @@ namespace Galilego.Building
             lastSnap = snap;
             lastSnapFound = hasSnap;
             lastMetrics = metrics;
-            lastRotation = partRotation;
+            lastRotation = placeRotation;
             ghostVisible = true;
             ghostValid = valid;
 
@@ -2833,7 +2846,7 @@ namespace Galilego.Building
             // reticle; only the height glides when a pitch commit changes the
             // resting pose. Ordinary aim movement keeps its short glide.
             Vector3 centerLocal = RotationCenterLocal(metrics);
-            Vector3 anchor = pivot + (partRotation * centerLocal);
+            Vector3 anchor = pivot + (placeRotation * centerLocal);
             bool rotationMoving = rotateDrag != null || !RotationVisualSettled();
             if (!ghostDisplayInit || snapChanged || (anchor - ghostDisplayPosition).sqrMagnitude > 25f)
             {
@@ -2855,13 +2868,14 @@ namespace Galilego.Building
                 }
             }
 
+            Quaternion visualRotation = GhostVisualRotation(hasSnap, snap);
             ghost.Root.SetActive(true);
-            ghost.Root.transform.localPosition = ghostDisplayPosition - (VisualHandRotation() * centerLocal);
-            ghost.Root.transform.localRotation = VisualHandRotation();
+            ghost.Root.transform.localPosition = ghostDisplayPosition - (visualRotation * centerLocal);
+            ghost.Root.transform.localRotation = visualRotation;
             ghost.SetMaterial(valid ? ghostMaterial : invalidMaterial);
 
             UpdateAim(metrics, selectedEngine, hasSnap, snap, fitted, valid, reason);
-            UpdatePlacementFeedback(metrics, pivot, partRotation, hasSnap, snap, valid);
+            UpdatePlacementFeedback(metrics, pivot, placeRotation, hasSnap, snap, valid);
         }
 
         /// <summary>Kinds whose contacting diameter can be fitted to the node (Shift).</summary>
@@ -2973,8 +2987,9 @@ namespace Galilego.Building
             if (hasSnap && snap.PartIndex >= 0 && snap.PartIndex < parts.Count)
             {
                 float radius = Mathf.Max(0.05f, NodeRadius(snap));
-                Vector3 node = snap.Pivot + (Vector3.up * (snap.OnTop ? metrics.Bottom : metrics.Top));
-                feedback.ShowSocket(node, radius, valid, now);
+                Vector3 node = BuildMath.NodePoint(parts[snap.PartIndex], snap.OnTop);
+                Vector3 axis = snap.Rotation * Vector3.up;
+                feedback.ShowSocket(node, axis, radius, valid, now);
                 return;
             }
 
