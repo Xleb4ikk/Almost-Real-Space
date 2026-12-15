@@ -458,24 +458,37 @@ namespace Galilego.Universe
             Quaternion bodyRotation = FloatingOrigin.RenderRotation(body.GetVisualOrientation(Runner.TimeSeconds)) * windRotation;
             Matrix4x4 worldToBody = Matrix4x4.Rotate(Quaternion.Inverse(bodyRotation));
 
-            // Slow in-place cloud evolution on top of the rigid wind drift:
-            // incommensurate phases give each cloud area its own morph rhythm,
-            // so puffs merge into heaps and split again without changing the
-            // overall mean coverage. All trig runs in double here; the shader
-            // only multiplies already-fetched Worley channels by these weights.
-            const double MorphPeriodSeconds = 1200d;
-            double morphOmega = 2.0 * System.Math.PI / MorphPeriodSeconds;
-            double mt = Runner.TimeSeconds;
-            float m0 = (float)(0.70 * System.Math.Sin(mt * morphOmega * 1.00));
-            float m1 = (float)(0.65 * System.Math.Sin((mt * morphOmega * 0.73) + 1.7));
-            float m2 = (float)(0.60 * System.Math.Sin((mt * morphOmega * 1.31) + 3.2));
-            float m3 = (float)(0.70 * System.Math.Sin((mt * morphOmega * 0.57) + 4.6));
-            float octaveMix = 0.32f + (float)(0.10 * System.Math.Sin((mt * morphOmega * 1.90) + 0.4));
-            float morphWarpMeters = (float)(1300.0 * System.Math.Sin((mt * morphOmega * 1.45) + 2.1));
-            Shader.SetGlobalVector("_CldMorphWeights", new Vector4(m0, m1, m2, m3));
-            Shader.SetGlobalFloat("_CldMorphCoverage", 1.0f);
-            Shader.SetGlobalFloat("_CldOctaveMix", octaveMix);
-            Shader.SetGlobalFloat("_CldMorphWarpMeters", morphWarpMeters);
+            // Local cloud evolution: continuous, directional wind shear instead of
+            // an in-place morph. The whole field already drifts rigidly with the
+            // wind through _CldWorldToBody; inside that advected frame the finer
+            // shape octave and the detail layer drift slightly faster around the
+            // same spin axis, and the top of the layer leads its base. Angles are
+            // computed in double and wrapped mod 2pi, so time warp stays
+            // continuous and float error never accumulates.
+            double shape2SlipAngle = WrapAngleRad(
+                (profile.ShapeSlipSpeedMps * Runner.TimeSeconds) / cloudMidRadius);
+            double detailSlipAngle = WrapAngleRad(
+                (profile.DetailSlipSpeedMps * Runner.TimeSeconds) / cloudMidRadius);
+            // A layer that leads the base by +angle in world space is sampled by
+            // rotating the base-frame point by -angle around +Y.
+            Shader.SetGlobalVector("_CldShape2Rot", new Vector4(
+                (float)System.Math.Cos(-shape2SlipAngle),
+                (float)System.Math.Sin(-shape2SlipAngle), 0f, 0f));
+            Shader.SetGlobalVector("_CldDetailRot", new Vector4(
+                (float)System.Math.Cos(-detailSlipAngle),
+                (float)System.Math.Sin(-detailSlipAngle), 0f, 0f));
+            // Vertical shear relaxes to a steady lean (top displaced downwind by
+            // shearSpeed * settleTime) instead of growing without bound: a steady
+            // cloud field is already sheared, and an unbounded offset would smear
+            // the 3D noise into vertical streaks after enough model time. Monotone
+            // (no oscillation), continuous through time warp, bounded in float.
+            const double ShearSettleSeconds = 600d;
+            double shearProgress = Runner.TimeSeconds > 0d
+                ? 1d - System.Math.Exp(-Runner.TimeSeconds / ShearSettleSeconds)
+                : 0d;
+            Shader.SetGlobalFloat("_CldShapeShearMeters",
+                (float)(profile.VerticalShearMps * ShearSettleSeconds * shearProgress));
+            Shader.SetGlobalFloat("_CldEvolutionStrength", Mathf.Max(0f, profile.EvolutionStrength));
 
             // Analytic angular size of one pixel (radians). Lives in the shader
             // instead of fwidth(rd): the dome is a coarse sphere mesh, so
@@ -553,6 +566,12 @@ namespace Galilego.Universe
                     profile.Intensity, bodyStarLight, eyeGain, cloudIntensity,
                     Runner.DominantBody != null ? Runner.DominantBody.Name : "null"));
             }
+        }
+
+        private static double WrapAngleRad(double value)
+        {
+            double wrapped = value % (2.0 * System.Math.PI);
+            return wrapped < 0.0 ? wrapped + (2.0 * System.Math.PI) : wrapped;
         }
 
         private bool IsCloudBodyRelevant(Camera camera)

@@ -166,7 +166,7 @@ of cumulus with blue gaps instead of clear sky or an overcast core.
   cov < 0.45 → mean alpha 0.00; 0.45–0.58 → 0.08; 0.58–0.72 → 0.34;
   0.72–0.86 → 0.71; > 0.86 → 0.84.
 
-## Wind drift
+## Wind drift and local evolution
 
 Wind moves the **whole cloud field** as one rigid zonal rotation around the body's
 spin axis (+Y): `PlanetCloudsView` folds the rotation into `_CldWorldToBody`, so the
@@ -179,14 +179,46 @@ fixed weather-contour line — the "cloud deletion line" seen under time warp. T
 per-octave translation also desynchronised the 1.93× shape octave (1.37× wind ×
 1.93× frequency) and popped at the tile wrap.
 
-Internal shape change is a separate, in-place step: `PlanetCloudsView` feeds
-`_CldMorphWeights` (four incommensurate 1200 s-period phases), `_CldOctaveMix`
-(shape octave blend breathing around 0.32 ± 0.10) and `_CldMorphWarpMeters`
-(a ±1300 m warp of the 1.93× octave by the first fetch's unused GBA Worley
-channels). `CldEarthDensityWithWeather` mixes those channels into a ±50 %
-local coverage breathing factor in the advected frame: high phases thicken
-columns into merged heaps, low phases split them into smaller pieces, while the
-mean coverage stays put. No extra texture fetches and no per-sample trig.
+Local shape evolution is a separate, **directional wind shear** inside that
+advected frame — not an in-place morph. The old implementation (2026-12-15) fed
+global sine weights (`_CldMorphWeights`, 1200 s periods), a breathing octave
+cross-fade (`_CldOctaveMix` 0.32 ± 0.10) and a ±1300 m oscillating warp; it made
+whole clouds inhale/exhale in sync, cross-fade one shape into a different one at
+the same spot and wobble the 1.93× octave back and forth at up to ~10 m/s
+(faster than the wind itself) — the unnatural "clouds melting into each other"
+look. It is replaced by:
+
+* **Layer slip.** The second shape octave (1.93× finer ≈ 2.5 km puffs) is sampled
+  through an extra zonal rotation at `wind + ShapeSlipSpeedMps` (`_CldShape2Rot`,
+  cos/sin of a double-precision angle wrapped mod 2π). It slides continuously past
+  the base 4.8 km masses, so puffs grow on the windward side of a cloud and dissolve
+  on the leeward side. The octave mix is fixed at 0.68 / 0.32 again (no cross-fade).
+* **Detail slip.** The 0.5 km detail layer drifts slightly faster again
+  (`_CldDetailRot`, default +3.5 m/s). Both density erosion and the directional
+  billow shading in `PlanetClouds.shader` use the same rotated coordinate, so the
+  shading stays locked to the visible wisps.
+* **Vertical shear.** `VerticalShearMps` (default 1.2 m/s across the layer) offsets
+  the noise sample downwind by `zonal · _CldShapeShearMeters · h`, where `h` is the
+  height fraction in the layer and `zonal = (z, 0, -x)/r` is the unit tangent along
+  the spin rotation (its length `sin(colatitude)` matches the rigid wind vanishing
+  at the poles). Cloud tops lean and stream downwind relative to the base. The lean
+  relaxes monotonically as `speed · 600 s · (1 − exp(−t/600 s))` (≈ 720 m steady
+  tilt at the default): it never reverses, never grows unbounded (a growing offset
+  would eventually smear the 3D noise into vertical streaks and lose float
+  precision), and is never wrapped (the tile is periodic along lattice axes, not
+  along zonal, so wrapping the zonal offset would pop).
+* **Advected growth/decay.** `EvolutionStrength` multiplies `localCov` by
+  `1 + clamp(evolve · strength, ±0.38)`, where `evolve` is a zero-centred mix
+  `(shape2.g − 0.48)·0.55 + (shape2.b − 0.48)·0.30 + (shape2.a − 0.48)·0.15` of the
+  drifting second-octave Worley channels. Because the field translates with the
+  layer, every patch thickens and thins in sequence (a travelling wave) instead of
+  a planet-wide pulse; mean coverage is conserved.
+
+All angles run in double in `PlanetCloudsView` and wrap mod 2π; the shader only
+applies a `RotateY` (cos/sin uniforms) and a height shear offset — no per-sample
+trig and no extra texture fetches. Profile fields live under
+`Локальная эволюция формы (ветровой сдвиг слоёв)` in `CloudProfile` /
+`EarthClouds.asset`.
 
 ## Ray march and lighting (`PlanetClouds.shader`)
 

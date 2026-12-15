@@ -39,6 +39,10 @@ MonoBehaviour:
     BottomFeather: 0.015
     TopFeather: 0.03
     WindVelocityMps: {x: 6, y: 0, z: 2}
+    ShapeSlipSpeedMps: 2.2
+    DetailSlipSpeedMps: 3.5
+    VerticalShearMps: 1.2
+    EvolutionStrength: 1.2
     CloudShadowStrength: 0.7
     Extinction: 0.009
     ScatterAlbedo: 0.98

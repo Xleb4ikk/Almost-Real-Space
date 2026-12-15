@@ -474,14 +474,24 @@ Shader "Galilego/PlanetClouds"
                             // (roughly 250-400 m billows, never Worley cell walls),
                             // so the surface reads as soft cumulus, not leather grain.
                             float shadeLod = min(detailLod + 1.6, 5.0);
+                            float hFrac = saturate((length(p) - _CldBottomRadius) / thickness);
                             float3 sunBody = mul((float3x3)_CldWorldToBody, sunDir);
-                            float3 detailCoord = (mul(_CldWorldToBody, float4(p, 1.0)).xyz + _CldDetailWindOffset)
-                                * _CldDetailFreq;
+                            // Use the same rotated + sheared detail frame as the
+                            // density lookup, otherwise the billow shading slides
+                            // against the visible wisps as the layer evolves.
+                            float3 shadeBodyPos = mul(_CldWorldToBody, float4(p, 1.0)).xyz;
+                            float3 shadeZonal = float3(shadeBodyPos.z, 0.0, -shadeBodyPos.x)
+                                / max(length(shadeBodyPos), 1e-3);
+                            float3 shadeDetailPos = CloudRotateY(
+                                shadeBodyPos - (shadeZonal * (_CldShapeShearMeters * hFrac)),
+                                _CldDetailRot.x, _CldDetailRot.y);
+                            float3 detailCoord = (shadeDetailPos + _CldDetailWindOffset) * _CldDetailFreq;
+                            float3 sunDetailDir = CloudRotateY(sunBody, _CldDetailRot.x, _CldDetailRot.y);
                             float4 detCenter = SAMPLE_TEXTURE3D_LOD(
                                 _CldDetailTex, sampler_CldDetailTex, detailCoord, shadeLod);
                             float4 detSun = SAMPLE_TEXTURE3D_LOD(
                                 _CldDetailTex, sampler_CldDetailTex,
-                                detailCoord + (sunBody * 0.30), shadeLod);
+                                detailCoord + (sunDetailDir * 0.30), shadeLod);
                             float detailCenterFbm = dot(detCenter.rgb, float3(0.57, 0.29, 0.14));
                             float detailSunFbm = dot(detSun.rgb, float3(0.57, 0.29, 0.14));
                             float billowLight = saturate(0.5 + ((detailSunFbm - detailCenterFbm) * 4.5));
@@ -504,7 +514,6 @@ Shader "Galilego/PlanetClouds"
                             sunTint = lerp(sunTint, sunTint * float3(1.06, 0.80, 0.60), lowSun * 0.25);
 
                             float3 sunE = sunTint * (_CldIntensity * _CldRadianceScale);
-                            float hFrac = saturate((length(p) - _CldBottomRadius) / thickness);
 
                             float3 skyAmb = _CldSkyAmbient;
                             // Sky light comes from above: cloud undersides sit in

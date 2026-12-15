@@ -34,13 +34,20 @@ float _CldDetailErosion;
 float _CldSizeVariation;
 float _CldShapeWarp;
 
-// Slow in-place cloud evolution (computed in PlanetCloudsView from model time):
-// time-varying weights blend the already-fetched shape Worley channels into a
-// local coverage breathing factor, plus an octave-mix and a gentle shape2 warp.
-float4 _CldMorphWeights;
-float _CldMorphCoverage;
-float _CldOctaveMix;
-float _CldMorphWarpMeters;
+// Local cloud evolution (zonal angles/shear computed in PlanetCloudsView from
+// model time in double): the finer shape octave and the detail layer drift
+// slightly faster around the body's spin axis, and the cloud top leads the
+// base through vertical wind shear. Continuous and directional — no morphing
+// weights, no oscillating domain warp.
+float4 _CldShape2Rot;        // xy = cos/sin of the shape2 sampling rotation (rad)
+float4 _CldDetailRot;        // xy = cos/sin of the detail sampling rotation (rad)
+float _CldShapeShearMeters;  // downwind displacement of the cloud top, m
+float _CldEvolutionStrength; // advected local growth/decay amplitude
+
+float3 CloudRotateY(float3 p, float c, float s)
+{
+    return float3((p.x * c) + (p.z * s), p.y, (p.z * c) - (p.x * s));
+}
 
 TEXTURE3D(_CldShapeTex);
 SAMPLER(sampler_CldShapeTex);
@@ -270,30 +277,40 @@ float CldEarthDensityWithWeather(float3 posRel, CldEarthWeather w, float shapeLo
     // so gaps between puffs stay open.
     const float kVerticalFlatten = 0.90;
     float3 bodyPos = mul(_CldWorldToBody, float4(posRel, 1.0)).xyz;
-    float3 upBody = bodyPos / max(length(bodyPos), 1e-3);
-    float3 shapeBody = bodyPos - (upBody * (length(bodyPos) * (1.0 - kVerticalFlatten)));
-    float3 shapeCoord = (shapeBody + _CldWindOffset) * _CldShapeFreq;
+    float3 shapeBody = bodyPos * kVerticalFlatten;
+    // Zonal unit tangent around the body's +Y spin axis: the direction the
+    // rigid wind rotation carries the field. Its length is sin(colatitude),
+    // so the shear vanishes at the poles exactly as the zonal wind speed does.
+    float3 zonal = float3(bodyPos.z, 0.0, -bodyPos.x) / max(r, 1e-3);
+    // Vertical wind shear: the cloud top leads its base. Sampling the field
+    // upwind by h * shear makes the features themselves lean downwind. The
+    // offset relaxes to a bounded steady lean in PlanetCloudsView and is never
+    // wrapped (the tile is periodic in lattice space, not along zonal, so
+    // wrapping the zonal offset would pop).
+    float3 shear = zonal * (_CldShapeShearMeters * h);
+    float3 shapeCoord = ((shapeBody - shear) + _CldWindOffset) * _CldShapeFreq;
     float4 shape = SAMPLE_TEXTURE3D_LOD(_CldShapeTex, sampler_CldShapeTex, shapeCoord, shapeLod);
-    // The unused Worley channels of the first fetch gently warp the second
-    // octave; the warp amplitude breathes in time so puffs bend and merge
-    // without any net drift relative to the weather field.
-    float3 shapeWarp = (shape.gba - 0.5) * _CldMorphWarpMeters;
-    float3 shapeCoord2 = (shapeBody + (_CldWindOffset * 1.37) + float3(131.0, 71.0, 197.0) + shapeWarp)
+    // Second shape octave (~1.93x finer cumulus masses): sampled in a frame
+    // that rotates slightly faster around +Y than the base field, so the two
+    // lattices slide past each other continuously — puffs grow on the
+    // windward side of a mass and dissolve on the leeward side. No cross-fade
+    // of unrelated shapes and no back-and-forth warp.
+    float3 shape2Body = CloudRotateY(shapeBody - shear, _CldShape2Rot.x, _CldShape2Rot.y);
+    float3 shapeCoord2 = (shape2Body + (_CldWindOffset * 1.37) + float3(131.0, 71.0, 197.0))
         * (_CldShapeFreq * 1.93);
     float4 shape2 = SAMPLE_TEXTURE3D_LOD(_CldShapeTex, sampler_CldShapeTex, shapeCoord2, shapeLod + 0.5);
 
-    // In-place evolution: the same Worley channels that define the cloud
-    // texture also breathe local coverage up and down over time. High phases
-    // thicken columns into solid heaps (puffs merge), low phases thin them into
-    // separate pieces (clusters split). Everything is evaluated in the
-    // advected cloud frame, so shapes change where they are instead of sliding
-    // through the weather mask and being erased at a fixed contour.
-    float evolve = ((shape.g - 0.5) * _CldMorphWeights.x)
-        + ((shape.b - 0.5) * _CldMorphWeights.y)
-        + ((shape.a - 0.5) * _CldMorphWeights.z)
-        + ((shape2.g - 0.5) * _CldMorphWeights.w);
+    // Advected local growth/decay: the Worley channels of the drifting second
+    // octave modulate this column's local coverage. Because the field
+    // translates with the layer, each patch thickens and thins in sequence
+    // (a travelling wave) instead of a planet-wide in-place pulse. The mix is
+    // zero-centred around the baked channel mean (~0.48) and clamped so the
+    // mean coverage stays put.
+    float evolve = ((shape2.g - 0.48) * 0.55)
+        + ((shape2.b - 0.48) * 0.30)
+        + ((shape2.a - 0.48) * 0.15);
     float localCov = min(1.18,
-        localCovBase * (1.0 + (clamp(evolve, -0.5, 0.5) * _CldMorphCoverage)));
+        localCovBase * (1.0 + clamp(evolve * _CldEvolutionStrength, -0.38, 0.38)));
     if (localCov <= 0.004)
     {
         return 0.0;
@@ -302,14 +319,18 @@ float CldEarthDensityWithWeather(float3 posRel, CldEarthWeather w, float shapeLo
     // R is rank-equalised to uniform [0,1] at bake time. The blend of two
     // uniforms has std ~0.22; stretching it by 1.33 restores uniform-like
     // coverage so thresholding at (1 - localCov) fills ~localCov of the cell.
-    float octaveMix = clamp(_CldOctaveMix, 0.05, 0.70);
-    float shapeBlend = (shape.r * (1.0 - octaveMix)) + (shape2.r * octaveMix);
+    const float kShapeOctaveMix = 0.32;
+    float shapeBlend = (shape.r * (1.0 - kShapeOctaveMix)) + (shape2.r * kShapeOctaveMix);
     float normShape = saturate(((shapeBlend - 0.5) * 1.33) + 0.5);
 
     float detailFbm = 0.5;
     if (withDetail)
     {
-        float3 detailCoord = (bodyPos + _CldDetailWindOffset) * _CldDetailFreq;
+        // Detail drifts a little faster again than the base field, in the same
+        // rotated sampling frame and with the same vertical shear.
+        float3 detailBody = CloudRotateY(bodyPos - (zonal * (_CldShapeShearMeters * h)),
+            _CldDetailRot.x, _CldDetailRot.y);
+        float3 detailCoord = (detailBody + _CldDetailWindOffset) * _CldDetailFreq;
         float4 det = SAMPLE_TEXTURE3D_LOD(_CldDetailTex, sampler_CldDetailTex, detailCoord, detailLod);
         detailFbm = dot(det.rgb, float3(0.57, 0.29, 0.14));
 
