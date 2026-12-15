@@ -34,6 +34,14 @@ float _CldDetailErosion;
 float _CldSizeVariation;
 float _CldShapeWarp;
 
+// Slow in-place cloud evolution (computed in PlanetCloudsView from model time):
+// time-varying weights blend the already-fetched shape Worley channels into a
+// local coverage breathing factor, plus an octave-mix and a gentle shape2 warp.
+float4 _CldMorphWeights;
+float _CldMorphCoverage;
+float _CldOctaveMix;
+float _CldMorphWarpMeters;
+
 TEXTURE3D(_CldShapeTex);
 SAMPLER(sampler_CldShapeTex);
 TEXTURE3D(_CldDetailTex);
@@ -247,8 +255,10 @@ float CldEarthDensityWithWeather(float3 posRel, CldEarthWeather w, float shapeLo
     // the fringe stays a field of separate puffs.
     float core = smoothstep(0.55, 0.92, amountEff);
     fillMax = lerp(fillMax, 1.38, core);
-    float localCov = min(1.18, localAmount * env * fillMax);
-    if (localCov <= 0.004)
+    float localCovBase = min(1.18, localAmount * env * fillMax);
+    // The morph factor can lift a column by at most ~1.6x; reject the rest
+    // before the 3D texture fetches (the old plain <= 0.004 test).
+    if (localCovBase <= 0.0025)
     {
         return 0.0;
     }
@@ -264,14 +274,36 @@ float CldEarthDensityWithWeather(float3 posRel, CldEarthWeather w, float shapeLo
     float3 shapeBody = bodyPos - (upBody * (length(bodyPos) * (1.0 - kVerticalFlatten)));
     float3 shapeCoord = (shapeBody + _CldWindOffset) * _CldShapeFreq;
     float4 shape = SAMPLE_TEXTURE3D_LOD(_CldShapeTex, sampler_CldShapeTex, shapeCoord, shapeLod);
-    float3 shapeCoord2 = (shapeBody + (_CldWindOffset * 1.37) + float3(131.0, 71.0, 197.0))
+    // The unused Worley channels of the first fetch gently warp the second
+    // octave; the warp amplitude breathes in time so puffs bend and merge
+    // without any net drift relative to the weather field.
+    float3 shapeWarp = (shape.gba - 0.5) * _CldMorphWarpMeters;
+    float3 shapeCoord2 = (shapeBody + (_CldWindOffset * 1.37) + float3(131.0, 71.0, 197.0) + shapeWarp)
         * (_CldShapeFreq * 1.93);
     float4 shape2 = SAMPLE_TEXTURE3D_LOD(_CldShapeTex, sampler_CldShapeTex, shapeCoord2, shapeLod + 0.5);
+
+    // In-place evolution: the same Worley channels that define the cloud
+    // texture also breathe local coverage up and down over time. High phases
+    // thicken columns into solid heaps (puffs merge), low phases thin them into
+    // separate pieces (clusters split). Everything is evaluated in the
+    // advected cloud frame, so shapes change where they are instead of sliding
+    // through the weather mask and being erased at a fixed contour.
+    float evolve = ((shape.g - 0.5) * _CldMorphWeights.x)
+        + ((shape.b - 0.5) * _CldMorphWeights.y)
+        + ((shape.a - 0.5) * _CldMorphWeights.z)
+        + ((shape2.g - 0.5) * _CldMorphWeights.w);
+    float localCov = min(1.18,
+        localCovBase * (1.0 + (clamp(evolve, -0.5, 0.5) * _CldMorphCoverage)));
+    if (localCov <= 0.004)
+    {
+        return 0.0;
+    }
 
     // R is rank-equalised to uniform [0,1] at bake time. The blend of two
     // uniforms has std ~0.22; stretching it by 1.33 restores uniform-like
     // coverage so thresholding at (1 - localCov) fills ~localCov of the cell.
-    float shapeBlend = (shape.r * 0.68) + (shape2.r * 0.32);
+    float octaveMix = clamp(_CldOctaveMix, 0.05, 0.70);
+    float shapeBlend = (shape.r * (1.0 - octaveMix)) + (shape2.r * octaveMix);
     float normShape = saturate(((shapeBlend - 0.5) * 1.33) + 0.5);
 
     float detailFbm = 0.5;

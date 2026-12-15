@@ -354,22 +354,9 @@ namespace Galilego.Universe
                 }
             }
 
-            Vector3d windVelocity = new Vector3d(
-                profile.WindVelocityMps.x,
-                profile.WindVelocityMps.y,
-                profile.WindVelocityMps.z);
-
             ResolveNoiseCells(out float shapeCellMeters, out float weatherCellMeters, out float detailCellMeters);
             float shapeFreq = 1f / Mathf.Max(1f, shapeCellMeters);
             float detailFreq = 1f / Mathf.Max(1f, detailCellMeters);
-
-            Vector3d shapeWindOffset = WrapVector(windVelocity * Runner.TimeSeconds, shapeCellMeters);
-            Vector3d detailWindOffset = WrapVector(windVelocity * Runner.TimeSeconds, detailCellMeters);
-            // LegacyBands keeps its original three-band wind offsets.
-            Vector3d mediumWindOffset = WrapVector(windVelocity * Runner.TimeSeconds, profile.MediumCloudCellMeters);
-            Vector3d smallWindOffset = WrapVector(windVelocity * Runner.TimeSeconds, profile.SmallCloudCellMeters);
-            Vector3d largeWindOffset = WrapVector(windVelocity * Runner.TimeSeconds, profile.LargeCloudCellMeters);
-            Vector3d legacyDetailWindOffset = WrapVector(windVelocity * Runner.TimeSeconds, profile.DetailCellMeters);
 
             double planetRadius = body.Radius;
             double bottomRadius = planetRadius + profile.BottomAltitudeMeters;
@@ -452,8 +439,43 @@ namespace Galilego.Universe
             float largeFreq = 1f / Mathf.Max(1f, profile.LargeCloudCellMeters);
             float legacyDetailFreq = 1f / Mathf.Max(1f, profile.DetailCellMeters);
 
-            Quaternion bodyRotation = FloatingOrigin.RenderRotation(body.GetVisualOrientation(Runner.TimeSeconds));
+            // Wind drifts the WHOLE cloud field (weather cover, clump, 3D shape and
+            // detail) rigidly around the body's spin axis. Advecting only the 3D noise
+            // through a stationary weather cubemap made puffs stream across the sky and
+            // vanish at the same fixed weather-contour line; a rigid zonal rotation keeps
+            // every layer in step and wraps seamlessly (no tile-period pop at warp).
+            // Cloud middle radius gives the same world-space drift speed as the profile's
+            // wind vector for the cloud layer.
+            float windSpeedMps = profile.WindVelocityMps.magnitude;
+            double cloudMidRadius = System.Math.Max(1.0, 0.5 * (bottomRadius + topRadius));
+            double windAngleRad = ((windSpeedMps * Runner.TimeSeconds) / cloudMidRadius) % (2.0 * System.Math.PI);
+            if (windAngleRad < 0.0)
+            {
+                windAngleRad += 2.0 * System.Math.PI;
+            }
+
+            Quaternion windRotation = Quaternion.AngleAxis((float)(windAngleRad * Mathf.Rad2Deg), Vector3.up);
+            Quaternion bodyRotation = FloatingOrigin.RenderRotation(body.GetVisualOrientation(Runner.TimeSeconds)) * windRotation;
             Matrix4x4 worldToBody = Matrix4x4.Rotate(Quaternion.Inverse(bodyRotation));
+
+            // Slow in-place cloud evolution on top of the rigid wind drift:
+            // incommensurate phases give each cloud area its own morph rhythm,
+            // so puffs merge into heaps and split again without changing the
+            // overall mean coverage. All trig runs in double here; the shader
+            // only multiplies already-fetched Worley channels by these weights.
+            const double MorphPeriodSeconds = 1200d;
+            double morphOmega = 2.0 * System.Math.PI / MorphPeriodSeconds;
+            double mt = Runner.TimeSeconds;
+            float m0 = (float)(0.70 * System.Math.Sin(mt * morphOmega * 1.00));
+            float m1 = (float)(0.65 * System.Math.Sin((mt * morphOmega * 0.73) + 1.7));
+            float m2 = (float)(0.60 * System.Math.Sin((mt * morphOmega * 1.31) + 3.2));
+            float m3 = (float)(0.70 * System.Math.Sin((mt * morphOmega * 0.57) + 4.6));
+            float octaveMix = 0.32f + (float)(0.10 * System.Math.Sin((mt * morphOmega * 1.90) + 0.4));
+            float morphWarpMeters = (float)(1300.0 * System.Math.Sin((mt * morphOmega * 1.45) + 2.1));
+            Shader.SetGlobalVector("_CldMorphWeights", new Vector4(m0, m1, m2, m3));
+            Shader.SetGlobalFloat("_CldMorphCoverage", 1.0f);
+            Shader.SetGlobalFloat("_CldOctaveMix", octaveMix);
+            Shader.SetGlobalFloat("_CldMorphWarpMeters", morphWarpMeters);
 
             // Analytic angular size of one pixel (radians). Lives in the shader
             // instead of fwidth(rd): the dome is a coarse sphere mesh, so
@@ -474,12 +496,12 @@ namespace Galilego.Universe
             Shader.SetGlobalFloat("_CldTopRadius", (float)topRadius);
 
             Shader.SetGlobalMatrix("_CldWorldToBody", worldToBody);
-            Vector3d mainWindOffset = EarthStyle ? shapeWindOffset : mediumWindOffset;
-            Vector3d fineWindOffset = EarthStyle ? detailWindOffset : legacyDetailWindOffset;
-            Shader.SetGlobalVector("_CldWindOffset", new Vector3((float)mainWindOffset.X, (float)mainWindOffset.Y, (float)mainWindOffset.Z));
-            Shader.SetGlobalVector("_CldSmallWindOffset", new Vector3((float)smallWindOffset.X, (float)smallWindOffset.Y, (float)smallWindOffset.Z));
-            Shader.SetGlobalVector("_CldLargeWindOffset", new Vector3((float)largeWindOffset.X, (float)largeWindOffset.Y, (float)largeWindOffset.Z));
-            Shader.SetGlobalVector("_CldDetailWindOffset", new Vector3((float)fineWindOffset.X, (float)fineWindOffset.Y, (float)fineWindOffset.Z));
+            // Wind is folded into _CldWorldToBody (rigid zonal rotation); keep the
+            // translation offsets zero so every cloud layer drifts together.
+            Shader.SetGlobalVector("_CldWindOffset", Vector3.zero);
+            Shader.SetGlobalVector("_CldSmallWindOffset", Vector3.zero);
+            Shader.SetGlobalVector("_CldLargeWindOffset", Vector3.zero);
+            Shader.SetGlobalVector("_CldDetailWindOffset", Vector3.zero);
 
             Shader.SetGlobalFloat("_CldShapeFreq", shapeFreq);
             Shader.SetGlobalFloat("_CldDetailFreq", EarthStyle ? detailFreq : legacyDetailFreq);
@@ -547,21 +569,6 @@ namespace Galilego.Universe
                 body.Radius * 1000d,
                 body.SphereOfInfluenceRadius * 4d);
             return distance <= limit;
-        }
-
-        private static Vector3d WrapVector(Vector3d value, double period)
-        {
-            double safePeriod = System.Math.Max(1.0, period);
-            return new Vector3d(
-                WrapDouble(value.X, safePeriod),
-                WrapDouble(value.Y, safePeriod),
-                WrapDouble(value.Z, safePeriod));
-        }
-
-        private static double WrapDouble(double v, double period)
-        {
-            double m = v % period;
-            return m < 0d ? m + period : m;
         }
 
         private static Mesh BuildSphereMesh(float radius, int latSegments, int lonSegments)

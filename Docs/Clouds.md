@@ -166,6 +166,28 @@ of cumulus with blue gaps instead of clear sky or an overcast core.
   cov < 0.45 → mean alpha 0.00; 0.45–0.58 → 0.08; 0.58–0.72 → 0.34;
   0.72–0.86 → 0.71; > 0.86 → 0.84.
 
+## Wind drift
+
+Wind moves the **whole cloud field** as one rigid zonal rotation around the body's
+spin axis (+Y): `PlanetCloudsView` folds the rotation into `_CldWorldToBody`, so the
+weather cover, clump field, 3D shape, detail billows and cloud shadows all drift in
+step. The linear speed is `|WindVelocityMps|` at the cloud-layer middle radius, and
+the angle wraps by 2π in double precision. Do not go back to translating only the
+3D noise offsets (`_CldWindOffset` and friends are zero): the weather cubemap is
+anchored to the body, so puffs streamed across the sky and were erased at the same
+fixed weather-contour line — the "cloud deletion line" seen under time warp. The
+per-octave translation also desynchronised the 1.93× shape octave (1.37× wind ×
+1.93× frequency) and popped at the tile wrap.
+
+Internal shape change is a separate, in-place step: `PlanetCloudsView` feeds
+`_CldMorphWeights` (four incommensurate 1200 s-period phases), `_CldOctaveMix`
+(shape octave blend breathing around 0.32 ± 0.10) and `_CldMorphWarpMeters`
+(a ±1300 m warp of the 1.93× octave by the first fetch's unused GBA Worley
+channels). `CldEarthDensityWithWeather` mixes those channels into a ±50 %
+local coverage breathing factor in the advected frame: high phases thicken
+columns into merged heaps, low phases split them into smaller pieces, while the
+mean coverage stays put. No extra texture fetches and no per-sample trig.
+
 ## Ray march and lighting (`PlanetClouds.shader`)
 
 * Camera-centred dome with `SkyDomeLayout.Radius(camera)`; analytic shell
