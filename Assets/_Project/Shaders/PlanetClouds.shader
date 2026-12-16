@@ -209,7 +209,7 @@ Shader "Galilego/PlanetClouds"
             // =================================================================
 
             float EarthLightOpticalDepth(float3 posRel, float3 sunDir, CldEarthWeather w,
-                float pixelWorld, float baseStep)
+                float pixelWorld, float baseStep, float aboveLayer)
             {
                 float opticalDepth = 0.0;
                 // Start with short steps inside the lit cloud skin (~30-60 m):
@@ -247,11 +247,17 @@ Shader "Galilego/PlanetClouds"
                     // the fine stripes / hatching that ran along the sun direction.
                     float foot = max(stepSize * 0.85, max(pixelWorld, 8.0));
                     float shapeLod = clamp(log2(max(foot / shapeTexel, 1.0)), 0.0, 5.0) + 0.35;
+                    // The far-LOD blur follows the VIEW pixel footprint, not the
+                    // light step: at ground level the outer light steps are
+                    // intentionally band-limited to their spacing, and that must
+                    // stay the detailed field.
+                    float viewBlurLod = log2(max(max(pixelWorld, 1.0) / shapeTexel, 1e-4));
                     // Shadow density is shape-only (no billow detail): marching
                     // the 100-500 m Worley field with 50-900 m light steps aliased
                     // the sunlight into stripes/hatching along the sun direction.
                     // Billow shading is applied analytically at the view sample.
-                    float d = CldEarthDensityWithWeather(p, w, shapeLod, 0.0, false);
+                    float d = CldEarthDensityWithWeather(p, w, shapeLod, 0.0, false,
+                        CldEarthShapeBlur(viewBlurLod, aboveLayer), 0.0);
                     opticalDepth += d * stepSize * sigmaExt * sunExtinctionScale;
                     if (opticalDepth > 14.0)
                     {
@@ -435,6 +441,11 @@ Shader "Galilego/PlanetClouds"
                     // error into sub-pixel grain instead of visible lines.
                     float ign = frac(52.9829189 * frac(dot(input.positionCS.xy, float2(0.06711056, 0.00583715))));
 
+                    // 0 below/inside the cloud layer, 1 above it: looking down
+                    // at cloud tops uses the filled close-up LOD earlier than
+                    // looking up at puffs from the ground.
+                    float aboveLayer = smoothstep(_CldTopRadius - 400.0, _CldTopRadius + 1200.0, r0);
+
                     [loop]
                     for (int i = 0; i < 128; i++)
                     {
@@ -452,19 +463,30 @@ Shader "Galilego/PlanetClouds"
                         // texture at mip 0 with 70-200 m steps aliased the billows
                         // into the salt-and-pepper gravel on every cloud edge.
                         float sampleWorld = max(pixelWorld, ds * 0.80);
-                        float shapeLod = clamp(log2(max(sampleWorld / shapeTexel, 1.0)), 0.0, 5.0);
+                        float rawShapeLod = log2(max(sampleWorld / shapeTexel, 1e-4));
+                        float shapeLod = clamp(rawShapeLod, 0.0, 5.0);
+                        // The far-LOD blur follows the VIEW pixel footprint
+                        // (not the ray step): the same criterion as the light
+                        // march, and what the eye sees is the pixel footprint.
+                        float blurLod = log2(max(max(pixelWorld, 1.0) / shapeTexel, 1e-4));
+                        float shapeBlur = CldEarthShapeBlur(blurLod, aboveLayer);
+                        // Shape-texture fill is clean while its finest octave
+                        // is still >~4 px (up to ~100 km); from ~120 km the
+                        // macro field takes over so no sub-pixel shape grain
+                        // leaks into the blended density.
+                        float macroMix = smoothstep(-1.2, -0.3, blurLod);
                         float detailLod = clamp(log2(max(sampleWorld / detailTexel, 1.0)), 0.0, 5.0);
                         float weatherLod = clamp(log2(max(pixelWorld / weatherTexel, 1.0)), 0.0, 5.0);
                         debugLod = max(shapeLod, detailLod);
                         debugWeatherLod = weatherLod;
 
                         CldEarthWeather w = CldEarthSampleWeather(p, weatherLod);
-                        float density = CldEarthDensityWithWeather(p, w, shapeLod, detailLod, true);
+                        float density = CldEarthDensityWithWeather(p, w, shapeLod, detailLod, true, shapeBlur, macroMix);
                         if (density > 0.0005)
                         {
                             debugSteps += 1.0;
 
-                            float tauSun = EarthLightOpticalDepth(p, sunDir, w, pixelWorld, lightStepBase);
+                            float tauSun = EarthLightOpticalDepth(p, sunDir, w, pixelWorld, lightStepBase, aboveLayer);
                             float sunTrans = EarthSunTransmittance(tauSun);
                             // Directional billow shading: compare the billow field
                             // at this sample with one offset 150 m toward the sun.

@@ -200,6 +200,54 @@ void CldEarthColumn(CldEarthWeather w, out float amount, out float topH, out flo
     baseH = 0.015;
 }
 
+// How much of the 3D shape thresholding has to collapse into the continuous
+// filled coverage because its hard threshold reads as holes instead of cloud.
+// shapeLod is the UNCLAMPED log2(pixel footprint / shape texel) of the VIEW
+// pixel. Below/inside the cloud layer (ground, flight, EVA under the deck) the
+// puffs + gaps are wanted, so only very distant/horizon rays (footprint
+// > ~170 m) blend; above the layer (looking down at cloud tops) the deck is
+// filled from ~25-30 km up: raw -3.5 at 25 km, -2.95 at 30 km, -2.2 at 40 km,
+// -1.4 at 60 km, -0.5 at 100 km, +1.9 at 477 km. Without that, a 60 km view
+// showed 8-30 px "swiss cheese" holes and orbit 1-2 px salt-and-pepper grain.
+float CldEarthShapeBlur(float shapeLod, float aboveLayer)
+{
+    float belowBlur = smoothstep(-2.6, -1.3, shapeLod);
+    float aboveBlur = smoothstep(-3.8, -3.0, shapeLod);
+    return lerp(belowBlur, aboveBlur, aboveLayer);
+}
+
+// Band-limited procedural billow field for the far LOD: two value-noise
+// octaves at a FIXED world cell (~11 km / ~5 km on Terra, tied to the shape
+// tile, not to the view distance). Each octave fades out as its cell drops
+// below ~2-4 pixels, so orbital views of any altitude stay free of aliasing
+// and the pattern never stretches radially with the ray length. A domain
+// warp bends the value-noise lattice so its cells do not read as quilted
+// ridges on a sphere.
+float CldEarthMacroNoise(float3 p, float shapeLod)
+{
+    float freq = _CldShapeFreq * 2.6;
+    float foot = exp2(shapeLod) / (_CldShapeFreq * 128.0);
+    float cells1 = 1.0 / max(foot * freq, 1e-6);
+    float cells2 = cells1 / 2.03;
+    float w1 = smoothstep(2.0, 4.0, cells1);
+    float w2 = smoothstep(2.0, 4.0, cells2);
+    float wSum = (w1 * 0.62) + (w2 * 0.38);
+    if (wSum <= 0.001)
+    {
+        return 0.0;
+    }
+    float3 q = p * freq;
+    float3 warp = float3(
+        CloudNoise((q * 0.57) + float3(2.1, 7.3, 4.9)),
+        CloudNoise((q * 0.53) + float3(9.4, 1.7, 6.2)),
+        CloudNoise((q * 0.61) + float3(5.5, 8.8, 3.3))) - 0.5;
+    q += warp * 1.15;
+    float3 q2 = float3((q.x * 0.8) - (q.y * 0.6), (q.x * 0.6) + (q.y * 0.8), q.z) * 2.03;
+    float n1 = CloudNoise(q + float3(11.3, 5.7, 23.1));
+    float n2 = CloudNoise(q2 + float3(37.9, 61.2, 4.4));
+    return (((n1 - 0.5) * w1 * 0.62) + ((n2 - 0.5) * w2 * 0.38)) / max(wSum, 1e-4);
+}
+
 float CldEarthEnvelope(float h, float hn, CldEarthWeather w)
 {
     float shellBottom = smoothstep(0.0, max(0.001, _CldBottomFeather), h);
@@ -213,7 +261,7 @@ float CldEarthEnvelope(float h, float hn, CldEarthWeather w)
     return shellBottom * shellTop * baseFade * topFade;
 }
 
-float CldEarthDensityWithWeather(float3 posRel, CldEarthWeather w, float shapeLod, float detailLod, bool withDetail)
+float CldEarthDensityWithWeather(float3 posRel, CldEarthWeather w, float shapeLod, float detailLod, bool withDetail, float shapeBlur, float macroMix)
 {
     float r = length(posRel);
     float h = (r - _CldBottomRadius) / max(1.0, _CldTopRadius - _CldBottomRadius);
@@ -309,8 +357,12 @@ float CldEarthDensityWithWeather(float3 posRel, CldEarthWeather w, float shapeLo
     float evolve = ((shape2.g - 0.48) * 0.55)
         + ((shape2.b - 0.48) * 0.30)
         + ((shape2.a - 0.48) * 0.15);
+    // The evolution wave lives on the 2.5 km second octave; at orbital LOD it
+    // is a sub-pixel modulation that punched coverage-scale holes, so fade it
+    // with the same blur factor as the shape thresholding.
+    float evolveStrength = _CldEvolutionStrength * (1.0 - shapeBlur);
     float localCov = min(1.18,
-        localCovBase * (1.0 + clamp(evolve * _CldEvolutionStrength, -0.38, 0.38)));
+        localCovBase * (1.0 + clamp(evolve * evolveStrength, -0.38, 0.38)));
     if (localCov <= 0.004)
     {
         return 0.0;
@@ -364,7 +416,34 @@ float CldEarthDensityWithWeather(float3 posRel, CldEarthWeather w, float shapeLo
     // Soft optical skirt: density ramps in gently at the cloud boundary instead
     // of switching on linearly, so silhouettes stay wispy and stop quantising
     // onto the ray-march step shells.
-    return shapeDensity * shapeDensity * (3.0 - (2.0 * shapeDensity));
+    float detailDensity = shapeDensity * shapeDensity * (3.0 - (2.0 * shapeDensity));
+
+    // Far-LOD density: continuous filled coverage instead of the hard shape
+    // threshold that punched holes in every mid-coverage region. Close-up
+    // (40-100 km) it is textured by the resolved 3D shape value (normShape,
+    // no zero-cut holes); from orbit the shape octaves are sub-pixel and the
+    // same slot is driven by the band-limited fixed-cell macro noise. The
+    // light march (withDetail == false) uses the smooth column coverage only,
+    // so the self-shadow follows the synoptic thickness instead of embossing
+    // the noise into dark creases.
+    float smoothDensity = detailDensity;
+    if (shapeBlur > 0.001)
+    {
+        float farCov = localCov;
+        if (withDetail)
+        {
+            float noise = (normShape - 0.5) * 0.65;
+            if (macroMix > 0.001)
+            {
+                float macroNoise = CldEarthMacroNoise(shapeBody - shear, shapeLod) * 0.95;
+                noise = lerp(noise, macroNoise, macroMix);
+            }
+            farCov += noise;
+        }
+        float farDensity = smoothstep(0.08, 1.00, farCov);
+        smoothDensity = lerp(detailDensity, farDensity, shapeBlur);
+    }
+    return smoothDensity;
 }
 
 
@@ -372,7 +451,10 @@ float CldEarthDensityWithWeather(float3 posRel, CldEarthWeather w, float shapeLo
 float CldEarthDensity(float3 posRel, float shapeLod, float detailLod, float weatherLod, bool withDetail)
 {
     CldEarthWeather w = CldEarthSampleWeather(posRel, weatherLod);
-    return CldEarthDensityWithWeather(posRel, w, shapeLod, detailLod, withDetail);
+    // Single-point consumers (underwater sky window, ground cloud shadows)
+    // keep the original thresholded field; the orbital blur is for the view
+    // and self-shadow march, which compute it from the actual pixel footprint.
+    return CldEarthDensityWithWeather(posRel, w, shapeLod, detailLod, withDetail, 0.0, 0.0);
 }
 
 // Cheap single-sample density for the sky window under water.
@@ -441,7 +523,7 @@ float SampleCloudShadowDirection(float3 positionWS, float3 lightDirWS)
 
         float3 samplePosition = origin + (direction * (start + (stepLength * (i + 0.5))));
         CldEarthWeather w = CldEarthSampleWeather(samplePosition, 2.0);
-        float density = CldEarthDensityWithWeather(samplePosition, w, 2.0, 6.0, false);
+        float density = CldEarthDensityWithWeather(samplePosition, w, 2.0, 6.0, false, 0.0, 0.0);
         opticalDepth += density * stepLength * max(_CldExtinction, 0.0);
     }
 

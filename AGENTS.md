@@ -26,6 +26,22 @@ float radius = SkyDomeLayout.Radius(camera);   // ~1 km fixed, guarded
 Full write-up, the checklist for new planets/bodies and the diagnosis recipe that
 found it: **[`Docs/SkyDomes.md`](Docs/SkyDomes.md)**.
 
+## Clouds from above — hard shape threshold becomes holes
+
+Looking down at the deck, the finest shape octaves (1.2 km base / 0.62 km second
+octave) and the 2.5 km `evolve` wave are 1–2 px at 477 km (salt-and-pepper
+grain) and 8–30 px at 60 km ("swiss cheese" holes). `CldEarthShapeBlur(lod,
+aboveLayer)` (unclamped view-pixel footprint LOD) now fades the thresholded
+density into continuous filled coverage: above the deck from ~25–30 km up
+(`smoothstep(-3.8, -3.0)`), textured by the resolved shape value close above
+and by `CldEarthMacroNoise` from ~120 km; below/inside the deck only distant
+horizon rays blend (`smoothstep(-2.6, -1.3)`), so ground cumulus puffs + gaps
+are unchanged. Ground cloud shadows and the underwater sky window pass `0`.
+Never tie the macro cell size to view distance (radial streaks at 250–300 km),
+never let macro density into the light march (embossed dark creases), and keep
+the shape-texture fill for 20–100 km — pure macro close up looks out-of-focus.
+Full write-up and numbers: **[`Docs/Clouds.md`](Docs/Clouds.md)**.
+
 ## Sun shadows — the rocket's shadow is a blob
 
 HDRP directional shadows are PCSS on the "High Fidelity" asset, so the penumbra is

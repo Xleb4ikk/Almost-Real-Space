@@ -85,6 +85,74 @@ jumped at triangle edges and fed seams into the LOD selection. `PlanetCloudsView
 passes an analytic `_CldPixelAngle = 2·tan(fov/2)/pixelHeight` global and builds
 the dome at 48×96 minimum.
 
+## Orbital and close-above distance — why the deck was holey (fixed)
+
+Two reports, one root cause. At 477 km the clouds were white sheets punched
+with 1–3 px holes and grain ("очень много мелкого шума"); at 60.8 km looking
+down the same hard threshold became 8–30 px "swiss cheese" holes and ragged
+confetti puffs. The weather cubemap is smooth there (`DebugMode = Coverage`
+shows clean large blobs), turning detail erosion off (`DetailErosion = 0`)
+changed almost nothing, and the alpha debug view put the holes in the density
+itself: the 3D shape field is hard-thresholded per sample.
+
+* The shape texture R carries three octave bands (periods 6/12/24 on the 28.7 km
+  Terra tile → finest 1.2 km); the second shape octave is sampled 1.93× finer
+  (0.62 km). At 477 km one pixel is ~0.85 km, so those octaves are only 1–2 px
+  wide and `saturate((normShape - threshold) / localCov)` turns them into
+  binary holes. At 60 km the same octaves are 8–30 px — no longer noise, but
+  the threshold still cuts every mid-coverage (`localCov < 1`) column into
+  explicit holes. The per-pixel IGN jitter and the 2.5 km evolution wave
+  (`evolve` on the second octave's GBA channels, ±38 % of `localCov`) add
+  another sub-pixel modulation.
+* `shapeLod` was clamped at 0 (`max(…, 1)`), so at 100–180 km the LOD stayed at
+  mip 0 while the footprint was already 200–300 m; and mips ≥ 2 of the 128³
+  shape tile alias period 24 (1.33 texels/cell), so raising the LOD alone did
+  not remove the grain.
+
+Fix (`GalilegoCloudField.hlsl`, `PlanetClouds.shader`):
+
+* `CldEarthDensityWithWeather` takes an explicit `shapeBlur` computed from the
+  unclamped view-pixel LOD `log2(pixelFootprint / shapeTexel)` via
+  `CldEarthShapeBlur(lod, aboveLayer)`. `aboveLayer` is
+  `smoothstep(_CldTopRadius - 400, _CldTopRadius + 1200, |camera - centre|)`:
+  below/inside the layer (ground, flight, EVA under the deck) the threshold is
+  only a distant/horizon guard (`smoothstep(-2.6, -1.3, lod)`), so ground
+  cumulus keeps its puffs and gaps; above the layer (looking down at cloud
+  tops) it fills from ~25–30 km up (`smoothstep(-3.8, -3.0, lod)`): raw lod
+  ≈ −3.5 at 25 km, −2.95 at 30 km, −2.2 at 40 km, −1.4 at 60 km, −0.5 at
+  100 km, +1.9 at 477 km. Ground/low-altitude overhead views stay on the exact
+  old detail path.
+* The far density is continuous filled coverage:
+  `smoothstep(0.08, 1.0, localCov + noise)`. The `noise` slot blends from the
+  resolved shape texture, `(normShape - 0.5) * 0.65`, to the band-limited
+  procedural macro field, `macro * 0.95`, by
+  `macroMix = smoothstep(-1.2, -0.3, lod)`. Close above the deck (20–100 km)
+  the shape fill gives crisp puffy structure with no zero-cut holes — pure
+  macro there looked like out-of-focus bokeh; from ~120 km the 0.62 km shape
+  octave would be sub-pixel, so the macro field takes over. `macro` is a
+  domain-warped two-octave value noise at a **fixed world cell** (≈ 11 km /
+  5.4 km on Terra, `shapeFreq * 2.6`); each octave fades out below 2–4 px, so
+  477 km, 1200 km and whole-disc views stay alias-free. The frequency must be
+  fixed in world space: tying it to the pixel footprint (`2^-shapeLod`) made
+  the cell size change with ray length and produced radial streaks at
+  250–300 km.
+* The evolution wave fades with the same blur factor. The view density uses the
+  noise slot, while the self-shadow light march (`withDetail == false`) uses
+  only the smooth column coverage — macro-driven density inside the light march
+  embossed the lumps into dark creases.
+* Ground cloud shadows (`SampleCloudShadowDirection`) and the underwater sky
+  window (`CldEarthDensity`) pass `shapeBlur = 0, macroMix = 0`, keeping their
+  old samples bit-for-bit. The self-shadow march computes its blur from the
+  view pixel footprint (`pixelWorld`) and the same `aboveLayer`, not from the
+  light step `foot`, so the outer light steps at ground level keep their
+  original step-spacing band-limit.
+* Measured A/B at 477 km: mean |3×3 high-pass| on bright cloud pixels fell
+  0.0313 → 0.0055 (~5.7× less pixel grain) and bright cloud area rose
+  0.148 → 0.309 of the frame (the holes filled in). Visually checked overhead
+  and oblique 477 km, 150 / 180 / 250 / 300 / 1200 km, 60 / 50 / 40 / 30 /
+  25 km top-down, 26 km horizon and the ground launch-site view (unchanged
+  puffy cumulus, soft shadows).
+
 ## The EarthClusters field (unchanged layout, updated sizes)
 
 `CloudNoiseBaker.BuildEarthWeatherCubemap` bakes a 256² cubemap in the shader's
@@ -227,7 +295,11 @@ trig and no extra texture fetches. Profile fields live under
 * Steps: uniform adaptive `targetDs = max(14, pixelCone * (marchStart +
   totalPath/2) * 2.2)`, at least 16, at most the profile's `StepCount` (96);
   per-pixel IGN jitter; `sampleWorld = max(pixelWorld, ds * 0.8)` drives
-  `shapeLod`/`detailLod` (weather uses the pixel footprint). Early-out: three
+  `shapeLod`/`detailLod` (weather uses the pixel footprint). The unclamped
+  view-pixel LOD feeds `CldEarthShapeBlur(lod, aboveLayer)`: above the deck the
+  thresholded 3D shape gives way to filled coverage (shape-texture fill from
+  ~25–30 km, band-limited macro from ~120 km); below the deck only distant
+  horizon rays blend (see the orbital/close-above section). Early-out: three
   synoptic-cover samples at 12/50/88 % of the path, discard only if all clear
   and `totalPath < 25000`.
 * **World-space lighting is radiometrically matched to the ground**:
@@ -314,10 +386,14 @@ run `CloudTools.Reimport` after editing shaders.
   `EarthWeatherCellKm` to rescale the whole hierarchy (systems and clusters).
 * The cloud layer is static above terrain; it is intentionally set above the
   highest Terra peak rather than ray-tested against the terrain on the GPU.
-* At orbital distances the 4.8 km cumulus masses are only a few pixels wide
-  (and ~9 px from 350 km); the field then reads as textured puffs inside
-  coherent clusters. That is the 3D shape LOD, not weather speckle — the
-  cluster layout stays driven by the synoptic + clump fields.
+* Looking down from above the deck, from ~25–30 km up the thresholded 3D shape
+  is replaced by filled coverage: close above (20–100 km) it is textured by the
+  resolved shape value with no zero-cut holes, and from ~120 km the shape
+  octaves become sub-pixel and the fixed-cell band-limited macro takes over.
+  Below/inside the layer (ground, low flight, EVA under the deck) the detailed
+  puffs + gaps stay (only horizon rays blend), so ground cumulus is unchanged;
+  the system layout stays driven by the weather cubemap and clump field at every
+  altitude.
 * Shape texture is 128³ (bake ~10 s parallel, ~25 s cold single-threaded);
   96³ is the minimum for the 3-octave period-24 lattice to stay at >= 4
   voxels/cell. Detail is 64³ so the period-20 Worley octave is 3.2 voxels/cell.
