@@ -73,6 +73,8 @@ namespace Galilego.Universe
         private Texture3D shapeTex;
         private Texture3D detailTex;
         private Cubemap weatherTex;
+        private CloudWeatherBaker dynamicWeather;
+        private bool bakedDynamicWeather;
         private bool texturesBuilt;
         private bool loggedOnce;
 
@@ -164,13 +166,39 @@ namespace Galilego.Universe
                 Destroy(detailTex);
             }
 
+            DisposeDynamicWeather();
+
             if (weatherTex != null)
             {
                 Destroy(weatherTex);
             }
         }
 
+        /// <summary>Releases the dynamic weather baker (it owns the cubemap it renders into).</summary>
+        private void DisposeDynamicWeather()
+        {
+            if (dynamicWeather == null)
+            {
+                return;
+            }
+
+            if (weatherTex == dynamicWeather.Cubemap)
+            {
+                weatherTex = null;
+            }
+
+            dynamicWeather.Dispose();
+            dynamicWeather = null;
+        }
+
         private bool EarthStyle => profile != null && profile.NoiseStyle == CloudNoiseStyle.EarthClusters;
+
+        /// <summary>Live weather model instead of the static baked cubemap.</summary>
+        private bool UseDynamicWeather => EarthStyle && profile.DynamicWeather;
+
+        private int EffectiveWeatherResolution => UseDynamicWeather
+            ? Mathf.Clamp(profile.DynamicWeatherResolution, 48, 384)
+            : profile.WeatherTextureResolution;
 
         /// <summary>
         /// Effective world-space noise cell sizes. EarthClusters stores its sizes in
@@ -199,7 +227,8 @@ namespace Galilego.Universe
             return !texturesBuilt
                 || bakedShapeRes != profile.ShapeTextureResolution
                 || bakedDetailRes != profile.DetailTextureResolution
-                || bakedWeatherRes != profile.WeatherTextureResolution
+                || bakedWeatherRes != EffectiveWeatherResolution
+                || bakedDynamicWeather != UseDynamicWeather
                 || bakedWeatherCellMeters != profile.WeatherCellMeters
                 || bakedClearZoneCellMeters != profile.ClearZoneCellMeters
                 || bakedClearZoneFraction != profile.ClearZoneFraction
@@ -218,6 +247,7 @@ namespace Galilego.Universe
 
             if (shapeTex != null) { Destroy(shapeTex); shapeTex = null; }
             if (detailTex != null) { Destroy(detailTex); detailTex = null; }
+            DisposeDynamicWeather();
             if (weatherTex != null) { Destroy(weatherTex); weatherTex = null; }
 
             System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
@@ -225,7 +255,14 @@ namespace Galilego.Universe
             ResolveNoiseCells(out float effectiveShapeCell, out float effectiveWeatherCell, out float effectiveDetailCell);
             shapeTex = CloudNoiseBaker.BuildShapeTexture(profile.ShapeTextureResolution, profile.NoiseSeed);
             detailTex = CloudNoiseBaker.BuildDetailTexture(profile.DetailTextureResolution, profile.NoiseSeed);
-            if (EarthStyle)
+            if (UseDynamicWeather)
+            {
+                dynamicWeather = new CloudWeatherBaker(body, profile, profile.DynamicWeatherResolution);
+                ComputeWeatherDrivers(out double firstTime, out double firstWindAngle, out Vector3 firstSunBody);
+                dynamicWeather.BakeNow(firstTime, firstWindAngle, firstSunBody);
+                weatherTex = dynamicWeather.Cubemap;
+            }
+            else if (EarthStyle)
             {
                 weatherTex = CloudNoiseBaker.BuildEarthWeatherCubemap(
                     profile.WeatherTextureResolution,
@@ -250,7 +287,8 @@ namespace Galilego.Universe
 
             bakedShapeRes = profile.ShapeTextureResolution;
             bakedDetailRes = profile.DetailTextureResolution;
-            bakedWeatherRes = profile.WeatherTextureResolution;
+            bakedWeatherRes = EffectiveWeatherResolution;
+            bakedDynamicWeather = UseDynamicWeather;
             bakedWeatherCellMeters = profile.WeatherCellMeters;
             bakedClearZoneCellMeters = profile.ClearZoneCellMeters;
             bakedClearZoneFraction = profile.ClearZoneFraction;
@@ -269,6 +307,58 @@ namespace Galilego.Universe
                 "style={5}, earthScale={6:F4}, cells: cluster={7:F0} м, weather={8:F0} м, detail={9:F0} м)",
                 watch.ElapsedMilliseconds, bakedShapeRes, bakedDetailRes, bakedWeatherRes, bakedSeed,
                 profile.NoiseStyle, earthScale, effectiveShapeCell, effectiveWeatherCell, effectiveDetailCell));
+        }
+
+        /// <summary>
+        /// Inputs of the weather model: simulation time, the rigid wind angle applied to the
+        /// whole cloud field (same formula as LateUpdate), and the direction from this body to
+        /// its star in the shader body frame (gives the season and the diurnal convection).
+        /// </summary>
+        private void ComputeWeatherDrivers(out double time, out double windAngleRad, out Vector3 sunDirBody)
+        {
+            time = Runner.TimeSeconds;
+
+            float windSpeedMps = profile.WindVelocityMps.magnitude;
+            double cloudMidRadius = System.Math.Max(1.0, body.Radius + (0.5 * (profile.BottomAltitudeMeters + profile.TopAltitudeMeters)));
+            windAngleRad = ((windSpeedMps * time) / cloudMidRadius) % (2.0 * System.Math.PI);
+            if (windAngleRad < 0.0)
+            {
+                windAngleRad += 2.0 * System.Math.PI;
+            }
+
+            sunDirBody = Vector3.right;
+            if (Runner.SystemState != null && Runner.SystemState.Root != null)
+            {
+                body.EvaluateWorldState(time, out Vector3d bodyPos, out _);
+                Runner.SystemState.Root.EvaluateWorldState(time, out Vector3d starPos, out _);
+                Vector3d toStar = starPos - bodyPos;
+                double mag = toStar.Magnitude;
+                if (mag > 0d)
+                {
+                    Vector3 sunWorld = AstroFrame.ToSimulation(toStar / mag);
+                    Quaternion bodyOnly = FloatingOrigin.RenderRotation(body.GetVisualOrientation(time));
+                    sunDirBody = Quaternion.Inverse(bodyOnly) * sunWorld;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Weather right now above a point of the planet (direction from the body centre, world space):
+        /// precipitation potential, cloud-level wind and the raw cloud potential. coverRank is the
+        /// equalised cover: the shader draws cloud where coverRank > 1 - 1.12 * Coverage.
+        /// For rain, wind, sound and similar systems. False while the dynamic weather is off.
+        /// </summary>
+        public bool TrySampleWeather(Vector3 worldDirection, out CloudWeatherSample sample, out float coverRank)
+        {
+            sample = default(CloudWeatherSample);
+            coverRank = 0f;
+            if (dynamicWeather == null || body == null || Runner == null || worldDirection.sqrMagnitude < 1e-12f)
+            {
+                return false;
+            }
+
+            Quaternion bodyOnly = FloatingOrigin.RenderRotation(body.GetVisualOrientation(Runner.TimeSeconds));
+            return dynamicWeather.TrySample(Quaternion.Inverse(bodyOnly) * worldDirection.normalized, out sample, out coverRank);
         }
 
         private void LateUpdate()
@@ -455,6 +545,15 @@ namespace Galilego.Universe
             }
 
             Quaternion windRotation = Quaternion.AngleAxis((float)(windAngleRad * Mathf.Rad2Deg), Vector3.up);
+
+            // Live weather: the model decides which fronts, cyclones and clear belts exist right now;
+            // the baker re-renders them into the weather cubemap on a worker thread.
+            if (dynamicWeather != null)
+            {
+                dynamicWeather.Configure(body, profile);
+                ComputeWeatherDrivers(out double weatherTime, out _, out Vector3 weatherSunBody);
+                dynamicWeather.Tick(weatherTime, windAngleRad, weatherSunBody);
+            }
             Quaternion bodyRotation = FloatingOrigin.RenderRotation(body.GetVisualOrientation(Runner.TimeSeconds)) * windRotation;
             Matrix4x4 worldToBody = Matrix4x4.Rotate(Quaternion.Inverse(bodyRotation));
 
