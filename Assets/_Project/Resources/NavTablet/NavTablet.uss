@@ -18,40 +18,40 @@
 .unity-label {
     margin: 0;
     padding: 0;
-    color: rgb(236, 239, 243);
+    color: rgb(205, 230, 222);
 }
 
 .dev {
-    --ink-0: rgb(5, 7, 10);
-    --ink-1: rgb(12, 16, 22);
-    --ink-2: rgb(20, 26, 34);
-    --ink-3: rgb(28, 35, 45);
-    --field: rgb(7, 10, 14);
-    --line: rgb(30, 37, 47);
-    --line-hi: rgb(50, 60, 73);
-    --tx: rgb(236, 239, 243);
-    --tx2: rgb(165, 174, 185);
-    --tx3: rgb(134, 146, 160);
-    --ac: rgb(103, 199, 220);
-    --ac-hi: rgb(155, 224, 238);
-    --ac-ink: rgb(6, 22, 27);
-    --ac-soft: rgba(103, 199, 220, 0.12);
-    --plan: rgb(217, 135, 176);
-    --thrust: rgb(221, 138, 69);
-    --wn: rgb(227, 180, 94);
-    --wn-soft: rgba(227, 180, 94, 0.1);
-    --bad: rgb(222, 107, 96);
-    --bad-hi: rgb(238, 150, 140);
-    --bad-soft: rgba(222, 107, 96, 0.08);
-    --veil: rgba(5, 7, 10, 0.66);
+    --ink-0: rgb(5, 12, 13);
+    --ink-1: rgb(11, 23, 24);
+    --ink-2: rgb(18, 35, 36);
+    --ink-3: rgb(26, 48, 49);
+    --field: rgb(8, 18, 19);
+    --line: rgb(30, 59, 58);
+    --line-hi: rgb(47, 92, 88);
+    --tx: rgb(205, 230, 222);
+    --tx2: rgb(165, 190, 183);
+    --tx3: rgb(127, 158, 152);
+    --ac: rgb(95, 230, 210);
+    --ac-hi: rgb(182, 245, 234);
+    --ac-ink: rgb(5, 12, 13);
+    --ac-soft: rgba(95, 230, 210, 0.12);
+    --plan: rgb(219, 140, 240);
+    --thrust: rgb(245, 154, 46);
+    --wn: rgb(240, 220, 114);
+    --wn-soft: rgba(240, 220, 114, 0.1);
+    --bad: rgb(242, 87, 87);
+    --bad-hi: rgb(250, 140, 140);
+    --bad-soft: rgba(242, 87, 87, 0.08);
+    --veil: rgba(5, 12, 13, 0.66);
 }
 
 .dev {
     flex-grow: 1;
     flex-direction: row;
     padding: 0;
-    background-color: rgb(5, 7, 10);
-    color: rgb(236, 239, 243);
+    background-color: rgb(5, 12, 13);
+    color: rgb(205, 230, 222);
     font-size: 12px;
     -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-Regular.ttf");
     -unity-font-style: normal;

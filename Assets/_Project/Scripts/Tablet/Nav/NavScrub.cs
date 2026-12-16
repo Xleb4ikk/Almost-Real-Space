@@ -190,7 +190,7 @@ namespace Galilego.Tablet
             float x = pad + (railWidth * angle);
 
             Painter2D p = ctx.painter2D;
-            p.lineCap = LineCap.Round;
+            p.lineCap = LineCap.Butt;
 
             // Rail and the elapsed part.
             p.strokeColor = (Color)NavTheme.Line;
@@ -264,21 +264,11 @@ namespace Galilego.Tablet
         {
             float halfW = width * 0.5f;
             float halfH = height * 0.5f;
-            float r = Mathf.Min(halfW, 4.5f);
-            float body = halfW - r;
-            float top = center.y - halfH + r;
-            float bottom = center.y + halfH - r;
-
             p.BeginPath();
-            p.MoveTo(new Vector2(center.x - body, center.y - halfH));
-            p.LineTo(new Vector2(center.x + body, center.y - halfH));
-            p.Arc(new Vector2(center.x + body, top), r, Angle.Degrees(-90f), Angle.Degrees(0f));
-            p.LineTo(new Vector2(center.x + halfW, bottom));
-            p.Arc(new Vector2(center.x + body, bottom), r, Angle.Degrees(0f), Angle.Degrees(90f));
-            p.LineTo(new Vector2(center.x - body, center.y + halfH));
-            p.Arc(new Vector2(center.x - body, bottom), r, Angle.Degrees(90f), Angle.Degrees(180f));
-            p.LineTo(new Vector2(center.x - halfW, top));
-            p.Arc(new Vector2(center.x - body, top), r, Angle.Degrees(180f), Angle.Degrees(270f));
+            p.MoveTo(new Vector2(center.x - halfW, center.y - halfH));
+            p.LineTo(new Vector2(center.x + halfW, center.y - halfH));
+            p.LineTo(new Vector2(center.x + halfW, center.y + halfH));
+            p.LineTo(new Vector2(center.x - halfW, center.y + halfH));
             p.ClosePath();
         }
     }

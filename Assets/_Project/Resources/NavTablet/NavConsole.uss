@@ -1,0 +1,531 @@
+/* ==========================================================================
+   NAV//CONSOLE — терминальная тема навигационного планшета.
+
+   Лежит ПОВЕРХ NavTablet.uss и только перекрашивает: рамки, цвета, шрифт,
+   выбор «инверсией». Раскладку (flex, размеры) не трогает. Подключается
+   из NavConsoleSkin.Apply(), класс .nav-console ставится на корень.
+
+   Токены ниже ДОЛЖНЫ совпадать с NavTheme.cs (там та же палитра для карты).
+   Правила смысла цвета сохранены:
+     main   (мята)      аппарат, активное, выбранное
+     plan   (сирень)    запланированная траектория
+     thrust (оранж)     двигатель работает
+     warn   (жёлтый)    внимание
+     danger (красный)   ошибка плана
+   ========================================================================== */
+
+.nav-console {
+    --nc-bg: #050C0D;
+    --nc-panel: #0B1718;
+    --nc-raised: #122324;
+    --nc-line: #1E3B3A;
+    --nc-line-hi: #2F5C58;
+    --nc-dim: #7F9E98;
+    --nc-text: #CDE6DE;
+    --nc-bright: #EEFBF6;
+    --nc-main: #5FE6D2;
+    --nc-plan: #DB8CF0;
+    --nc-thrust: #F59A2E;
+    --nc-warn: #F0DC72;
+    --nc-danger: #F25757;
+    --nc-fs: 12px;
+    --nc-fs-sm: 11px;
+
+    color: var(--nc-text);
+    font-size: var(--nc-fs);
+    -unity-font-style: normal;
+}
+
+/* Всё без скруглений и без анимаций: терминал не «плавает». */
+.nav-console .btn,
+.nav-console .tf,
+.nav-console .dd,
+.nav-console .mc,
+.nav-console .sw,
+.nav-console .nc-win,
+.nav-console .nc-tab,
+.nav-console .nc-chip,
+.nav-console .nc-bar,
+.nav-console #tip,
+.nav-console #banner,
+.nav-console #rail-tip {
+    border-radius: 0;
+    transition-duration: 0s;
+}
+
+/* Скроллер перекрашивается из NavUi (NavTheme); точки-ручки в заголовке окна в консоли не нужны */
+.nav-console NavWindowGrip { display: none; }
+
+/* ---------------------------------------------------------------- шапка */
+
+.nav-console #mission {
+    color: var(--nc-main);
+    -unity-font-style: bold;
+    letter-spacing: 0.5px;
+}
+
+.nav-console #world-date { color: var(--nc-text); }
+
+.nav-console #s-dv,
+.nav-console #s-burn,
+.nav-console #s-next { color: var(--nc-bright); }
+
+/* Чипы «Центр / СК» и «Скрыть панель» — поля в квадратных скобках по смыслу:
+   тонкая рамка, при наведении — мята, как фокус в mc / htop. */
+.nav-console .nc-chip {
+    background-color: var(--nc-panel);
+    border-width: 1px;
+    border-color: var(--nc-line-hi);
+}
+.nav-console .nc-chip:hover {
+    border-color: var(--nc-main);
+    background-color: var(--nc-raised);
+}
+.nav-console .nc-chip:active {
+    background-color: var(--nc-main);
+}
+.nav-console #chip-center-v,
+.nav-console #chip-frame-v { color: var(--nc-main); -unity-font-style: bold; }
+.nav-console #side-toggle-l { color: var(--nc-dim); }
+
+/* Плашка ошибки порядка манёвров */
+.nav-console #banner {
+    background-color: rgba(242, 87, 87, 0.12);
+    border-width: 1px;
+    border-color: var(--nc-danger);
+    color: var(--nc-danger);
+}
+
+/* Подсказка у курсора на карте */
+.nav-console #tip {
+    background-color: rgba(11, 23, 24, 0.96);
+    border-width: 1px;
+    border-color: var(--nc-main);
+    color: var(--nc-text);
+}
+
+/* ---------------------------------------------------------------- рейка вкладок */
+
+.nav-console .nc-tab {
+    background-color: var(--nc-panel);
+    border-width: 1px;
+    border-color: var(--nc-line);
+    color: var(--nc-dim);
+}
+.nav-console .nc-tab:hover {
+    background-color: var(--nc-raised);
+    border-color: var(--nc-main);
+    color: var(--nc-bright);
+}
+.nav-console .nc-tab:active {
+    background-color: var(--nc-line);
+}
+/* Активная вкладка — «инверсия»: светлый фон, тёмный значок (как выбранная строка в TUI). */
+.nav-console .nc-tab.tab--on,
+.nav-console .nc-tab.tab--on:hover {
+    background-color: var(--nc-main);
+    border-color: var(--nc-main);
+    color: var(--nc-bg);
+}
+.nav-console .nc-tab:disabled {
+    opacity: 0.35;
+}
+
+.nav-console #tab-plan-badge {
+    background-color: var(--nc-plan);
+    color: var(--nc-bg);
+    border-radius: 0;
+    -unity-font-style: bold;
+}
+
+.nav-console #rail-tip {
+    background-color: var(--nc-panel);
+    border-width: 1px;
+    border-color: var(--nc-main);
+    color: var(--nc-text);
+}
+
+/* ---------------------------------------------------------------- окна */
+
+.nav-console .nc-win {
+    background-color: var(--nc-panel);
+    border-width: 1px;
+    border-color: var(--nc-line-hi);
+}
+.nav-console .nc-win.win--focus {
+    border-color: var(--nc-main);
+}
+
+/* Заголовок: у неактивного окна — тусклая строка, у активного — инверсия. */
+.nav-console .nc-win .win-bar {
+    background-color: var(--nc-bg);
+    border-width: 0;
+    border-bottom-width: 1px;
+    border-bottom-color: var(--nc-line-hi);
+    border-radius: 0;
+}
+.nav-console .nc-win .win-title {
+    color: var(--nc-dim);
+    -unity-font-style: bold;
+    letter-spacing: 0.6px;
+    flex-shrink: 0;
+}
+.nav-console .nc-win .win-sub {
+    color: var(--nc-dim);
+    font-size: var(--nc-fs-sm);
+    flex-shrink: 1;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.nav-console .nc-win.win--focus .win-bar {
+    background-color: var(--nc-main);
+    border-bottom-color: var(--nc-main);
+}
+.nav-console .nc-win.win--focus .win-title { color: var(--nc-bg); }
+.nav-console .nc-win.win--focus .win-sub { color: rgba(5, 12, 13, 0.78); }
+
+/* Кнопка «развернуть» в заголовке: квадратная клавиша, цвет перенимает значок. */
+.nav-console .nc-win .win-bar Button {
+    background-color: transparent;
+    border-width: 1px;
+    border-color: var(--nc-line-hi);
+    border-radius: 0;
+    color: var(--nc-dim);
+}
+.nav-console .nc-win .win-bar Button:hover {
+    border-color: var(--nc-main);
+    color: var(--nc-bright);
+    background-color: var(--nc-raised);
+}
+.nav-console .nc-win.win--focus .win-bar Button {
+    border-color: var(--nc-bg);
+    color: var(--nc-bg);
+}
+.nav-console .nc-win.win--focus .win-bar Button:hover {
+    background-color: var(--nc-bg);
+    color: var(--nc-main);
+}
+
+/* Яркие уголки у активного окна (рисует NavConsoleSkin). */
+.nav-console .nc-corner {
+    position: absolute;
+    width: 9px;
+    height: 9px;
+    display: none;
+    border-width: 0;
+    border-color: var(--nc-bright);
+}
+.nav-console .nc-win.win--focus > .nc-corner { display: flex; }
+.nav-console .nc-corner--tl { left: -2px;  top: -2px;    border-left-width: 2px;  border-top-width: 2px; }
+.nav-console .nc-corner--tr { right: -2px; top: -2px;    border-right-width: 2px; border-top-width: 2px; }
+.nav-console .nc-corner--bl { left: -2px;  bottom: -2px; border-left-width: 2px;  border-bottom-width: 2px; }
+.nav-console .nc-corner--br { right: -2px; bottom: -2px; border-right-width: 2px; border-bottom-width: 2px; }
+
+/* ---------------------------------------------------------------- кнопки */
+
+.nav-console .btn,
+.nav-console #map-reset {
+    background-color: var(--nc-raised);
+    color: var(--nc-text);
+    border-width: 1px;
+    border-color: var(--nc-line-hi);
+    -unity-font-style: normal;
+}
+.nav-console .btn:hover,
+.nav-console #map-reset:hover {
+    background-color: var(--nc-line);
+    border-color: var(--nc-main);
+    color: var(--nc-bright);
+}
+.nav-console .btn:active,
+.nav-console #map-reset:active {
+    background-color: var(--nc-main);
+    border-color: var(--nc-main);
+    color: var(--nc-bg);
+}
+.nav-console .btn:disabled {
+    background-color: var(--nc-panel);
+    border-color: var(--nc-line);
+    color: var(--nc-dim);
+    opacity: 0.55;
+}
+
+/* Включено / выбрано — инверсия. */
+.nav-console .btn.btn--on,
+.nav-console .btn.btn--on:hover {
+    background-color: var(--nc-main);
+    border-color: var(--nc-main);
+    color: var(--nc-bg);
+    -unity-font-style: bold;
+}
+
+.nav-console .btn.btn-primary {
+    background-color: transparent;
+    border-color: var(--nc-main);
+    color: var(--nc-main);
+}
+.nav-console .btn.btn-primary:hover,
+.nav-console .btn.btn-primary:active {
+    background-color: var(--nc-main);
+    color: var(--nc-bg);
+}
+
+.nav-console .btn.btn-danger {
+    background-color: transparent;
+    border-color: var(--nc-danger);
+    color: var(--nc-danger);
+}
+.nav-console .btn.btn-danger:hover,
+.nav-console .btn.btn-danger:active {
+    background-color: var(--nc-danger);
+    color: var(--nc-bg);
+}
+
+/* ---------------------------------------------------------------- поля ввода */
+
+.nav-console .unity-base-text-field__input,
+.nav-console .tf .unity-base-text-field__input {
+    background-color: var(--nc-bg);
+    color: var(--nc-main);
+    border-width: 1px;
+    border-color: var(--nc-line-hi);
+    border-radius: 0;
+}
+.nav-console .unity-base-text-field__input:hover { border-color: var(--nc-dim); }
+.nav-console .unity-base-text-field__input:focus,
+.nav-console .tf .unity-base-text-field__input:focus {
+    border-color: var(--nc-main);
+    background-color: var(--nc-panel);
+}
+.nav-console .unity-base-text-field__input:disabled { color: var(--nc-dim); }
+
+/* Выпадающие списки (СК манёвра, система отсчёта) */
+.nav-console .dd .unity-base-popup-field__input,
+.nav-console .unity-base-popup-field__input {
+    background-color: var(--nc-bg);
+    color: var(--nc-text);
+    border-width: 1px;
+    border-color: var(--nc-line-hi);
+    border-radius: 0;
+}
+.nav-console .unity-base-popup-field__input:hover,
+.nav-console .unity-base-popup-field__input:focus { border-color: var(--nc-main); }
+.nav-console .unity-base-popup-field__arrow { -unity-background-image-tint-color: var(--nc-main); }
+
+/* Сам список раскрывается в корне панели — класс .nav-console ему ставит Skin. */
+.nav-console .unity-base-dropdown__container-outer,
+.nav-console .unity-base-dropdown__container-inner {
+    background-color: var(--nc-panel);
+    border-width: 1px;
+    border-color: var(--nc-main);
+    border-radius: 0;
+}
+.nav-console .unity-base-dropdown__item {
+    background-color: transparent;
+    color: var(--nc-text);
+    border-radius: 0;
+}
+.nav-console .unity-base-dropdown__item:hover,
+.nav-console .unity-base-dropdown__item:focus {
+    background-color: var(--nc-main);
+    color: var(--nc-bg);
+}
+.nav-console .unity-base-dropdown__label { color: inherit; }
+
+/* ---------------------------------------------------------------- строки «ключ — значение» */
+
+.nav-console .kv-k { color: var(--nc-dim); }
+.nav-console .kv-v { color: var(--nc-text); }
+.nav-console .kv-v.kv-v--strong { color: var(--nc-bright); -unity-font-style: bold; }
+.nav-console .kv-v.kv-v--warn { color: var(--nc-warn); }
+.nav-console .tcell-l { color: var(--nc-dim); }
+.nav-console .tcell-l.tcell-l--warn { color: var(--nc-warn); }
+
+/* ---------------------------------------------------------------- окно «Тела» */
+
+.nav-console .tr-name-l { color: var(--nc-text); }
+.nav-console .tr-name-l.tr-name--ship { color: var(--nc-main); -unity-font-style: bold; }
+.nav-console .tr.tr--center {
+    background-color: var(--nc-raised);
+    border-left-width: 2px;
+    border-left-color: var(--nc-main);
+}
+
+/* Переключатель орбиты — чекбокс [■] / [ ] вместо «пилюли» */
+.nav-console .sw {
+    width: 12px;
+    min-width: 12px;
+    height: 12px;
+    min-height: 12px;
+    background-color: var(--nc-bg);
+    border-width: 1px;
+    border-color: var(--nc-dim);
+}
+.nav-console .sw:hover { border-color: var(--nc-main); }
+.nav-console .sw.sw--on {
+    background-color: var(--nc-main);
+    border-color: var(--nc-main);
+}
+.nav-console .sw.sw--na { opacity: 0.3; }
+.nav-console .sw .sw-knob { display: none; }
+
+/* ---------------------------------------------------------------- план полёта */
+
+.nav-console .mc {
+    background-color: var(--nc-bg);
+    border-width: 1px;
+    border-color: var(--nc-line-hi);
+}
+.nav-console .mc.mc--bad { border-color: var(--nc-danger); }
+.nav-console .mc-sub { color: var(--nc-dim); }
+.nav-console .mc-sub.mc-sub--warn { color: var(--nc-warn); }
+.nav-console .mc-f-l { color: var(--nc-dim); }
+
+/* ---------------------------------------------------------------- HUD карты */
+
+.nav-console #hud-legend,
+.nav-console #hud-note-card {
+    background-color: rgba(5, 12, 13, 0.82);
+    border-width: 1px;
+    border-color: var(--nc-line-hi);
+    border-radius: 0;
+}
+.nav-console .hud-card--warn { border-color: var(--nc-warn); }
+.nav-console #hud-title { color: var(--nc-main); -unity-font-style: bold; letter-spacing: 0.5px; }
+.nav-console .hud-text { color: var(--nc-text); }
+.nav-console .hud-text.hud-text--warn { color: var(--nc-warn); }
+.nav-console .hud-readout { color: var(--nc-dim); }
+.nav-console #hud-note { color: var(--nc-text); }
+.nav-console #hud-note.hud-note--warn { color: var(--nc-warn); }
+.nav-console #hud-north,
+.nav-console #hud-tilt,
+.nav-console #hud-scale-text { color: var(--nc-dim); }
+.nav-console #hud-scale-bar { background-color: var(--nc-text); border-radius: 0; }
+
+/* ---------------------------------------------------------------- маршрут */
+
+.nav-console #route-card {
+    background-color: var(--nc-bg);
+    border-width: 1px;
+    border-color: var(--nc-line-hi);
+    border-radius: 0;
+}
+.nav-console #route-card.route-card--on { border-color: var(--nc-main); }
+.nav-console #route-card-num { color: var(--nc-main); -unity-font-style: bold; }
+.nav-console #route-card-title { color: var(--nc-bright); }
+.nav-console #route-card-sub,
+.nav-console #route-hint,
+.nav-console #route-legend,
+.nav-console #route-path-legend { color: var(--nc-dim); }
+.nav-console #route-day { color: var(--nc-main); -unity-font-style: bold; }
+.nav-console #route-day.route-day--empty { color: var(--nc-dim); }
+
+/* ---------------------------------------------------------------- планировщик окон перелёта */
+
+.nav-console .planner-sec {
+    background-color: transparent;
+    border-width: 1px;
+    border-color: var(--nc-line);
+    border-radius: 0;
+}
+.nav-console .planner-sec.planner-sec--div { border-width: 0; border-top-width: 1px; border-top-color: var(--nc-line); }
+
+.nav-console .planner-h { color: var(--nc-main); -unity-font-style: bold; letter-spacing: 0.8px; }
+.nav-console .planner-caption,
+.nav-console .planner-label,
+.nav-console .planner-tool-cap,
+.nav-console .planner-legend-cap,
+.nav-console .planner-unit,
+.nav-console .planner-from,
+.nav-console .planner-note,
+.nav-console .planner-empty,
+.nav-console .planner-heat-empty,
+.nav-console .planner-tick { color: var(--nc-dim); }
+
+.nav-console .planner-tag {
+    color: var(--nc-bg);
+    background-color: var(--nc-dim);
+    border-radius: 0;
+}
+.nav-console .planner-readout { color: var(--nc-text); }
+.nav-console .planner-readout.planner-readout--hint { color: var(--nc-dim); }
+.nav-console .planner-flags { color: var(--nc-warn); }
+
+.nav-console .planner-status { color: var(--nc-text); }
+.nav-console .planner-status.planner-status--warn { color: var(--nc-danger); }
+
+/* Результат: большое число ΔV */
+.nav-console .planner-hero-v { color: var(--nc-bright); -unity-font-style: bold; }
+.nav-console .planner-hero-u,
+.nav-console .planner-hero-sub { color: var(--nc-dim); }
+
+/* Сегменты режима: активный — инверсия (btn--on), остальные — как кнопки */
+.nav-console .planner-seg { border-radius: 0; }
+
+/* Бюджет ΔV одной полосой: отлёт / гравиманёвр / захват — три тона одной мяты */
+.nav-console .planner-bar {
+    background-color: var(--nc-bg);
+    border-width: 1px;
+    border-color: var(--nc-line-hi);
+    border-radius: 0;
+}
+.nav-console .planner-bar.planner-bar--over { border-color: var(--nc-danger); }
+.nav-console .planner-bar-a { background-color: #5FE6D2; border-radius: 0; }
+.nav-console .planner-bar-b { background-color: #35A596; border-left-width: 1px; border-left-color: var(--nc-bg); border-radius: 0; }
+.nav-console .planner-bar-c { background-color: #B6F5EA; border-left-width: 1px; border-left-color: var(--nc-bg); border-radius: 0; }
+.nav-console .planner-bar-tick { background-color: var(--nc-danger); }
+.nav-console .planner-budget { color: var(--nc-dim); }
+.nav-console .planner-budget.planner-budget--tight { color: var(--nc-warn); }
+.nav-console .planner-budget.planner-budget--over { color: var(--nc-danger); }
+
+/* Карта окон (porkchop): рамка вокруг, метки выбранного окна — инверсия */
+.nav-console .planner-plot,
+.nav-console .planner-plotwrap {
+    border-width: 1px;
+    border-color: var(--nc-line-hi);
+    border-radius: 0;
+}
+.nav-console .planner-mk { color: var(--nc-text); border-radius: 0; }
+.nav-console .planner-mk.planner-mk--hover { color: var(--nc-bright); }
+.nav-console .planner-mk.planner-mk--sel {
+    background-color: var(--nc-main);
+    color: var(--nc-bg);
+    -unity-font-style: bold;
+}
+
+.nav-console .planner-commit {
+    background-color: transparent;
+    border-color: var(--nc-main);
+    color: var(--nc-main);
+}
+.nav-console .planner-commit:hover {
+    background-color: var(--nc-main);
+    color: var(--nc-bg);
+}
+.nav-console .planner-remove { color: var(--nc-danger); }
+
+/* ---------------------------------------------------------------- слои поверх карты (создаёт Skin) */
+
+.nav-console .nc-scan {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    background-repeat: repeat;
+}
+
+.nav-console .nc-hints {
+    position: absolute;
+    left: 50%;
+    bottom: 5px;
+    translate: -50% 0;
+    color: var(--nc-dim);
+    font-size: var(--nc-fs-sm);
+    white-space: nowrap;
+    background-color: rgba(5, 12, 13, 0.72);
+    padding: 1px 8px;
+    border-width: 1px;
+    border-color: var(--nc-line);
+}

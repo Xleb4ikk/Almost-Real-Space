@@ -12,18 +12,17 @@ namespace Galilego.Tablet
     [UxmlElement]
     public partial class RateSliderElement : VisualElement
     {
-        // Same tokens as NavTablet.uss: neutral rail, ice fill, light lozenge on a dark collar.
-        private static readonly Color TrackColor = new Color32(30, 37, 47, 255);
-        private static readonly Color FillColor = new Color32(103, 199, 220, 255);
-        private static readonly Color TickColor = new Color32(116, 127, 140, 255);
-        private static readonly Color ThumbColor = new Color32(236, 239, 243, 255);
-        private static readonly Color ThumbActive = new Color32(155, 224, 238, 255);
-        private static readonly Color ThumbRing = new Color32(12, 16, 22, 255);
+        // Те же токены, что в NavTheme: ячейки-«деления», курсор-штрих.
+        private static readonly Color TrackColor = NavTheme.LineHi;
+        private static readonly Color FillColor = NavTheme.Main;
+        private static readonly Color TickColor = NavTheme.Dim;
+        private static readonly Color ThumbColor = NavTheme.Bright;
+        private static readonly Color ThumbActive = NavTheme.Main;
+        private static readonly Color ThumbRing = NavTheme.PanelBg;
 
-        private const float GripWidth = 9f;
-        private const float GripHeight = 14f;
-        private const float CollarWidth = 13f;
-        private const float CollarHeight = 18f;
+        private const float CellW = 5f;
+        private const float CellGap = 2f;
+        private const float CellH = 8f;
 
         /// <summary>Logic object. Replace it to bind the element to an existing slider (e.g. NavState.ForecastSlider).</summary>
         public RateSlider Model { get; set; } = new RateSlider();
@@ -93,67 +92,45 @@ namespace Galilego.Tablet
 
             Painter2D p = ctx.painter2D;
             float cy = h * 0.5f;
-            float x0 = (GripWidth * 0.5f) + 3f;
-            float x1 = w - x0;
-            float xm = (x0 + x1) * 0.5f;
-            float tx = Mathf.Lerp(x0, x1, Model.ThumbPos01);
+            float x0 = 5f;
+            float x1 = w - 5f;
 
-            // Rail and fill: equal thickness, round caps. A 3 px rail reads as a fader, not a hairline.
-            p.lineCap = LineCap.Round;
-            p.lineWidth = 3f;
-            p.strokeColor = TrackColor;
-            p.BeginPath();
-            p.MoveTo(new Vector2(x0, cy));
-            p.LineTo(new Vector2(x1, cy));
-            p.Stroke();
+            // Нечётное число ячеек: средняя — ноль двусторонней шкалы.
+            int cells = Mathf.Max(5, Mathf.FloorToInt(((x1 - x0) + CellGap) / (CellW + CellGap)));
+            if ((cells & 1) == 0) { cells--; }
+            float span = (cells * CellW) + ((cells - 1) * CellGap);
+            float left = x0 + (((x1 - x0) - span) * 0.5f);
+            float first = left + (CellW * 0.5f);
+            float last = left + span - (CellW * 0.5f);
+            float mid = (first + last) * 0.5f;
+            float tx = Mathf.Lerp(first, last, Model.ThumbPos01);
+            float lo = Mathf.Min(mid, tx) - 0.5f;
+            float hi = Mathf.Max(mid, tx) + 0.5f;
+            bool active = Mathf.Abs(tx - mid) > 0.5f;
 
-            if (Mathf.Abs(tx - xm) > 0.5f)
+            for (int i = 0; i < cells; i++)
             {
-                p.strokeColor = FillColor;
-                p.BeginPath();
-                p.MoveTo(new Vector2(xm, cy));
-                p.LineTo(new Vector2(tx, cy));
-                p.Stroke();
+                float cx = Mathf.Lerp(first, last, i / (float)(cells - 1));
+                bool centre = i == cells / 2;
+                bool filled = active && cx >= lo && cx <= hi;
+                float height = centre ? CellH + 4f : CellH;
+                FillRect(p, cx - (CellW * 0.5f), cy - (height * 0.5f), CellW, height,
+                    filled ? FillColor : (centre ? TickColor : TrackColor));
             }
 
-            // Centre of the bipolar range.
-            p.lineCap = LineCap.Butt;
-            p.lineWidth = 1f;
-            p.strokeColor = TickColor;
-            p.BeginPath();
-            p.MoveTo(new Vector2(xm, cy - 4f));
-            p.LineTo(new Vector2(xm, cy + 4f));
-            p.Stroke();
-
-            // A lozenge on a dark collar: the collar separates it from the rail, the grip line
-            // gives the eye a texture to catch when it is dragged.
-            RoundRect(p, tx - (CollarWidth * 0.5f), cy - (CollarHeight * 0.5f), CollarWidth, CollarHeight, CollarWidth * 0.5f, ThumbRing);
-            RoundRect(p, tx - (GripWidth * 0.5f), cy - (GripHeight * 0.5f), GripWidth, GripHeight, GripWidth * 0.5f,
-                Model.Dragging ? ThumbActive : ThumbColor);
-
-            p.lineWidth = 1f;
-            p.strokeColor = TrackColor;
-            p.BeginPath();
-            p.MoveTo(new Vector2(tx, cy - 3f));
-            p.LineTo(new Vector2(tx, cy + 3f));
-            p.Stroke();
+            // Курсор: тёмная подложка и светлый штрих.
+            FillRect(p, tx - 4f, cy - 9f, 8f, 18f, ThumbRing);
+            FillRect(p, tx - 1.5f, cy - 8f, 3f, 16f, Model.Dragging ? ThumbActive : ThumbColor);
         }
 
-        private static void RoundRect(Painter2D p, float x, float y, float w, float h, float r, Color color)
+        private static void FillRect(Painter2D p, float x, float y, float w, float h, Color color)
         {
-            float right = x + w;
-            float bottom = y + h;
             p.fillColor = color;
             p.BeginPath();
-            p.MoveTo(new Vector2(x + r, y));
-            p.LineTo(new Vector2(right - r, y));
-            p.Arc(new Vector2(right - r, y + r), r, Angle.Degrees(270f), Angle.Degrees(360f));
-            p.LineTo(new Vector2(right, bottom - r));
-            p.Arc(new Vector2(right - r, bottom - r), r, Angle.Degrees(0f), Angle.Degrees(90f));
-            p.LineTo(new Vector2(x + r, bottom));
-            p.Arc(new Vector2(x + r, bottom - r), r, Angle.Degrees(90f), Angle.Degrees(180f));
-            p.LineTo(new Vector2(x, y + r));
-            p.Arc(new Vector2(x + r, y + r), r, Angle.Degrees(180f), Angle.Degrees(270f));
+            p.MoveTo(new Vector2(x, y));
+            p.LineTo(new Vector2(x + w, y));
+            p.LineTo(new Vector2(x + w, y + h));
+            p.LineTo(new Vector2(x, y + h));
             p.ClosePath();
             p.Fill();
         }

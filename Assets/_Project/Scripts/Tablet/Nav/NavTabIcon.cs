@@ -67,8 +67,8 @@ namespace Galilego.Tablet
             p.strokeColor = tint;
             p.fillColor = tint;
             p.lineWidth = 1.5f * s;
-            p.lineCap = LineCap.Round;
-            p.lineJoin = LineJoin.Round;
+            p.lineCap = LineCap.Butt;
+            p.lineJoin = LineJoin.Miter;
 
             switch (glyph)
             {

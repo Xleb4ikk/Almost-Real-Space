@@ -1001,6 +1001,8 @@ namespace Galilego.Tablet
                 BindWindow(def);
             }
 
+            NavConsoleSkin.Apply(root);
+
             Button plannerTab;
             if (tabButtons.TryGetValue(NavTab.Planner, out plannerTab) && plannerTab != null)
             {
