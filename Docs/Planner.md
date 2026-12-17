@@ -18,10 +18,11 @@ plan as ordinary, editable maneuvers.
   as the start except the target, **including the start body** and repeated bodies;
 * **«Лучший порядок обхода»** (on by default) tries every unique permutation of the
   selected bodies (`≤ 4! = 24`) and keeps the cheapest routes; off uses the row order;
-* **«Ограничить время»** (off by default) enables the `Макс. время` field, days. Off:
-  the search minimises total ΔV with no flight-time limit. On: only routes with
-  `arrival − departure ≤ MaxFlightDays` are accepted. The same control is not shown in
-  direct-transfer mode (transfer search stays automatic, as before).
+* **«Ограничить время»** (off by default) lives in the route card under «Лучший порядок
+  обхода» and enables the `сут` field, days. Off: the search minimises total ΔV with no
+  flight-time limit. On: only routes with `arrival − departure ≤ MaxFlightDays` are
+  accepted. The same control is not shown in direct-transfer mode (transfer search stays
+  automatic, as before).
 
 The results table shows `№ / Отлёт / Прилёт / Через / ΔV, м/с` (the intermediate bodies
 in the route order), the summary lists the full sequence and, for every flyby, the date,
@@ -106,8 +107,9 @@ home-planet flyby failed leg-2 shooting and fell back to a valid patched plan wi
   current radius, second burn at the opposite apsis); `OrbitPrep.MatchesEllipse`
   skips preparation when the ship is already on that ellipse.
 * **Search limits removed** from the UI: `SearchSpanDays` / `MaxFlightDays`
-  fields are gone and the search always uses automatic windows. Only the
-  «Найти окна» command stays above the map.
+  fields are gone and the search always uses automatic windows. The «Найти окна»
+  command sits in the pinned command bar («Найти окна → Построить план → В план»,
+  «Убрать»), not above the map.
 * **Dropdown popups** in the console skin use explicit label colours (the old
   `color: inherit` rendered labels transparent), compact rows and no horizontal
   scrollbar; this fixes the broken «Куда» / «Через» / frame selectors.

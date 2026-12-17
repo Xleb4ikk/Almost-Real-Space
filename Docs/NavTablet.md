@@ -59,21 +59,31 @@ screen (437 tall at 16:9) — and is meant to be maximized for a long session.
 
 ### The planner window
 
-Three zones side by side, each scrolling on its own, with the actions pinned below them
-(a window narrower than ~760 UI stacks the zones into one column instead):
+Three zones side by side, each scrolling on its own, with one command bar pinned below
+them (a window narrower than ~760 UI stacks the zones into one column instead):
 
 ```
-┌ settings 188 ──┬ map (flex) ─────────────────────┬ result 232 ─────┐
-│ mode           │ [time limit]          Find      │ found windows   │
-│ route          │ ΔV map / route list              │ found routes   │
-│ departure      │   colour = cost, bright = cheap  │ selected window │
-│ arrival        │   numbered windows, crosshair    │  hero ΔV, budget│
-│                │   hover readout, legend          │  details, flags │
+┌ settings 188 ──┬ map / routes (flex) ─────────────┬ result 232 ─────┐
+│ mode           │                                  │ found windows   │
+│ route (+order, │ ΔV map / route list              │ found routes    │
+│  time limit)   │   colour = cost, bright = cheap  │ selected window │
+│ departure      │   numbered windows, crosshair    │  hero ΔV, budget│
+│ arrival        │   hover readout, legend          │  details, flags │
 │                │                                  │ maneuver plan   │
 ├────────────────┴──────────────────────────────────┴─────────────────┤
-│ status                         [ Build plan ] [ Add to plan ] [ Remove ] │
+│ status        [ Find routes ] → [ Build plan ] → [ Add to plan ]  [ Remove ] │
 └──────────────────────────────────────────────────────────────────────┘
 ```
+
+**One workflow chain.** «Найти маршруты» («Найти окна» in transfer mode) and «Построить
+план» are two steps of the same procedure, so they sit next to each other in the pinned
+command bar in workflow order: search (Lambert / grid candidates) → build plan (n-body
+refinement of the selected candidate) → add to plan (commit the impulses), with «Убрать»
+set apart on the right. Exactly one key carries the primary highlight — the next step:
+search while there is no candidate selected (or after any setting invalidated the list),
+then build, then commit. While a draft is being refined the build key becomes «Отменить
+расчёт». A candidate row is only an estimate: a dim hint under the list and the plan
+section both point at «Построить план» until a draft exists.
 
 **Gravity-assist routes.** In «Грав. манёвр» the single «Через» dropdown is replaced by
 the ordered route chain: read-only **«Старт: текущая позиция · <тело>»** (the ship's actual
@@ -83,10 +93,10 @@ bottom. Every flyby is a dropdown of any body with the same parent except the ta
 (including the start body; repeats allowed; up to 4) with a **«−»** key next to it that
 removes that stop; arrows always show the current order. The switch «Лучший порядок
 обхода» (default on — the engine tries all unique orders of the selected bodies) sits
-below the chain. The search
-bar shows the switch **«Ограничить время»** and the `сут` field only in this mode: off
-(default) finds the cheapest ΔV path ignoring flight time; on restricts the result to
-`arrival − departure ≤ max days`. The mode search button reads «Найти маршруты», the
+below the chain, and right under it the route card shows the switch **«Ограничить
+время»** with its `сут` field (only in this mode): off (default) finds the cheapest ΔV
+path ignoring flight time; on restricts the result to
+`arrival − departure ≤ max days`. The command-bar search key reads «Найти маршруты», the
 centre list is titled «Найденные маршруты» with columns `№ / Отлёт / Прилёт / Через /
 ΔV, м/с`, the right column is «Выбранный маршрут» and lists every flyby (date, altitude,
 turn needed/available, v∞ in/out, periapsis impulse, pass side) plus the flight time
@@ -412,6 +422,7 @@ $u = "C:\Users\xleb4ikk\AppData\Local\Unity\bin\unity.exe"
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlan
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootFrames
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlanner
+& $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlannerFlybyEmpty
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlannerFound
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlannerMax
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlannerPlan

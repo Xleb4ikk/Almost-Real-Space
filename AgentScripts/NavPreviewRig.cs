@@ -416,6 +416,38 @@ namespace Galilego.AgentScripts
             return saved + " | found=" + planner.WindowCount + " status='" + planner.Status + "'";
         }
 
+        /// <summary>Gravity-assist mode before any search: search is the one primary key, build is disabled.</summary>
+        public static async Task<string> ShootPlannerFlybyEmpty()
+        {
+            if (!Resolve() || planner == null || plannerWorld == null) { return "rig not built"; }
+            view.CloseAllTabs();
+            view.ShowTab(NavTab.Planner);
+            view.SetMaximized(NavTab.Planner, true);
+
+            int from = plannerWorld.ParentOf(plannerWorld.ShipBody()) >= 0 ? plannerWorld.ShipBody() : -1;
+            int parent = from >= 0 ? plannerWorld.ParentOf(from) : -1;
+            int target = -1, aeon = -1;
+            for (int i = 0; i < plannerWorld.BodyCount; i++)
+            {
+                if (plannerWorld.ParentOf(i) != parent) { continue; }
+                string n = plannerWorld.BodyName(i) ?? string.Empty;
+                if (n.IndexOf("Metus", System.StringComparison.OrdinalIgnoreCase) >= 0) { target = i; }
+                if (n.IndexOf("Aeolus", System.StringComparison.OrdinalIgnoreCase) >= 0) { aeon = i; }
+            }
+            if (target < 0) { return "no target body"; }
+
+            planner.Settings.Mode = PlannerMode.Flyby;
+            planner.Settings.To = target;
+            planner.Settings.OptimizeOrder = true;
+            planner.Settings.LimitFlightTime = false;
+            planner.Settings.Vias.Clear();
+            if (aeon >= 0) { planner.Settings.Vias.Add(aeon); }
+            planner.Clear("Тело пролёта изменено: найдите маршруты заново.");
+            view.Tick(0.25f, 0d);
+            await Task.Delay(350);
+            return SaveTarget("AgentScripts/out/nav-planner-flyby-empty.png");
+        }
+
         public static Task<string> ShootPlannerFlyby() { return ShootPlannerFlybyResult(true, new[] { -1 }, false, 0d, "AgentScripts/out/nav-planner-flyby.png"); }
 
         public static Task<string> ShootPlannerFlybyNormal() { return ShootPlannerFlybyResult(false, new[] { -1 }, false, 0d, "AgentScripts/out/nav-planner-flyby-normal.png"); }

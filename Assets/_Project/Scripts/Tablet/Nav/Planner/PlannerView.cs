@@ -14,7 +14,8 @@ namespace Galilego.Tablet
     ///   parameters (route, departure orbit, arrival)  |  the ΔV map of departure date x flight time  |  the result
     ///   (found windows, the selected window with its ΔV budget, the built plan).
     /// The map is the centre of the window: it fills all the free room, has date / flight-time axes, a colour legend,
-    /// numbered window markers, and a live readout under the pointer. The commands are pinned under the three zones.
+    /// numbered window markers, and a live readout under the pointer. One command bar is pinned under the three zones:
+    /// «Найти маршруты → Построить план → В план» (plus «Убрать»), with the search options (time limit) in the route card.
     /// When the window is narrower than ~790 px (or on a small tablet) the same sections stack into one scrolling
     /// column. The view only mirrors <see cref="PlannerController"/> state and sends it commands; all physics runs in
     /// the controller.
@@ -41,7 +42,7 @@ namespace Galilego.Tablet
         // layout
         private VisualElement body, colParams, colMain, colResult;
         private ScrollView paramsScroll, resultScroll, stackScroll;
-        private VisualElement secMode, secRoute, secOrbit, secArrival, secSearch, secPlot, secWindows, secSummary, secPlan;
+        private VisualElement secMode, secRoute, secOrbit, secArrival, secPlot, secWindows, secSummary, secPlan;
         private bool wide = true;
         private bool arrangedWide, arrangedFlyby, arranged;
 
@@ -326,7 +327,6 @@ namespace Galilego.Tablet
                 left.Add(secOrbit);
                 left.Add(secArrival);
 
-                colMain.Add(secSearch);
                 colMain.Add(secPlot);
 
                 // A gravity assist has no map: its route list takes the centre, the result keeps the details.
@@ -343,7 +343,6 @@ namespace Galilego.Tablet
                 all.Add(secRoute);
                 all.Add(secOrbit);
                 all.Add(secArrival);
-                all.Add(secSearch);
                 all.Add(secPlot);
                 all.Add(secWindows);
                 all.Add(secSummary);
@@ -442,6 +441,54 @@ namespace Galilego.Tablet
             rowOrder.Add(orderToggle);
             secRoute.Add(rowOrder);
 
+            // Лимит полного времени перелёта — настройка маршрута, рядом с порядком обхода (только для грав. манёвра).
+            // По умолчанию выключен: поиск идёт по минимальному ΔV без учёта времени.
+            rowTimeLimit = new VisualElement();
+            rowTimeLimit.AddToClassList("planner-limit");
+            var limitToggle = new VisualElement();
+            limitToggle.AddToClassList("planner-limit-toggle");
+            swTimeLimit = new VisualElement();
+            swTimeLimit.AddToClassList("sw");
+            var limitKnob = new VisualElement();
+            limitKnob.AddToClassList("sw-knob");
+            swTimeLimit.Add(limitKnob);
+            limitToggle.Add(swTimeLimit);
+            var limitLabel = new Label("Ограничить время");
+            limitLabel.AddToClassList("planner-stay-label");
+            limitLabel.pickingMode = PickingMode.Ignore;
+            limitToggle.Add(limitLabel);
+            limitToggle.AddManipulator(new Clickable(() =>
+            {
+                ctl.Settings.LimitFlightTime = !ctl.Settings.LimitFlightTime;
+                if (ctl.Settings.LimitFlightTime && !(ctl.Settings.MaxFlightDays > 0d))
+                {
+                    ctl.Settings.MaxFlightDays = 365d;
+                    fTimeLimit.SetValueWithoutNotify("365");
+                }
+
+                ctl.Clear(ctl.Settings.LimitFlightTime
+                    ? "Лимит времени включён: найдите маршруты заново."
+                    : "Лимит времени снят: найдите маршруты заново.");
+                Touch();
+            }));
+            AttachCheckTip(limitToggle, TimeLimitTip);
+            rowTimeLimit.Add(limitToggle);
+            fTimeLimit = Field(ctl.Settings.MaxFlightDays, v =>
+            {
+                double nv = Math.Max(0d, v);
+                if (Math.Abs(nv - ctl.Settings.MaxFlightDays) < 1e-9d) { return; }
+                ctl.Settings.MaxFlightDays = nv;
+                if (ctl.Settings.Mode == PlannerMode.Flyby) { ctl.Clear("Лимит времени изменён: найдите маршруты заново."); }
+            }, () => Touch());
+            fTimeLimit.AddToClassList("planner-field--time");
+            fTimeLimit.tooltip = "Максимальное полное время перелёта, сут (от отлёта до прилёта).";
+            rowTimeLimit.Add(fTimeLimit);
+            lTimeUnit = new Label("сут");
+            lTimeUnit.AddToClassList("planner-unit");
+            lTimeUnit.pickingMode = PickingMode.Ignore;
+            rowTimeLimit.Add(lTimeUnit);
+            secRoute.Add(rowTimeLimit);
+
             // ---- departure orbit
             secOrbit = Section();
             secOrbit.AddToClassList("planner-sec--div");
@@ -508,79 +555,10 @@ namespace Galilego.Tablet
             AttachCheckTip(rowStay, StayAtBodyTip);
             secArrival.Add(rowStay);
 
-            BuildSearchBar();
             BuildPlot();
             BuildWindowsTable();
             BuildSummary();
             BuildPlanSection();
-        }
-
-        /// <summary>The search command sits right above the map it produces; the limits are chosen automatically.</summary>
-        private void BuildSearchBar()
-        {
-            secSearch = Section();
-            secSearch.AddToClassList("planner-sec--bar");
-            var bar = new VisualElement();
-            bar.AddToClassList("planner-toolbar");
-
-            // Лимит полного времени перелёта — только для гравитационных маршрутов.
-            // По умолчанию выключен: поиск идёт по минимальному ΔV без учёта времени.
-            rowTimeLimit = new VisualElement();
-            rowTimeLimit.AddToClassList("planner-limit");
-            var limitToggle = new VisualElement();
-            limitToggle.AddToClassList("planner-limit-toggle");
-            swTimeLimit = new VisualElement();
-            swTimeLimit.AddToClassList("sw");
-            var limitKnob = new VisualElement();
-            limitKnob.AddToClassList("sw-knob");
-            swTimeLimit.Add(limitKnob);
-            limitToggle.Add(swTimeLimit);
-            var limitLabel = new Label("Ограничить время");
-            limitLabel.AddToClassList("planner-stay-label");
-            limitLabel.pickingMode = PickingMode.Ignore;
-            limitToggle.Add(limitLabel);
-            limitToggle.AddManipulator(new Clickable(() =>
-            {
-                ctl.Settings.LimitFlightTime = !ctl.Settings.LimitFlightTime;
-                if (ctl.Settings.LimitFlightTime && !(ctl.Settings.MaxFlightDays > 0d))
-                {
-                    ctl.Settings.MaxFlightDays = 365d;
-                    fTimeLimit.SetValueWithoutNotify("365");
-                }
-
-                ctl.Clear(ctl.Settings.LimitFlightTime
-                    ? "Лимит времени включён: найдите маршруты заново."
-                    : "Лимит времени снят: найдите маршруты заново.");
-                Touch();
-            }));
-            AttachCheckTip(limitToggle, TimeLimitTip);
-            rowTimeLimit.Add(limitToggle);
-            fTimeLimit = Field(ctl.Settings.MaxFlightDays, v =>
-            {
-                double nv = Math.Max(0d, v);
-                if (Math.Abs(nv - ctl.Settings.MaxFlightDays) < 1e-9d) { return; }
-                ctl.Settings.MaxFlightDays = nv;
-                if (ctl.Settings.Mode == PlannerMode.Flyby) { ctl.Clear("Лимит времени изменён: найдите маршруты заново."); }
-            }, () => Touch());
-            fTimeLimit.AddToClassList("planner-field--time");
-            fTimeLimit.tooltip = "Максимальное полное время перелёта, сут (от отлёта до прилёта).";
-            rowTimeLimit.Add(fTimeLimit);
-            lTimeUnit = new Label("сут");
-            lTimeUnit.AddToClassList("planner-unit");
-            lTimeUnit.pickingMode = PickingMode.Ignore;
-            rowTimeLimit.Add(lTimeUnit);
-            bar.Add(rowTimeLimit);
-
-            var spacer = new VisualElement();
-            spacer.AddToClassList("planner-spacer");
-            bar.Add(spacer);
-
-            bSearch = Btn("Найти окна", SearchNow);
-            bSearch.tooltip = "Перебрать даты отлёта и времена полёта (около секунды)";
-            bSearch.AddToClassList("btn-primary");
-            bSearch.AddToClassList("planner-find");
-            bar.Add(bSearch);
-            secSearch.Add(bar);
         }
 
         /// <summary>
@@ -838,8 +816,9 @@ namespace Galilego.Tablet
         }
 
         /// <summary>
-        /// Pinned under the three zones: what the planner is doing right now, and the commands. The primary highlight follows
-        /// the workflow: "Построить план" first, "В план" once a plan is ready.
+        /// The one command bar pinned under the three zones: status on the left, then the workflow chain
+        /// «Найти маршруты → Построить план → В план» and the separate «Убрать». Exactly one key carries the primary
+        /// highlight — the next step: search while there is nothing to build, then build, then commit.
         /// </summary>
         private void BuildFooter(VisualElement host)
         {
@@ -852,6 +831,9 @@ namespace Galilego.Tablet
 
             var row = new VisualElement();
             row.AddToClassList("planner-footer-row");
+            bSearch = Btn("Найти окна", SearchNow);
+            bSearch.AddToClassList("planner-find");
+            bSearch.tooltip = "Перебрать даты отлёта и времена полёта (около секунды)";
             bDraft = Btn("Построить план", DraftAction);
             bDraft.AddToClassList("planner-main");
             bDraft.tooltip = "Уточнить выбранное окно в n-телесной физике";
@@ -861,11 +843,22 @@ namespace Galilego.Tablet
             bRemove = Btn("Убрать", RemoveAction);
             bRemove.AddToClassList("planner-remove");
             bRemove.tooltip = "Убрать манёвры планировщика из плана";
+            row.Add(bSearch);
+            row.Add(FlowArrow());
             row.Add(bDraft);
+            row.Add(FlowArrow());
             row.Add(bCommit);
             row.Add(bRemove);
             footer.Add(row);
             host.Add(footer);
+        }
+
+        private static Label FlowArrow()
+        {
+            var arrow = new Label("→");
+            arrow.AddToClassList("planner-flow-arrow");
+            arrow.pickingMode = PickingMode.Ignore;
+            return arrow;
         }
 
         // ------------------------------------------------------------------------------------------------ commands
@@ -969,7 +962,7 @@ namespace Galilego.Tablet
         {
             if (ctl.Busy) { return; }
             bSearch.SetEnabled(false);
-            lStatus.text = "Поиск маршрутов…";
+            lStatus.text = ctl.Settings.Mode == PlannerMode.Flyby ? "Поиск маршрутов…" : "Поиск окон…";
             lStatus.style.display = DisplayStyle.Flex;
             // One frame of repaint before the synchronous Lambert grid, so the
             // button visibly changes state instead of the tablet freezing silently.
@@ -1072,6 +1065,9 @@ namespace Galilego.Tablet
             bSearch.tooltip = flyby
                 ? "Перебрать даты отлёта и пролётов (маршрут по выбранным телам)"
                 : "Перебрать даты отлёта и времена полёта (около секунды)";
+            bDraft.tooltip = flyby
+                ? "Рассчитать выбранный маршрут в n-телесной физике: даты, импульсы и точки прицеливания"
+                : "Рассчитать выбранное окно в n-телесной физике: даты, импульсы и точки прицеливания";
             lWinTitle.text = flyby ? "Найденные маршруты" : "Найденные окна";
             lSummaryTitle.text = flyby ? "Выбранный маршрут" : "Выбранное окно";
 
@@ -1101,10 +1097,13 @@ namespace Galilego.Tablet
 
             bSearch.SetEnabled(!ctl.Busy);
             bDraft.text = ctl.Busy ? "Отменить расчёт" : "Построить план";
-            bDraft.SetEnabled(ctl.Busy || ctl.Selected >= 0);
+            bool canBuild = ctl.Selected >= 0 && ctl.Selected < ctl.WindowCount;
+            bDraft.SetEnabled(ctl.Busy || canBuild);
             bool ready = ctl.CanCommit;
             bDraft.EnableInClassList("btn-danger", ctl.Busy);
-            bDraft.EnableInClassList("btn-primary", !ctl.Busy && !ready);
+            bDraft.EnableInClassList("btn-primary", !ctl.Busy && canBuild && !ready);
+            // Ровно одна клавиша — следующий шаг: поиск, пока строить нечего; сборка; перенос в план.
+            bSearch.EnableInClassList("btn-primary", !ctl.Busy && !canBuild);
             bCommit.SetEnabled(ready);
             bCommit.EnableInClassList("btn-primary", ready);
             bRemove.SetEnabled(HasPlannerManeuvers());
@@ -1401,6 +1400,12 @@ namespace Galilego.Tablet
 
                 winHost.Add(row);
             }
+
+            // The row is only a candidate: the next step is the n-body plan for it.
+            var next = new Label("Выберите " + (flyby ? "маршрут" : "окно")
+                + " и нажмите «Построить план» — появится точный план импульсов.");
+            next.AddToClassList("planner-hint");
+            winHost.Add(next);
         }
 
         private static Label Cell(string text, string cls)
@@ -1420,7 +1425,7 @@ namespace Galilego.Tablet
             lHeatEmpty.style.display = has ? DisplayStyle.None : DisplayStyle.Flex;
             lHeatEmpty.text = ctl.Busy || g != null
                 ? "Нет данных"
-                : "Карты пока нет.\nВыберите маршрут слева и нажмите «Найти окна».";
+                : "Карты пока нет.\nВыберите цель и нажмите «Найти окна».";
             legendRow.style.display = has ? DisplayStyle.Flex : DisplayStyle.None;
             if (!has)
             {
@@ -1822,8 +1827,8 @@ namespace Galilego.Tablet
             {
                 lPlanEmpty.style.display = DisplayStyle.Flex;
                 lPlanEmpty.text = ctl.Settings.Mode == PlannerMode.Flyby
-                    ? "План ещё не построен. Выберите маршрут и нажмите «Построить план»."
-                    : "План ещё не построен. Выберите окно и нажмите «Построить план».";
+                    ? "План ещё не построен. Нажмите «Построить план» — рассчитаем импульсы для выбранного маршрута."
+                    : "План ещё не построен. Нажмите «Построить план» — рассчитаем импульсы для выбранного окна.";
                 planBody.style.display = DisplayStyle.None;
             }
             else

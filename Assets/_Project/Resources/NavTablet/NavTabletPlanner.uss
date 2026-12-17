@@ -72,10 +72,6 @@
     border-color: rgb(30, 37, 47);
 }
 
-.planner-sec--bar {
-    margin-bottom: 6px;
-}
-
 .planner-sec--plot {
     flex-grow: 1;
     flex-shrink: 1;
@@ -215,25 +211,26 @@
     margin-right: -3px;
 }
 
-/* ---------------------------------------------------------------- search bar over the map */
+/* ---------------------------------------------------------------- command bar */
 
-.planner-toolbar {
-    flex-direction: row;
-    align-items: center;
-    flex-wrap: wrap;
+/* the workflow steps in the footer are sequential: search → build → commit */
+.planner-flow-arrow {
+    align-self: center;
+    margin: 0 4px 0 0;
+    color: rgb(134, 146, 160);
+    font-size: 11px;
+    -unity-text-align: middle-center;
 }
 
-.planner-spacer {
-    flex-grow: 1;
-    flex-basis: 0;
-    min-width: 0;
+.planner-remove {
+    margin-left: 8px;
 }
 
-.planner-find {
-    min-width: 74px;
-    min-height: 22px;
-    margin-top: 1px;
-    margin-bottom: 1px;
+.planner-hint {
+    color: rgb(134, 146, 160);
+    white-space: normal;
+    margin-top: 7px;
+    font-size: 9.5px;
 }
 
 /* ---------------------------------------------------------------- the map */
@@ -790,6 +787,10 @@
     min-width: 118px;
 }
 
+.planner-footer-row > .planner-find {
+    min-width: 96px;
+}
+
 .planner--stack .planner-footer {
     flex-direction: column;
     align-items: stretch;
@@ -897,16 +898,20 @@
     display: flex;
 }
 
+/* time limit: a route option line (switch + label + days field) inside the route card */
 .planner-limit {
     flex-direction: row;
     align-items: center;
-    margin-right: 8px;
     min-height: 22px;
+    margin-top: 2px;
+    margin-bottom: 2px;
 }
 
 .planner-limit-toggle {
     flex-direction: row;
     align-items: center;
+    flex-shrink: 1;
+    min-width: 0;
     min-height: 20px;
     padding-right: 2px;
 }
@@ -918,14 +923,14 @@
 .planner-field--time {
     flex-grow: 0;
     flex-shrink: 0;
-    flex-basis: 48px;
-    width: 48px;
+    flex-basis: 44px;
+    width: 44px;
     min-width: 0;
-    margin-left: 6px;
+    margin-left: 5px;
 }
 
 .planner-unit {
-    margin-left: 4px;
+    margin-left: 3px;
     color: rgb(134, 146, 160);
     font-size: 9px;
 }

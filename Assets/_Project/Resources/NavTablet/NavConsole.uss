@@ -482,6 +482,7 @@
 .nav-console .planner-note,
 .nav-console .planner-empty,
 .nav-console .planner-heat-empty,
+.nav-console .planner-hint,
 .nav-console .planner-tick { color: var(--nc-dim); }
 
 .nav-console .planner-tag {
@@ -556,6 +557,7 @@
 /* ---------------------------------------------------------------- planner: multi-flyby route */
 
 .nav-console .planner-limit-toggle:hover .planner-stay-label { color: var(--nc-bright); }
+.nav-console .planner-flow-arrow { color: var(--nc-dim); }
 .nav-console .planner-minus { border-radius: 0; }
 .nav-console .planner-plus { border-radius: 0; }
 .nav-console .planner-route-start { color: var(--nc-bright); }
