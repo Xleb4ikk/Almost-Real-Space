@@ -64,8 +64,8 @@ Three zones side by side, each scrolling on its own, with the actions pinned bel
 
 ```
 ┌ settings 188 ──┬ map (flex) ─────────────────────┬ result 232 ─────┐
-│ mode           │ search span / flight limit  Find │ found windows   │
-│ route          │ ΔV map: date × flight time       │  № date days ΔV │
+│ mode           │ [time limit]          Find      │ found windows   │
+│ route          │ ΔV map / route list              │ found routes   │
 │ departure      │   colour = cost, bright = cheap  │ selected window │
 │ arrival        │   numbered windows, crosshair    │  hero ΔV, budget│
 │                │   hover readout, legend          │  details, flags │
@@ -74,6 +74,22 @@ Three zones side by side, each scrolling on its own, with the actions pinned bel
 │ status                         [ Build plan ] [ Add to plan ] [ Remove ] │
 └──────────────────────────────────────────────────────────────────────┘
 ```
+
+**Gravity-assist routes.** In «Грав. манёвр» the single «Через» dropdown is replaced by
+the route editor: «Старт: текущая позиция · <тело>» (the ship's actual state), «Куда» =
+destination, a «Пролёты» dropdown with a **«+»** key that appends the chosen body as a
+chip (any body of the same parent except the target, including the start body; up to 4;
+chips are buttons with «×» that remove the body), and the switch «Лучший порядок обхода»
+(default on — the engine tries all unique orders of the selected bodies). The search
+bar shows the switch **«Ограничить время»** and the `сут` field only in this mode: off
+(default) finds the cheapest ΔV path ignoring flight time; on restricts the result to
+`arrival − departure ≤ max days`. The mode search button reads «Найти маршруты», the
+centre list is titled «Найденные маршруты» with columns `№ / Отлёт / Прилёт / Через /
+ΔV, м/с`, the right column is «Выбранный маршрут» and lists every flyby (date, altitude,
+turn needed/available, v∞ in/out, periapsis impulse, pass side) plus the flight time
+(and the limit when enabled). The route window shows all intermediate bodies and each
+flyby node with its own periapsis altitude (`NavRouteModel.ViaBodies`,
+`PlanDraft.FlybyPeriapsisRadii`).
 
 What the design is based on (master–detail, as in mission-planning tools and the KSP
 community's porkchop-plot tools):
@@ -389,6 +405,10 @@ $u = "C:\Users\xleb4ikk\AppData\Local\Unity\bin\unity.exe"
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlannerFound
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlannerMax
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlannerPlan
+& $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlannerFlyby
+& $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlannerFlybyNormal
+& $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlannerFlybyLimit
+& $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlannerFlybyTwo
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootPlannerBottom
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.PrepareOrbit
 & $u cmd run_script --file AgentScripts/NavPreviewRig.cs --entry Galilego.AgentScripts.NavPreviewRig.ShootRouteEmpty

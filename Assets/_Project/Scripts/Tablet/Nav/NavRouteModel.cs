@@ -97,6 +97,8 @@ namespace Galilego.Tablet
         public string Warning = "";
 
         public int FromBody = -1, ViaBody = -1, ToBody = -1, ParentBody = -1;
+        /// <summary>Все промежуточные тела по порядку обхода (для многократного гравманёвра); ViaBody — первое из них.</summary>
+        public readonly List<int> ViaBodies = new List<int>();
         public double DepartTime, ArriveTime;
         public double FlightSeconds;
 
@@ -219,14 +221,25 @@ namespace Galilego.Tablet
             }
 
             bool flyby = settings.Mode == PlannerMode.Flyby;
-            if (flyby && (settings.Via < 0 || settings.Via >= world.BodyCount || settings.Via == settings.To || settings.Via == fromBody))
+            var vias = new List<int>();
+            if (flyby)
             {
-                return NavRouteModel.Empty("В планировщике не выбрано тело гравитационного манёвра.");
-            }
+                if (settings.Vias != null) { for (int i = 0; i < settings.Vias.Count; i++) { if (settings.Vias[i] >= 0) { vias.Add(settings.Vias[i]); } } }
+                if (vias.Count == 0 && settings.Via >= 0) { vias.Add(settings.Via); }
+                if (vias.Count == 0) { return NavRouteModel.Empty("В планировщике не выбрано тело гравитационного манёвра."); }
+                for (int i = 0; i < vias.Count; i++)
+                {
+                    int v = vias[i];
+                    if (v < 0 || v >= world.BodyCount || v == settings.To)
+                    {
+                        return NavRouteModel.Empty("В планировщике не выбрано тело гравитационного манёвра.");
+                    }
 
-            if (flyby && world.ParentOf(settings.Via) != parent)
-            {
-                return NavRouteModel.Empty("Тело гравитационного манёвра обращается вокруг другого тела.");
+                    if (world.ParentOf(v) != parent)
+                    {
+                        return NavRouteModel.Empty("Тело гравитационного манёвра обращается вокруг другого тела.");
+                    }
+                }
             }
 
             var impulses = new List<PlannedImpulse>();
@@ -259,11 +272,12 @@ namespace Galilego.Tablet
             {
                 Valid = true,
                 FromBody = fromBody, ToBody = settings.To,
-                ViaBody = flyby ? settings.Via : -1,
+                ViaBody = vias.Count > 0 ? vias[0] : -1,
                 ParentBody = parent,
                 DepartTime = depart, ArriveTime = arrive,
                 FlightSeconds = arrive - depart,
             };
+            if (vias.Count > 0) { model.ViaBodies.AddRange(vias); }
 
             if (draft.Preliminary)
             {
@@ -299,7 +313,18 @@ namespace Galilego.Tablet
         {
             AddBody(model, world, model.ParentBody, depart, arrive, true, false, false, false);
             AddBody(model, world, model.FromBody, depart, arrive, false, true, false, false);
-            if (model.ViaBody >= 0) { AddBody(model, world, model.ViaBody, depart, arrive, false, false, true, false); }
+            if (model.ViaBodies.Count > 0)
+            {
+                for (int i = 0; i < model.ViaBodies.Count; i++)
+                {
+                    AddBody(model, world, model.ViaBodies[i], depart, arrive, false, false, true, false);
+                }
+            }
+            else if (model.ViaBody >= 0)
+            {
+                AddBody(model, world, model.ViaBody, depart, arrive, false, false, true, false);
+            }
+
             AddBody(model, world, model.ToBody, depart, arrive, false, false, false, true);
         }
 
@@ -369,10 +394,10 @@ namespace Galilego.Tablet
             }
 
             double[] burns = BurnTimes(impulses, massKg, thrustN, ispS);
-            double flybyAltitude = double.NaN;
+            double flybyAltitudeLegacy = double.NaN;
             if (model.ViaBody >= 0 && draft.FlybyPeriapsisRadius > 0d)
             {
-                flybyAltitude = Math.Max(0d, draft.FlybyPeriapsisRadius - world.Radius(model.ViaBody));
+                flybyAltitudeLegacy = Math.Max(0d, draft.FlybyPeriapsisRadius - world.Radius(model.ViaBody));
             }
 
             // Start just after the departure impulse, and put the departure itself on the path so the
@@ -385,8 +410,9 @@ namespace Galilego.Tablet
                 model.Path.Add(new NavRouteSample(segStart, startRel, startVel));
             }
 
-            AddNode(model, world, departure, BurnFor(impulses, burns, departure), model.Nodes.Count + 1, flybyAltitude);
+            AddNode(model, world, departure, BurnFor(impulses, burns, departure), model.Nodes.Count + 1, double.NaN);
             double lastNodeTime = departure.Time;
+            int flybyOrdinal = 0;
 
             for (int i = 1; i < route.Count; i++)
             {
@@ -399,6 +425,21 @@ namespace Galilego.Tablet
                 }
 
                 AppendPathPoint(model, world, next.Time, next.WorldPos, next.WorldVel + next.DvWorld, true);
+                double flybyAltitude = double.NaN;
+                if (next.Role == ImpulseRole.FlybyBurn)
+                {
+                    if (draft.FlybyPeriapsisRadii != null && flybyOrdinal < draft.FlybyPeriapsisRadii.Length && draft.FlybyPeriapsisRadii[flybyOrdinal] > 0d)
+                    {
+                        flybyAltitude = Math.Max(0d, draft.FlybyPeriapsisRadii[flybyOrdinal] - world.Radius(next.FrameBody));
+                    }
+                    else if (double.IsFinite(flybyAltitudeLegacy))
+                    {
+                        flybyAltitude = flybyAltitudeLegacy;
+                    }
+
+                    flybyOrdinal++;
+                }
+
                 AddNode(model, world, next, BurnFor(impulses, burns, next), model.Nodes.Count + 1, flybyAltitude);
                 lastNodeTime = next.Time;
 

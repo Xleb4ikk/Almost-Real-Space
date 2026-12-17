@@ -807,3 +807,79 @@
     flex-basis: 0;
     min-width: 0;
 }
+
+/* ---------------------------------------------------------------- multi-flyby route controls */
+
+.planner-add-row {
+    margin-top: 2px;
+    margin-bottom: 2px;
+}
+
+.planner-via-list {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-top: 1px;
+    margin-bottom: 1px;
+}
+
+.planner-via {
+    min-height: 19px;
+    height: 19px;
+    padding: 0 6px;
+    margin: 0 3px 3px 0;
+    border-radius: 4px;
+    font-size: 9.5px;
+    -unity-text-align: middle-center;
+}
+
+.planner-plus {
+    width: 22px;
+    min-width: 22px;
+    height: 22px;
+    min-height: 22px;
+    padding: 0;
+    margin-left: 3px;
+    border-radius: 5px;
+    font-size: 14px;
+    -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
+    -unity-text-align: middle-center;
+}
+
+.planner-limit {
+    flex-direction: row;
+    align-items: center;
+    margin-right: 8px;
+    min-height: 22px;
+}
+
+.planner-limit-toggle {
+    flex-direction: row;
+    align-items: center;
+    min-height: 20px;
+    padding-right: 2px;
+}
+
+.planner-limit-toggle:hover .planner-stay-label {
+    color: rgb(236, 239, 243);
+}
+
+.planner-field--time {
+    flex-grow: 0;
+    flex-shrink: 0;
+    flex-basis: 48px;
+    width: 48px;
+    min-width: 0;
+    margin-left: 6px;
+}
+
+.planner-unit {
+    margin-left: 4px;
+    color: rgb(134, 146, 160);
+    font-size: 9px;
+}
+
+.pw-route {
+    color: rgb(165, 174, 185);
+}
+
+.planner-add-row > .planner-label { width: 58px; }

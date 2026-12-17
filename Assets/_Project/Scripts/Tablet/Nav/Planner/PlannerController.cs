@@ -11,7 +11,23 @@ namespace Galilego.Tablet
     public sealed class PlannerSettings
     {
         public PlannerMode Mode = PlannerMode.Transfer;
-        public int To = -1, Via = -1;                        // индексы тел; старт — тело, в сфере которого корабль
+        public int To = -1;                                  // цель; старт — тело, в сфере которого корабль
+        /// <summary>Промежуточные тела для пролётов: набор (при OptimizeOrder) или порядок обхода.</summary>
+        public readonly List<int> Vias = new List<int>();
+        /// <summary>Совместимость с одиночным «через»: первый элемент списка.</summary>
+        public int Via
+        {
+            get { return Vias.Count > 0 ? Vias[0] : -1; }
+            set
+            {
+                if (value < 0) { Vias.Clear(); }
+                else if (Vias.Count == 0) { Vias.Add(value); }
+                else { Vias[0] = value; }
+            }
+        }
+        public bool OptimizeOrder = true;                    // перебирать порядок обхода промежуточных тел
+        public bool LimitFlightTime = false;                 // по умолчанию время перелёта не ограничено
+        public double MaxFlightDays = 365d;                  // лимит полного времени, когда LimitFlightTime
         public bool UseCurrentOrbit = true;
         public double ParkAltitudeKm = 300d;                 // «Задать»: высота перицентра орбиты отлёта
         public double ParkApoapsisKm = 300d;                 // «Задать»: высота апоцентра орбиты отлёта
@@ -41,18 +57,17 @@ namespace Galilego.Tablet
         public int FromBody { get; private set; } = -1;
         public PorkchopGrid Grid { get; private set; }
         public readonly List<TransferSolution> Windows = new List<TransferSolution>();
-        public readonly List<FlybySolution> FlybyWindows = new List<FlybySolution>();
+        public readonly List<RouteSolution> Routes = new List<RouteSolution>();
         public int Selected = -1;
         public PlanDraft Draft { get; private set; }
         public TransferSpec TransferSpec { get; private set; }
-        public FlybySpec FlybySpec { get; private set; }
         public int PlannerId = 1;
 
-        private TransferRequest tRq; private FlybyRequest fRq;
+        private TransferRequest tRq; private RouteRequest rRq;
         private IEnumerator<ShootingCorrector.Shot> routine;
         private readonly List<int> order = new List<int>();
 
-        public int WindowCount { get { return Settings.Mode == PlannerMode.Transfer ? Windows.Count : FlybyWindows.Count; } }
+        public int WindowCount { get { return Settings.Mode == PlannerMode.Transfer ? Windows.Count : Routes.Count; } }
 
         public void Select(int i)
         {
@@ -65,21 +80,24 @@ namespace Galilego.Tablet
         public void Clear(string status = "Окна не рассчитаны.")
         {
             Cancel();
-            Windows.Clear(); FlybyWindows.Clear(); Grid = null; Draft = null;
-            TransferSpec = null; FlybySpec = null; Selected = -1;
+            Windows.Clear(); Routes.Clear(); Grid = null; Draft = null;
+            TransferSpec = null; Selected = -1;
             Status = status;
             Version++; WindowsVersion++;
         }
 
         /// <summary>Сколько отлёту/прилёту до окна i (секунды от «сейчас»).</summary>
-        public double DepartIn(int i) { return (Settings.Mode == PlannerMode.Transfer ? Windows[i].T0 : FlybyWindows[i].T0) - World.UniverseNow; }
+        public double DepartIn(int i)
+        {
+            return (Settings.Mode == PlannerMode.Transfer ? Windows[i].T0 : Routes[i].Times[0]) - World.UniverseNow;
+        }
 
         // -------------------------------------------------------------------------------------------- поиск окон
 
         public bool Search()
         {
             Cancel();
-            Windows.Clear(); FlybyWindows.Clear(); Grid = null; Draft = null; Selected = -1; Version++; WindowsVersion++;
+            Windows.Clear(); Routes.Clear(); Grid = null; Draft = null; Selected = -1; Version++; WindowsVersion++;
             if (World == null) { Status = "Нет мира."; return false; }
             if (World is IPlannerShipState shipState && !shipState.ShipIsFreeFlying)
             {
@@ -120,6 +138,7 @@ namespace Galilego.Tablet
             CaptureKind capture = Settings.StayAtBody ? CaptureKind.Elliptic : CaptureKind.None;
             double captureE = Settings.StayAtBody ? MinCaptureEccentricity(Settings.To, arrKm) : 0d;
 
+            string branchStatus;
             if (Settings.Mode == PlannerMode.Transfer)
             {
                 tRq = new TransferRequest
@@ -134,22 +153,33 @@ namespace Galilego.Tablet
                 if (tofMax <= tofMin) { tofMax = tofMin; }
                 Windows.AddRange(PlannerEngine.FindWindows(spec, start, span, tofMin, tofMax, 120, out PorkchopGrid grid));
                 Grid = grid;
+                branchStatus = WindowCount > 0 ? "Найдено окон: " + WindowCount : "Окон нет: измените цель или режим.";
             }
             else
             {
-                if (Settings.Via < 0 || Settings.Via >= World.BodyCount) { Status = "Выберите тело гравитационного манёвра."; return false; }
-                fRq = new FlybyRequest
+                if (Settings.Vias.Count == 0) { Status = "Добавьте промежуточное тело кнопкой «+»."; return false; }
+                if (Settings.Vias.Count > 4) { Status = "Слишком много промежуточных тел (до 4)."; return false; }
+                if (Settings.LimitFlightTime && !(Settings.MaxFlightDays > 0d)) { Status = "Задайте максимальное время полёта в сутках."; return false; }
+                rRq = new RouteRequest
                 {
-                    From = FromBody, Via = Settings.Via, To = Settings.To, Capture = capture,
-                    ArrivalAltitudeM = arrKm * 1e3, CaptureEccentricity = captureE,
+                    From = FromBody, To = Settings.To, Via = Settings.Vias.ToArray(), OptimizeOrder = Settings.OptimizeOrder,
+                    Capture = capture, ArrivalAltitudeM = arrKm * 1e3, CaptureEccentricity = captureE,
+                    MaxFlightDays = Settings.LimitFlightTime ? Settings.MaxFlightDays : 0d,
                 };
-                if (!FlybyPlanner.TryBuildSpec(World, fRq, now, shipRadius, out FlybySpec fs, out string why)) { Status = why; return false; }
-                FlybySpec = fs;
-                FlybyPlanner.DefaultWindows(World, fRq, now, out double a0, out double a1, out double b0, out double b1, out double c0, out double c1);
-                FlybyWindows.AddRange(FlybyPlanner.FindWindows(fs, a0, a1, b0, b1, c0, c1));
+                Routes.AddRange(MultiFlybyPlanner.FindRoutes(World, rRq, now, shipRadius, out string routeWhy));
+                if (Routes.Count == 0)
+                {
+                    Status = altNote + routeWhy;
+                    Version++;
+                    WindowsVersion++;
+                    return false;
+                }
+
+                branchStatus = "Найдено маршрутов: " + Routes.Count
+                    + (Settings.LimitFlightTime ? " · лимит " + Settings.MaxFlightDays.ToString("0.##") + " сут" : " · без лимита времени");
             }
 
-            Status = altNote + (WindowCount > 0 ? "Найдено окон: " + WindowCount : "Окон нет: измените цель или режим.");
+            Status = altNote + branchStatus;
             if (WindowCount > 0) { Selected = 0; }
             Version++;
             return WindowCount > 0;
@@ -178,9 +208,18 @@ namespace Galilego.Tablet
             if (Selected < 0 || Selected >= WindowCount) { Status = "Сначала выберите окно."; return false; }
             Draft = new PlanDraft();
             Shots = 0;
-            IEnumerable<ShootingCorrector.Shot> co = Settings.Mode == PlannerMode.Transfer
-                ? PlannerEngine.MakeTransferDraftCo(World, tRq, TransferSpec, Windows[Selected], Propagator, Draft)
-                : FlybyPlanner.MakeDraftCo(World, fRq, FlybySpec, FlybyWindows[Selected], Propagator, Draft);
+            IEnumerable<ShootingCorrector.Shot> co;
+            if (Settings.Mode == PlannerMode.Transfer)
+            {
+                co = PlannerEngine.MakeTransferDraftCo(World, tRq, TransferSpec, Windows[Selected], Propagator, Draft);
+            }
+            else
+            {
+                if (rRq == null) { Status = "Найдите маршруты заново."; Draft = null; return false; }
+                RouteSolution sel = Routes[Selected];
+                co = MultiFlybyPlanner.MakeDraftCo(World, rRq, sel.Spec, sel, Propagator, Draft);
+            }
+
             routine = co.GetEnumerator();
             Busy = true;
             Status = "Уточнение в n-теле…";

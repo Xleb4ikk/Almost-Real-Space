@@ -552,3 +552,11 @@
 .nav-console .route-card-num {
     border-radius: 0;
 }
+
+/* ---------------------------------------------------------------- planner: multi-flyby route */
+
+.nav-console .planner-limit-toggle:hover .planner-stay-label { color: var(--nc-bright); }
+.nav-console .planner-via { border-radius: 0; }
+.nav-console .planner-plus { border-radius: 0; }
+.nav-console .planner-field--time { background-color: var(--nc-bg); border-color: var(--nc-line); }
+.nav-console .planner-field--time:disabled { color: var(--nc-dim); background-color: var(--nc-panel); border-color: var(--nc-line); opacity: 0.55; }

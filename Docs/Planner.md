@@ -4,6 +4,89 @@ The tablet's **ПЛАНИРОВЩИК** window finds interplanetary windows, ref
 with the game's own n-body physics, and writes the impulses into the maneuver
 plan as ordinary, editable maneuvers.
 
+## Multi-flyby routes and the time limit (2026-12-17)
+
+`PlannerMode.Flyby` is now a **multi-flyby route** search instead of one «Через» body:
+
+* the **start** is the player's current position (the ship's state around the body it is
+  in — unchanged from v1);
+* **«Куда»** is the destination planet;
+* intermediate bodies are added with the **«+»** button next to the «Пролёты» dropdown
+  and removed by clicking their chip. The dropdown offers any body with the same parent
+  as the start except the target, **including the start body** (a later return flyby of
+  the home planet); no duplicates, at most 4 intermediate bodies;
+* **«Лучший порядок обхода»** (on by default) tries every unique permutation of the
+  selected bodies (`≤ 4! = 24`) and keeps the cheapest routes; off uses the order in
+  which the bodies were added;
+* **«Ограничить время»** (off by default) enables the `Макс. время` field, days. Off:
+  the search minimises total ΔV with no flight-time limit. On: only routes with
+  `arrival − departure ≤ MaxFlightDays` are accepted. The same control is not shown in
+  direct-transfer mode (transfer search stays automatic, as before).
+
+The results table shows `№ / Отлёт / Прилёт / Через / ΔV, м/с` (the intermediate bodies
+in the route order), the summary lists the full sequence and, for every flyby, the date,
+altitude, turn angle (needed / available), v∞ in/out, periapsis impulse and pass side.
+The route window (`NavRouteBuilder`) draws every intermediate body and every flyby node
+with its own periapsis altitude.
+
+### Engine (`MultiFlybySearch.cs`, pure C#)
+
+* `RouteSpec` — stop sequence `[start, via…, target]`, `BodyTrack`s relative to the
+  common parent, `MuVia` / `ViaMinPeriapsis` / `ViaSoiRadius` / `ViaRadius` per stop,
+  departure/capture settings, `MinLegS` (1 day) and `MaxFlightS` (0 = unlimited).
+* `RouteSearch.Evaluate` — patched conic: prograde Lambert between consecutive stops
+  (`LambertPrograde` + `MinCentralRadius` check), `FlybyGeometry.Evaluate` at every
+  intermediate stop (periapsis impulse + deficit), `EscapeDvCircular` departure from the
+  ship's radius, capture by `CaptureKind`. `Total = dep + Σ(powered + deficit) + arr`;
+  `Feasible` tolerates deficits up to the 2 m/s `FlybyPlanner` wall value.
+* `RouteSearch.DefaultWindows` — departure span `1.5 × max synodic period` between the
+  start and any other stop body; every leg `0.35…2.0 × Hohmann`. With a time limit the
+  lower per-leg fraction adapts (`≤ 0.35`, down to `0.005`) so even a short limit keeps a
+  non-empty grid, and every stop window is capped at `t0Hi + MaxFlightS`.
+* **Search** — one time grid per stop (52 departure / 56 intermediate / 80 arrival
+  nodes); every leg's Lambert table is built once in parallel. A beam across stops keeps
+  the 4 cheapest states per arrival node together with their incoming v∞ (time-limited
+  mode keeps `4` departure-date buckets × `2` per node so an early cheap departure is not
+  pruned). Up to 12/16/10/7 diverse grid schedules (≥ 2 grid nodes apart) are refined by
+  Nelder–Mead in all stop times (1500/2600/3600/4500 iterations for 1/2/3/4 vias).
+  When a body appears at two stops (start body as a later flyby) the refinement uses a
+  0.5-day cubic Hermite ephemeris for that body — the single-window `BakedEphemeris`
+  would otherwise reload its disk window on every simplex step (18 µs → 219 µs per
+  evaluation measured) — and every returned solution is re-evaluated with the exact
+  ephemeris. Results from all orders are sorted by total ΔV, near-duplicates in the same
+  date basin (≤ max(3 d, 0.6 % of flight)) are merged, top 12 are returned.
+* **Plan draft** (`MultiFlybyPlanner.MakeDraftCo`) — `ShipDeparture` from the current
+  orbit to the first stop, `FlybyGeometry` hyperbolas for every via, then sequential
+  n-body shooting: departure min-norm + TCM1 ladder to the first flyby periapsis; after
+  each periapsis burn a TCM ladder at 40 % of the next leg aims at the next via periapsis
+  or the target capture periapsis; a capture impulse at the end when requested. If any
+  leg fails to converge the whole plan falls back to the patched-conic impulse list
+  (`Refined = false`, note says which leg), like the old single-flyby planner. The
+  deficit tolerance at the first via is `2 m/s + 1e-3 × total` (the actual departure arc
+  from the current orbit differs slightly from the ideal circular one — a few m/s on
+  the `rp = rpMin` wall).
+* **Aim points** — `MultiFlybyPlanner.TryHyperbolaBefore` computes the incoming-branch
+  position `t` before periapsis from the hyperbolic Kepler equation
+  `e·sinh H − H = n·t` (F-KEP hyperbolic anomaly; `x = rp − 2a·sinh²(H/2)` avoids
+  cancellation). The old `CaptureGeometry.TryPositionBefore` uses `UniversalKepler`,
+  which loses convergence on distant points of a high-eccentricity hyperbola (measured:
+  Metus capture with `rp = 805 km`, `v∞ = 3.19 km/s`, 20 days before periapsis →
+  non-finite; analytic formula agrees with it to sub-micrometre at ≤ 0.5 day).
+
+### Verification (`Tools/RouteCheck`)
+
+`dotnet run --project Tools/RouteCheck -c Release` — 124 checks, 0 failures on the final
+tree: analytic hyperbola vs universal Kepler (short leads), hyperbola conic equation and
+monotonicity up to 200 days, one-via route cost equals the existing `FlybySearch.Evaluate`
+on the same dates, time-limit invariant on one- and two-via searches (every result
+`FlightS ≤ MaxFlightS`, 1-day limit yields nothing), order optimisation covers both
+permutations, patched drafts have 5 impulses (1 via) / 7 (2 vias) with finite ascending
+states and `PatchedDv == TotalDv`, and invalid via sets are rejected with a message.
+In Unity on the real Sol system: one-via search ≈ 0.25–0.35 s; two-via best-order search
+(2 orders) ≈ 1.3–1.7 s; limit 900 days returns routes with flight exactly ≤ 900 days.
+One-via n-body refinement produced a valid refined plan; a two-via route with a powered
+home-planet flyby failed leg-2 shooting and fell back to a valid patched plan with a note.
+
 ## Arrival, departure orbit and UI (2026-12-17)
 
 * **Arrival** has one field, the final altitude (periapsis at the target), and one
@@ -36,6 +119,7 @@ Assets/_Project/Scripts/Trajectory/Planner/      pure math, no Unity
   UniversalKepler  ConicMath  LambertLagrange  LambertPrograde  EscapeSolver
   TransferScanner  FlybyGeometry  FlybySearch  ShipDeparture  CaptureGeometry
   ShootingCorrector  PlannerWorld  PlannerEngine  ManeuverAxes  NelderMead
+  MultiFlybySearch  MultiFlybyPlanner        multi-flyby route search + draft
 Assets/_Project/Scripts/Tablet/Nav/Planner/      tablet adapters and window
   PlanExport  PlannerController
   GamePlannerWorld  GamePlannerPropagator  PlannerView
@@ -173,13 +257,17 @@ The claims that matter at runtime:
 * Start and target must orbit the **same parent** (planet↔planet, moon↔moon);
   moon → another planet chains are not implemented.
 * One-revolution Lambert arcs; capture-orbit inclination is not optimized.
-* Gravity assist: one flyby, departure only from the current orbit.
+* Multi-flyby gravity assist: up to 4 intermediate bodies, departure only from the
+  current orbit, all stops orbit the same parent (the v1 same-parent rule). The order
+  search is bounded to 4! permutations; a 4-body permutation search is heavy in the
+  worst case (the real game system has only 2–3 planetary bodies per parent).
 * The n-body correction is a local Newton solve. For a pathological geometry it
-  can fail to converge; the draft is still valid, keeps the patched-conic
+  can fail to converge (for example a two-via route with a 5.5 km/s powered flyby at the
+  home planet); the draft is still valid, keeps the patched-conic
   impulses and carries a note ("n-body уточнение не сошлось …"). The map
   forecast is then the truth — check it before committing.
-* Window search runs on the main thread (~1 s for a transfer grid,
-  ~1 s for a flyby search, ~40–100 ms per n-body shot while the draft is built),
+* Window search runs on the main thread (≈ 0.25–0.35 s for one via, ≈ 0.7–1.7 s for two
+  vias with order optimisation; ~40–300 ms per n-body shot while the draft is built),
   so the window can hitch while computing.
 * The available-ΔV budget is not wired to `DvResult`: `AttachPlanner` passes
   `double.NaN`, which hides the "not enough fuel" warning and the hatch pattern.

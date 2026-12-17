@@ -28,6 +28,8 @@ namespace Galilego.Planning
         public double MissBeforeM, MissAfterM;
         /// <summary>Радиус периапсиса пролёта у гиганта в этом черновике (с учётом настоящей орбиты отлёта), м; 0 — нет пролёта.</summary>
         public double FlybyPeriapsisRadius;
+        /// <summary>Радиусы периапсисов всех пролётов по порядку (для многократного гравманёвра).</summary>
+        public double[] FlybyPeriapsisRadii;
         public double DepartTime, ArriveTime;
         public bool Refined;
         /// <summary>Окно далеко: фаза корабля на орбите по двухтельной модели не предсказуема — пересчитайте за ≤ ShortHorizonS до отлёта.</summary>

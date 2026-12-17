@@ -1,0 +1,30 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GameScripts>$(MSBuildThisFileDirectory)..\..\Assets\_Project\Scripts\</GameScripts>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="$(GameScripts)Core\Math\Vector3d.cs" Link="Game\Vector3d.cs" />
+    <Compile Include="$(GameScripts)Trajectory\Planner\ConicMath.cs" />
+    <Compile Include="$(GameScripts)Trajectory\Planner\LambertLagrange.cs" />
+    <Compile Include="$(GameScripts)Trajectory\Planner\LambertPrograde.cs" />
+    <Compile Include="$(GameScripts)Trajectory\Planner\UniversalKepler.cs" />
+    <Compile Include="$(GameScripts)Trajectory\Planner\EscapeSolver.cs" />
+    <Compile Include="$(GameScripts)Trajectory\Planner\CaptureGeometry.cs" />
+    <Compile Include="$(GameScripts)Trajectory\Planner\FlybyGeometry.cs" />
+    <Compile Include="$(GameScripts)Trajectory\Planner\TransferScanner.cs" />
+    <Compile Include="$(GameScripts)Trajectory\Planner\NelderMead.cs" />
+    <Compile Include="$(GameScripts)Trajectory\Planner\PlannerWorld.cs" />
+    <Compile Include="$(GameScripts)Trajectory\Planner\ShipDeparture.cs" />
+    <Compile Include="$(GameScripts)Trajectory\Planner\FlybySearch.cs" />
+    <Compile Include="$(GameScripts)Trajectory\Planner\ShootingCorrector.cs" />
+    <Compile Include="$(GameScripts)Trajectory\Planner\PlannerEngine.cs" />
+    <Compile Include="$(GameScripts)Trajectory\Planner\MultiFlybySearch.cs" />
+    <Compile Include="$(GameScripts)Trajectory\Planner\MultiFlybyPlanner.cs" />
+  </ItemGroup>
+</Project>

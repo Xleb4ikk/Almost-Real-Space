@@ -1,0 +1,729 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Galilego.Core;
+
+namespace Galilego.Planning
+{
+    /// <summary>
+    /// Маршрут с несколькими гравитационными манёврами: старт → (пролётные тела по порядку) → цель.
+    /// Патч-коники в СК общего родителя: дуги Ламберта между соседними остановками, у каждой промежуточной
+    /// остановки — FlybyGeometry (F-MAN-10) по входному и выходному v∞. Всё в СИ, без Unity.
+    /// </summary>
+    public sealed class RouteSpec
+    {
+        public double MuCentral, MinCentralRadius;
+        /// <summary>[старт, промежуточные тела в порядке обхода, цель].</summary>
+        public int[] Bodies;
+        public IOrbitTrack[] Tracks;
+        public Vector3d Normal = new Vector3d(0d, 0d, 1d);
+        public bool Prograde = true;
+
+        public double MuFrom, ParkRadiusFrom;
+        /// <summary>Для каждой остановки: μ пролётного тела, минимальный периапсис, радиус SOI и радиус тела (у концов — 0).</summary>
+        public double[] MuVia, ViaMinPeriapsis, ViaSoiRadius, ViaRadius;
+        public double MuTo, ParkRadiusTo;
+        public CaptureKind Capture = CaptureKind.Circular;
+        public double CaptureEccentricity;
+
+        /// <summary>Минимальная длительность одного участка (с): отсекает вырожденные узкие дуги.</summary>
+        public double MinLegS = 86400d;
+        /// <summary>Ограничение полного времени перелёта (с), 0 — не ограничивать.</summary>
+        public double MaxFlightS;
+        public double SearchSpanS;
+        public double LeadTimeS = 300d;
+
+        public int StopCount { get { return Bodies.Length; } }
+        public int ViaCount { get { return Math.Max(0, Bodies.Length - 2); } }
+    }
+
+    public struct RouteLeg
+    {
+        public double T0, T1;
+        public Vector3d R0, VBody0, R1, VBody1;   // состояния тел в СК родителя
+        public Vector3d VDep, VArr;               // скорости дуги Ламберта на концах (СК родителя)
+    }
+
+    public struct RouteFlyby
+    {
+        public int StopIndex;
+        public int Body;
+        public double Time;
+        public Vector3d VInfIn, VInfOut;
+        public Vector3d BodyVelocity;
+        public double BodyRadius;
+        public FlybyResult Flyby;
+
+        public bool Trailing { get { return Vector3d.Dot(Flyby.PeriapsisDir, BodyVelocity) < 0d; } }
+        public double Altitude { get { return Flyby.PeriapsisRadius - BodyRadius; } }
+    }
+
+    public sealed class RouteSolution
+    {
+        public bool Valid;
+        public RouteSpec Spec;
+        public int[] Bodies;
+        public double[] Times;
+        public RouteLeg[] Legs;
+        public RouteFlyby[] Flybys;
+        public double DepDv, ArrDv, FlybyDv, DeficitDv, Total;
+        public Vector3d VInfDep, VInfArr;
+        public bool Feasible;
+
+        public double FlightS { get { return Times[Times.Length - 1] - Times[0]; } }
+        public int ViaCount { get { return Flybys.Length; } }
+    }
+
+    public sealed class RouteWindows
+    {
+        public double[] Lo, Hi, Step, Hohmann;
+        public int[] N;
+    }
+
+    /// <summary>
+    /// Поиск многократного гравманёвра. Сетка по времени каждой остановки своя (старт — синодическое окно,
+    /// промежуточные — накопленные окна участков), дуги считаются один раз на участок; затем лучевой поиск
+    /// (beam) по остановкам держит лучшие несколько состояний на каждый узел времени (с учётом входного v∞),
+    /// а лучшие найденные расписания уточняются симплексом Нелдера–Мида по всем датам.
+    /// </summary>
+    public static class RouteSearch
+    {
+        private const int NDepart = 52;
+        private const int NStop = 56;
+        private const int NFinal = 80;
+        private const int BeamPerNode = 4;
+        private const int BeamPerNodeLimited = 2;
+        private const int T0Buckets = 4;
+
+        public static bool Evaluate(RouteSpec s, double[] times, out RouteSolution sol)
+        {
+            sol = null;
+            if (s == null || times == null) { return false; }
+            int stops = s.Bodies.Length;
+            if (stops < 2 || times.Length != stops) { return false; }
+            for (int k = 0; k < stops - 1; k++)
+            {
+                if (!(times[k + 1] - times[k] >= s.MinLegS)) { return false; }
+            }
+
+            double flight = times[stops - 1] - times[0];
+            if (!(flight > 0d)) { return false; }
+            if (s.MaxFlightS > 0d && flight > s.MaxFlightS + 1e-6d) { return false; }
+
+            var r = new Vector3d[stops];
+            var v = new Vector3d[stops];
+            for (int k = 0; k < stops; k++)
+            {
+                if (s.Tracks[k] == null || !s.Tracks[k].TryEvaluate(times[k], out r[k], out v[k])) { return false; }
+            }
+
+            int legsCount = stops - 1;
+            var legs = new RouteLeg[legsCount];
+            for (int k = 0; k < legsCount; k++)
+            {
+                double dt = times[k + 1] - times[k];
+                if (!LambertPrograde.TrySolve(s.MuCentral, r[k], r[k + 1], dt, s.Normal, s.Prograde, out Vector3d v1, out Vector3d v2))
+                {
+                    return false;
+                }
+
+                if (!(TransferScanner.ArcMinRadius(s.MuCentral, r[k], v1, r[k + 1]) >= s.MinCentralRadius)) { return false; }
+                legs[k] = new RouteLeg
+                {
+                    T0 = times[k], T1 = times[k + 1],
+                    R0 = r[k], VBody0 = v[k], R1 = r[k + 1], VBody1 = v[k + 1],
+                    VDep = v1, VArr = v2,
+                };
+            }
+
+            Vector3d vInfDep = legs[0].VDep - v[0];
+            double dep = ConicMath.EscapeDvCircular(s.MuFrom, s.ParkRadiusFrom, vInfDep.Magnitude);
+            if (!double.IsFinite(dep)) { return false; }
+
+            int viaCount = stops - 2;
+            var flybys = new RouteFlyby[Math.Max(0, viaCount)];
+            double flybyDv = 0d, deficit = 0d;
+            bool feasible = true;
+            for (int i = 1; i <= stops - 2; i++)
+            {
+                Vector3d vInfIn = legs[i - 1].VArr - v[i];
+                Vector3d vInfOut = legs[i].VDep - v[i];
+                FlybyResult fl = FlybyGeometry.Evaluate(s.MuVia[i], s.ViaMinPeriapsis[i], s.ViaSoiRadius[i], vInfIn, vInfOut);
+                if (!(fl.PeriapsisRadius > 0d)) { return false; }
+                if (!double.IsFinite(fl.PoweredDv + fl.DeficitDv)) { return false; }
+                flybys[i - 1] = new RouteFlyby
+                {
+                    StopIndex = i, Body = s.Bodies[i], Time = times[i],
+                    VInfIn = vInfIn, VInfOut = vInfOut, BodyVelocity = v[i],
+                    BodyRadius = s.ViaRadius != null && s.ViaRadius.Length > i ? s.ViaRadius[i] : 0d,
+                    Flyby = fl,
+                };
+                flybyDv += fl.PoweredDv;
+                deficit += fl.DeficitDv;
+                // Микроскопический недобор (сотые м/с на границе rp = rpMin) закрывается коррекцией —
+                // не помечаем из-за него маршрут «недобором» в списке (план всё равно проверяет допуск).
+                feasible &= fl.Feasible || fl.DeficitDv <= FlybyPlanner.FlybyDeficitToleranceM;
+            }
+
+            Vector3d vInfArr = legs[legsCount - 1].VArr - v[stops - 1];
+            double arr = 0d;
+            if (s.Capture == CaptureKind.Circular) { arr = ConicMath.CaptureDvCircular(s.MuTo, s.ParkRadiusTo, vInfArr.Magnitude); }
+            else if (s.Capture == CaptureKind.Elliptic) { arr = ConicMath.CaptureDvEllipse(s.MuTo, s.ParkRadiusTo, s.CaptureEccentricity, vInfArr.Magnitude); }
+            if (!double.IsFinite(arr)) { return false; }
+
+            double total = dep + flybyDv + deficit + arr;
+            if (!double.IsFinite(total)) { return false; }
+
+            sol = new RouteSolution
+            {
+                Valid = true, Spec = s, Bodies = s.Bodies, Times = (double[])times.Clone(),
+                Legs = legs, Flybys = flybys,
+                DepDv = dep, ArrDv = arr, FlybyDv = flybyDv, DeficitDv = deficit, Total = total,
+                VInfDep = vInfDep, VInfArr = vInfArr, Feasible = feasible,
+            };
+            return true;
+        }
+
+        /// <summary>Окна поиска по умолчанию: старт — 1.5 макс. синодического периода пары (старт, X), участки 0.35…2.0 Хоманна.</summary>
+        public static bool DefaultWindows(RouteSpec s, double now, out RouteWindows w)
+        {
+            w = null;
+            int stops = s.Bodies.Length;
+            int legs = stops - 1;
+            if (legs < 1) { return false; }
+            double mu = s.MuCentral;
+            if (!(mu > 0d)) { return false; }
+
+            double[] h = new double[legs];
+            double[] aBody = new double[stops];
+            for (int k = 0; k < stops; k++)
+            {
+                if (!s.Tracks[k].TryEvaluate(now, out Vector3d rk, out Vector3d vk)) { return false; }
+                double rn = rk.Magnitude;
+                if (!(rn > 0d)) { return false; }
+                double invA = (2d / rn) - (vk.SqrMagnitude / mu);
+                if (!(Math.Abs(invA) > 1e-30d)) { return false; }
+                aBody[k] = 1d / invA;
+            }
+
+            double Period(double a)
+            {
+                return 2d * Math.PI * Math.Sqrt(Math.Abs(a * a * a) / mu);
+            }
+
+            double maxSyn = 0d;
+            double tStart = Period(aBody[0]);
+            for (int k = 1; k < stops; k++)
+            {
+                if (s.Bodies[k] == s.Bodies[0]) { continue; }
+                double tk = Period(aBody[k]);
+                double syn = Math.Abs(tStart - tk) > 1e-3d * Math.Min(tStart, tk)
+                    ? ConicMath.SynodicPeriod(tStart, tk)
+                    : 2d * Math.Max(tStart, tk);
+                if (double.IsFinite(syn) && syn > maxSyn) { maxSyn = syn; }
+            }
+
+            if (!(maxSyn > 0d)) { maxSyn = 2d * tStart; }
+            if (!double.IsFinite(maxSyn) || !(maxSyn > 0d)) { return false; }
+
+            for (int k = 0; k < legs; k++)
+            {
+                double aT = 0.5d * (aBody[k] + aBody[k + 1]);
+                double hk = Math.PI * Math.Sqrt(Math.Abs(aT * aT * aT) / mu);
+                if (!double.IsFinite(hk) || !(hk > 0d)) { return false; }
+                h[k] = hk;
+            }
+
+            double span = s.SearchSpanS > 0d ? s.SearchSpanS : 1.5d * maxSyn;
+            if (!(span > 0d)) { span = 2d * tStart; }
+            double t0Lo = now + Math.Max(0d, s.LeadTimeS);
+            double t0Hi = t0Lo + span;
+
+            bool limited = s.MaxFlightS > 0d;
+            double sumH = 0d;
+            for (int k = 0; k < legs; k++) { sumH += h[k]; }
+            double minFrac = 0.35d;
+            if (limited)
+            {
+                // Подбираем нижнюю долю Хоманна под лимит: даже очень короткий лимит должен оставить
+                // сетке ненулевой диапазон времён (быстрые гиперболические дуги дороже, но возможны).
+                double fit = sumH > 0d ? (0.5d * s.MaxFlightS) / sumH : 0.35d;
+                minFrac = Math.Min(0.35d, Math.Max(0.005d, fit));
+            }
+
+            double maxFrac = 2.0d;
+
+            w = new RouteWindows
+            {
+                Lo = new double[stops], Hi = new double[stops], Step = new double[stops],
+                N = new int[stops], Hohmann = h,
+            };
+            w.Lo[0] = t0Lo; w.Hi[0] = t0Hi; w.N[0] = NDepart;
+            for (int k = 1; k < stops; k++)
+            {
+                w.Lo[k] = w.Lo[k - 1] + (minFrac * h[k - 1]);
+                w.Hi[k] = w.Hi[k - 1] + (maxFrac * h[k - 1]);
+                if (limited)
+                {
+                    double cap = t0Hi + s.MaxFlightS;
+                    if (w.Hi[k] > cap) { w.Hi[k] = cap; }
+                }
+
+                w.N[k] = k == stops - 1 ? NFinal : NStop;
+            }
+
+            for (int k = 0; k < stops; k++)
+            {
+                double width = w.Hi[k] - w.Lo[k];
+                w.Step[k] = width > 0d ? width / Math.Max(1, w.N[k] - 1) : 1d;
+            }
+
+            return true;
+        }
+
+        private struct LegTable
+        {
+            public int NA, NB;
+            public bool[] Ok;
+            public Vector3d[] V1, V2;
+        }
+
+        private struct BeamState
+        {
+            public int TimeIdx;
+            public int T0Idx;
+            public Vector3d VInfIn;
+            public double Cost;
+            public int Parent;
+        }
+
+        private static double ArrivalCost(RouteSpec s, Vector3d vInfArr)
+        {
+            if (s.Capture == CaptureKind.Circular) { return ConicMath.CaptureDvCircular(s.MuTo, s.ParkRadiusTo, vInfArr.Magnitude); }
+            if (s.Capture == CaptureKind.Elliptic) { return ConicMath.CaptureDvEllipse(s.MuTo, s.ParkRadiusTo, s.CaptureEccentricity, vInfArr.Magnitude); }
+            return 0d;
+        }
+
+        private static double[] Times(RouteWindows w, int k)
+        {
+            var t = new double[w.N[k]];
+            for (int i = 0; i < t.Length; i++) { t[i] = w.Lo[k] + (i * w.Step[k]); }
+            return t;
+        }
+
+        private static LegTable BuildLeg(RouteSpec s, Vector3d[] rA, Vector3d[] vA, bool[] okA, Vector3d[] rB, Vector3d[] vB, bool[] okB, double[] tA, double[] tB)
+        {
+            int na = rA.Length, nb = rB.Length;
+            var table = new LegTable
+            {
+                NA = na, NB = nb,
+                Ok = new bool[na * nb], V1 = new Vector3d[na * nb], V2 = new Vector3d[na * nb],
+            };
+            Parallel.For(0, na, i =>
+            {
+                if (!okA[i]) { return; }
+                int row = i * nb;
+                for (int j = 0; j < nb; j++)
+                {
+                    if (!okB[j]) { continue; }
+                    double dt = tB[j] - tA[i];
+                    if (!(dt >= s.MinLegS)) { continue; }
+                    if (!LambertPrograde.TrySolve(s.MuCentral, rA[i], rB[j], dt, s.Normal, s.Prograde, out Vector3d v1, out Vector3d v2)) { continue; }
+                    if (!(TransferScanner.ArcMinRadius(s.MuCentral, rA[i], v1, rB[j]) >= s.MinCentralRadius)) { continue; }
+                    table.Ok[row + j] = true;
+                    table.V1[row + j] = v1;
+                    table.V2[row + j] = v2;
+                }
+            });
+            return table;
+        }
+
+        private static List<BeamState> PruneBuckets(List<BeamState> candidates, int keyCount, Func<BeamState, int> key, int maxPerBucket)
+        {
+            var buckets = new List<BeamState>[keyCount];
+            foreach (BeamState st in candidates)
+            {
+                int k = key(st);
+                if (k < 0 || k >= keyCount) { continue; }
+                List<BeamState> list = buckets[k];
+                if (list == null) { list = new List<BeamState>(); buckets[k] = list; }
+                list.Add(st);
+            }
+
+            var result = new List<BeamState>();
+            for (int k = 0; k < keyCount; k++)
+            {
+                List<BeamState> list = buckets[k];
+                if (list == null) { continue; }
+                if (list.Count > maxPerBucket)
+                {
+                    list.Sort((a, b) => a.Cost.CompareTo(b.Cost));
+                    list.RemoveRange(maxPerBucket, list.Count - maxPerBucket);
+                }
+
+                result.AddRange(list);
+            }
+
+            return result;
+        }
+
+        private static int T0Bucket(int t0Idx, int n0)
+        {
+            int b = (t0Idx * T0Buckets) / Math.Max(1, n0);
+            return Math.Max(0, Math.Min(T0Buckets - 1, b));
+        }
+
+        /// <summary>Поиск для одного фиксированного порядка тел (окна по умолчанию от now).</summary>
+        public static List<RouteSolution> Search(RouteSpec s, double now, int topK = 8)
+        {
+            var results = new List<RouteSolution>();
+            int stops = s == null ? 0 : s.Bodies.Length;
+            if (s == null || stops < 2 || !DefaultWindows(s, now, out RouteWindows w)) { return results; }
+            return Search(s, w, topK);
+        }
+
+        private sealed class HermiteTrack : IOrbitTrack
+        {
+            private readonly double t0, h;
+            private readonly Vector3d[] p, v;
+            private readonly bool[] ok;
+
+            public HermiteTrack(IOrbitTrack source, double start, double step, int count)
+            {
+                t0 = start; h = step;
+                p = new Vector3d[count]; v = new Vector3d[count]; ok = new bool[count];
+                // Выборка идёт по возрастанию времени: дисковое окно эфемериды читается вперёд без переоткрытия.
+                for (int i = 0; i < count; i++)
+                {
+                    ok[i] = source.TryEvaluate(start + (i * step), out p[i], out v[i]);
+                }
+            }
+
+            public bool TryEvaluate(double t, out Vector3d r, out Vector3d vel)
+            {
+                r = vel = Vector3d.Zero;
+                double x = (t - t0) / h;
+                if (!(x >= 0d) || x > ok.Length - 1) { return false; }
+                int i = (int)Math.Floor(x);
+                if (i >= ok.Length - 1) { i = ok.Length - 2; }
+                if (i < 0 || !ok[i] || !ok[i + 1]) { return false; }
+                double u = x - i;
+                if (u < 0d) { u = 0d; }
+                double u2 = u * u, u3 = u2 * u;
+                double h00 = (2d * u3) - (3d * u2) + 1d;
+                double h10 = u3 - (2d * u2) + u;
+                double h01 = (-2d * u3) + (3d * u2);
+                double h11 = u3 - u2;
+                r = (p[i] * h00) + (v[i] * (h10 * h)) + (p[i + 1] * h01) + (v[i + 1] * (h11 * h));
+                double d00 = (6d * u2) - (6d * u);
+                double d10 = (3d * u2) - (4d * u) + 1d;
+                double d01 = (-6d * u2) + (6d * u);
+                double d11 = (3d * u2) - (2d * u);
+                vel = ((p[i] * d00) + (v[i] * (d10 * h)) + (p[i + 1] * d01) + (v[i + 1] * (d11 * h))) * (1d / h);
+                return r.IsFinite && vel.IsFinite;
+            }
+        }
+
+        private static RouteSpec CopySpec(RouteSpec s, IOrbitTrack[] tracks)
+        {
+            return new RouteSpec
+            {
+                MuCentral = s.MuCentral, MinCentralRadius = s.MinCentralRadius, Bodies = s.Bodies, Tracks = tracks,
+                Normal = s.Normal, Prograde = s.Prograde, MuFrom = s.MuFrom, ParkRadiusFrom = s.ParkRadiusFrom,
+                MuVia = s.MuVia, ViaMinPeriapsis = s.ViaMinPeriapsis, ViaSoiRadius = s.ViaSoiRadius, ViaRadius = s.ViaRadius,
+                MuTo = s.MuTo, ParkRadiusTo = s.ParkRadiusTo, Capture = s.Capture, CaptureEccentricity = s.CaptureEccentricity,
+                MinLegS = s.MinLegS, MaxFlightS = s.MaxFlightS, SearchSpanS = s.SearchSpanS, LeadTimeS = s.LeadTimeS,
+            };
+        }
+
+        /// <summary>
+        /// Если одно тело встречается в маршруте несколько раз (старт → ... → оно же → ...), точные вызовы
+        /// эфемериды на двух датах «дёргают» единственное дисковое окно BakedEphemeris туда-сюда на каждом шаге
+        /// симплекса (замер: 18 мкс → 219 мкс на оценку). Для непрерывного уточнения такое тело заменяется
+        /// эрмитовой выборкой с шагом 0.5 сут (ошибка положения ≈ 40 м), а итог всё равно пересчитывается точно.
+        /// </summary>
+        private static RouteSpec BuildRefineSpec(RouteSpec s, RouteWindows w)
+        {
+            int stops = s.Bodies.Length;
+            var optTracks = (IOrbitTrack[])s.Tracks.Clone();
+            bool any = false;
+            for (int k = 0; k < stops; k++)
+            {
+                int body = s.Bodies[k];
+                bool duplicate = false, first = true;
+                for (int j = 0; j < stops; j++)
+                {
+                    if (s.Bodies[j] != body) { continue; }
+                    if (j < k) { first = false; }
+                    if (j != k) { duplicate = true; }
+                }
+
+                if (!duplicate || !first) { continue; }
+                double lo = double.MaxValue, hi = double.MinValue;
+                for (int j = 0; j < stops; j++)
+                {
+                    if (s.Bodies[j] != body) { continue; }
+                    lo = Math.Min(lo, w.Lo[j] - w.Step[j]);
+                    hi = Math.Max(hi, w.Hi[j] + w.Step[j]);
+                }
+
+                const double sampleStep = 43200d; // 0.5 сут
+                lo -= sampleStep; hi += sampleStep;
+                int count = (int)Math.Ceiling((hi - lo) / sampleStep) + 1;
+                if (count < 2 || count > 200000) { continue; }
+                var ht = new HermiteTrack(s.Tracks[k], lo, sampleStep, count);
+                for (int j = 0; j < stops; j++)
+                {
+                    if (s.Bodies[j] == body) { optTracks[j] = ht; }
+                }
+
+                any = true;
+            }
+
+            return any ? CopySpec(s, optTracks) : s;
+        }
+
+        public static List<RouteSolution> Search(RouteSpec s, RouteWindows w, int topK)
+        {
+            var results = new List<RouteSolution>();
+            if (s == null || w == null) { return results; }
+            int stops = s.Bodies.Length;
+            int legsCount = stops - 1;
+            if (legsCount < 1) { return results; }
+            for (int k = 0; k < stops; k++)
+            {
+                if (w.N[k] < 2 || !(w.Hi[k] > w.Lo[k])) { return results; }
+            }
+
+            double[] t0 = Times(w, 0);
+            var times = new double[stops][];
+            for (int k = 0; k < stops; k++) { times[k] = Times(w, k); }
+
+            var rs = new Vector3d[stops][];
+            var vs = new Vector3d[stops][];
+            var oks = new bool[stops][];
+            for (int k = 0; k < stops; k++)
+            {
+                int n = w.N[k];
+                rs[k] = new Vector3d[n]; vs[k] = new Vector3d[n]; oks[k] = new bool[n];
+                for (int i = 0; i < n; i++)
+                {
+                    oks[k][i] = s.Tracks[k] != null && s.Tracks[k].TryEvaluate(times[k][i], out rs[k][i], out vs[k][i]);
+                }
+            }
+
+            var legTables = new LegTable[legsCount];
+            for (int k = 0; k < legsCount; k++)
+            {
+                legTables[k] = BuildLeg(s, rs[k], vs[k], oks[k], rs[k + 1], vs[k + 1], oks[k + 1], times[k], times[k + 1]);
+            }
+
+            bool limited = s.MaxFlightS > 0d;
+            double maxFlight = s.MaxFlightS;
+            const double flightEps = 1e-3d; // секунды: запас на округление сетки
+
+            var layers = new List<BeamState>[stops];
+
+            // --- слой 1: отлёт со старта к первой остановке
+            {
+                int n0 = w.N[0], n1 = w.N[1];
+                LegTable leg = legTables[0];
+                var cand = new List<BeamState>();
+                for (int i = 0; i < n0; i++)
+                {
+                    if (!oks[0][i]) { continue; }
+                    int row = i * n1;
+                    for (int j = 0; j < n1; j++)
+                    {
+                        if (!leg.Ok[row + j]) { continue; }
+                        if (!oks[1][j]) { continue; }
+                        double flight = times[1][j] - times[0][i];
+                        if (limited && flight > maxFlight + flightEps) { continue; }
+                        Vector3d vInfDep = leg.V1[row + j] - vs[0][i];
+                        double dep = ConicMath.EscapeDvCircular(s.MuFrom, s.ParkRadiusFrom, vInfDep.Magnitude);
+                        if (!double.IsFinite(dep)) { continue; }
+                        Vector3d vInfArr = leg.V2[row + j] - vs[1][j];
+                        double cost = dep;
+                        if (stops == 2)
+                        {
+                            double arr = ArrivalCost(s, vInfArr);
+                            if (!double.IsFinite(arr)) { continue; }
+                            cost += arr;
+                        }
+
+                        cand.Add(new BeamState
+                        {
+                            TimeIdx = j, T0Idx = i, VInfIn = vInfArr, Cost = cost, Parent = -1,
+                        });
+                    }
+                }
+
+                int buckets = limited ? n1 * T0Buckets : n1;
+                int per = limited ? BeamPerNodeLimited : BeamPerNode;
+                layers[1] = PruneBuckets(cand, buckets, st => limited ? (st.TimeIdx * T0Buckets) + T0Bucket(st.T0Idx, n0) : st.TimeIdx, per);
+                if (layers[1].Count == 0) { return results; }
+            }
+
+            // --- слои 2..stops-1: пролёт у промежуточной остановки и переход к следующей
+            for (int k = 1; k <= stops - 2; k++)
+            {
+                List<BeamState> prev = layers[k];
+                int nK = w.N[k], nNext = w.N[k + 1];
+                LegTable leg = legTables[k];
+                bool last = k + 1 == stops - 1;
+                var cand = new List<BeamState>();
+                for (int si = 0; si < prev.Count; si++)
+                {
+                    BeamState st = prev[si];
+                    int j = st.TimeIdx;
+                    int row = j * nNext;
+                    Vector3d vBodyK = vs[k][j];
+                    double depTime = t0[st.T0Idx];
+                    for (int l = 0; l < nNext; l++)
+                    {
+                        if (!leg.Ok[row + l] || !oks[k + 1][l]) { continue; }
+                        if (limited && (times[k + 1][l] - depTime) > maxFlight + flightEps) { continue; }
+                        Vector3d vInfOut = leg.V1[row + l] - vBodyK;
+                        FlybyResult fl = FlybyGeometry.Evaluate(s.MuVia[k], s.ViaMinPeriapsis[k], s.ViaSoiRadius[k], st.VInfIn, vInfOut);
+                        if (!(fl.PeriapsisRadius > 0d)) { continue; }
+                        double cost = st.Cost + fl.PoweredDv + fl.DeficitDv;
+                        if (!double.IsFinite(cost)) { continue; }
+                        Vector3d vInfArr = leg.V2[row + l] - vs[k + 1][l];
+                        if (last)
+                        {
+                            double arr = ArrivalCost(s, vInfArr);
+                            if (!double.IsFinite(arr)) { continue; }
+                            cost += arr;
+                        }
+
+                        cand.Add(new BeamState
+                        {
+                            TimeIdx = l, T0Idx = st.T0Idx, VInfIn = vInfArr, Cost = cost, Parent = si,
+                        });
+                    }
+                }
+
+                int bucketsCount = last ? nNext : (limited ? nNext * T0Buckets : nNext);
+                int per = last ? BeamPerNode : (limited ? BeamPerNodeLimited : BeamPerNode);
+                layers[k + 1] = PruneBuckets(cand, bucketsCount,
+                    st => last ? st.TimeIdx : (limited ? (st.TimeIdx * T0Buckets) + T0Bucket(st.T0Idx, w.N[0]) : st.TimeIdx), per);
+                if (layers[k + 1].Count == 0) { return results; }
+            }
+
+            // --- отбор стартов для непрерывного уточнения: разные бассейны по сетке
+            List<BeamState> finalStates = layers[stops - 1];
+            var ordered = new List<int>(finalStates.Count);
+            for (int i = 0; i < finalStates.Count; i++) { ordered.Add(i); }
+            ordered.Sort((a, b) => finalStates[a].Cost.CompareTo(finalStates[b].Cost));
+
+            int refineCount = stops <= 3 ? 12 : stops == 4 ? 16 : stops == 5 ? 10 : 7;
+            var pickedIdx = new List<int[]>();
+            foreach (int fi in ordered)
+            {
+                int[] idx = Reconstruct(finalStates, layers, fi, stops);
+                bool far = true;
+                foreach (int[] p in pickedIdx)
+                {
+                    int maxDiff = 0;
+                    for (int k = 0; k < stops; k++) { maxDiff = Math.Max(maxDiff, Math.Abs(p[k] - idx[k])); }
+                    if (maxDiff < 2) { far = false; break; }
+                }
+
+                if (!far) { continue; }
+                pickedIdx.Add(idx);
+                if (pickedIdx.Count >= refineCount) { break; }
+            }
+
+            RouteSpec refineSpec = BuildRefineSpec(s, w);
+            int maxIter = stops <= 3 ? 1500 : stops == 4 ? 2600 : stops == 5 ? 3600 : 4500;
+            var refined = new List<RouteSolution>();
+            foreach (int[] idx in pickedIdx)
+            {
+                var x0 = new double[stops];
+                var scale = new double[stops];
+                for (int k = 0; k < stops; k++)
+                {
+                    x0[k] = times[k][idx[k]];
+                    scale[k] = Math.Max(1d, w.Step[k]);
+                }
+
+                double Cost(double[] x)
+                {
+                    for (int k = 0; k < stops; k++)
+                    {
+                        if (x[k] < w.Lo[k] - w.Step[k] || x[k] > w.Hi[k] + w.Step[k]) { return 1e15d; }
+                    }
+
+                    if (limited && (x[stops - 1] - x[0]) > maxFlight + flightEps) { return 1e15d; }
+                    return Evaluate(refineSpec, x, out RouteSolution sl) ? sl.Total : 1e15d;
+                }
+
+                double[] xb = NelderMead.Minimize(Cost, x0, scale, 1e-10d, maxIter, out double fmin);
+                if (fmin < 1e14d && Evaluate(s, xb, out RouteSolution best))
+                {
+                    bool within = true;
+                    for (int k = 0; k < stops; k++)
+                    {
+                        if (xb[k] < w.Lo[k] - w.Step[k] || xb[k] > w.Hi[k] + w.Step[k]) { within = false; break; }
+                    }
+
+                    if (limited && (xb[stops - 1] - xb[0]) > maxFlight + flightEps) { within = false; }
+                    if (within) { refined.Add(best); }
+                }
+            }
+
+            refined.Sort((a, b) => a.Total.CompareTo(b.Total));
+            foreach (RouteSolution sol in refined)
+            {
+                bool same = false;
+                foreach (RouteSolution kept in results)
+                {
+                    if (SameBodies(kept.Bodies, sol.Bodies) && CloseInTime(kept, sol)) { same = true; break; }
+                }
+
+                if (!same) { results.Add(sol); if (results.Count >= topK) { break; } }
+            }
+
+            return results;
+        }
+
+        /// <summary>Один и тот же бассейн дат: все остановки сдвинуты не больше чем на 0.6 % полёта (и ≥ 3 сут).</summary>
+        public static bool CloseInTime(RouteSolution a, RouteSolution b)
+        {
+            if (a == null || b == null || a.Times == null || b.Times == null || a.Times.Length != b.Times.Length) { return false; }
+            double tol = Math.Max(3d * 86400d, 0.006d * Math.Max(a.FlightS, b.FlightS));
+            for (int k = 0; k < a.Times.Length; k++)
+            {
+                if (Math.Abs(a.Times[k] - b.Times[k]) > tol) { return false; }
+            }
+
+            return true;
+        }
+
+        public static bool SameBodies(int[] a, int[] b)
+        {
+            if (a == null || b == null || a.Length != b.Length) { return false; }
+            for (int i = 0; i < a.Length; i++) { if (a[i] != b[i]) { return false; } }
+            return true;
+        }
+
+        private static int[] Reconstruct(List<BeamState> finalStates, List<BeamState>[] layers, int finalIndex, int stops)
+        {
+            var idx = new int[stops];
+            BeamState st = finalStates[finalIndex];
+            for (int layer = stops - 1; layer >= 1; layer--)
+            {
+                idx[layer] = st.TimeIdx;
+                if (layer == 1)
+                {
+                    idx[0] = st.T0Idx;
+                    break;
+                }
+
+                st = layers[layer - 1][st.Parent];
+            }
+
+            return idx;
+        }
+    }
+}

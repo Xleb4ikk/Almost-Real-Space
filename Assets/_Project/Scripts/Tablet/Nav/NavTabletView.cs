@@ -1380,10 +1380,21 @@ namespace Galilego.Tablet
             }
 
             string text = BodyName(routeModel.FromBody);
-            if (routeModel.ViaBody >= 0) { text += " → " + BodyName(routeModel.ViaBody); }
+            bool anyVia = false;
+            if (routeModel.ViaBodies != null && routeModel.ViaBodies.Count > 0)
+            {
+                for (int i = 0; i < routeModel.ViaBodies.Count; i++) { text += " → " + BodyName(routeModel.ViaBodies[i]); }
+                anyVia = true;
+            }
+            else if (routeModel.ViaBody >= 0)
+            {
+                text += " → " + BodyName(routeModel.ViaBody);
+                anyVia = true;
+            }
+
             text += " → " + BodyName(routeModel.ToBody);
             text += " · " + (routeModel.FlightSeconds / TabletTime.Day).ToString("0.#", CultureInfo.InvariantCulture) + " сут";
-            if (routeModel.ViaBody >= 0) { text += " · гравитационный манёвр"; }
+            if (anyVia) { text += " · гравитационный манёвр"; }
             window.Sub.text = text;
         }
 

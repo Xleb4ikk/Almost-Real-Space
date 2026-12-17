@@ -246,7 +246,8 @@ namespace Galilego.AgentScripts
 
             planner.Settings.Mode = flyby ? PlannerMode.Flyby : PlannerMode.Transfer;
             planner.Settings.To = target;
-            planner.Settings.Via = flyby ? via : -1;
+            planner.Settings.Vias.Clear();
+            if (flyby && via >= 0) { planner.Settings.Vias.Add(via); }
             bool found = planner.Search();
             PlanDraft draft = null;
             if (found && planner.BeginDraft())
@@ -263,17 +264,18 @@ namespace Galilego.AgentScripts
 
             // A far flyby window can make the n-body refinement throw (a planner-side issue); for the
             // preview, fall back to the patch-conic draft so the route window itself can be checked.
-            if (flyby && (draft == null || !draft.Valid) && planner.FlybyWindows.Count > 0 && planner.FlybySpec != null)
+            if (flyby && (draft == null || !draft.Valid) && planner.Routes.Count > 0 && planner.Selected >= 0 && planner.Selected < planner.Routes.Count)
             {
-                var rq = new FlybyRequest
+                RouteSolution sel = planner.Routes[planner.Selected];
+                RouteSpec rspec = sel.Spec;
+                var rq = new RouteRequest
                 {
-                    From = planner.FromBody, Via = planner.Settings.Via, To = planner.Settings.To,
-                    Capture = planner.FlybySpec != null ? planner.FlybySpec.Capture : CaptureKind.None,
-                    ArrivalAltitudeM = planner.Settings.ArrivalAltitudeKm * 1e3,
-                    CaptureEccentricity = planner.FlybySpec != null ? planner.FlybySpec.CaptureEccentricity : 0d,
+                    From = planner.FromBody, To = planner.Settings.To,
+                    Capture = rspec != null ? rspec.Capture : CaptureKind.None,
+                    ArrivalAltitudeM = rspec != null ? rspec.ParkRadiusTo - plannerWorld.Radius(rspec.Bodies[rspec.Bodies.Length - 1]) : planner.Settings.ArrivalAltitudeKm * 1e3,
+                    CaptureEccentricity = rspec != null ? rspec.CaptureEccentricity : 0d,
                 };
-                draft = FlybyPlanner.MakeDraft(planner.World, rq, planner.FlybySpec,
-                    planner.FlybyWindows[planner.Selected], null);
+                draft = MultiFlybyPlanner.MakeDraft(planner.World, rq, rspec, sel, null);
             }
 
             var swRoute = new System.Diagnostics.Stopwatch();
@@ -412,6 +414,60 @@ namespace Galilego.AgentScripts
             await Task.Delay(300);
             string saved = SaveTarget(path);
             return saved + " | found=" + planner.WindowCount + " status='" + planner.Status + "'";
+        }
+
+        public static Task<string> ShootPlannerFlyby() { return ShootPlannerFlybyResult(true, new[] { -1 }, false, 0d, "AgentScripts/out/nav-planner-flyby.png"); }
+
+        public static Task<string> ShootPlannerFlybyNormal() { return ShootPlannerFlybyResult(false, new[] { -1 }, false, 0d, "AgentScripts/out/nav-planner-flyby-normal.png"); }
+
+        public static Task<string> ShootPlannerFlybyLimit() { return ShootPlannerFlybyResult(true, new[] { -1 }, true, 900d, "AgentScripts/out/nav-planner-flyby-limit.png"); }
+
+        public static Task<string> ShootPlannerFlybyTwo() { return ShootPlannerFlybyResult(true, new[] { -2, -1 }, false, 0d, "AgentScripts/out/nav-planner-flyby-two.png"); }
+
+        /// <summary>
+        /// Preview of the gravity-assist route planner. viaSpec entries: -1 = Aeolus, -2 = the start body,
+        /// any other value = explicit body index.
+        /// </summary>
+        private static async Task<string> ShootPlannerFlybyResult(bool maximize, int[] viaSpec, bool limit, double maxDays, string path)
+        {
+            if (!Resolve() || planner == null || plannerWorld == null) { return "rig not built"; }
+            view.CloseAllTabs();
+            view.ShowTab(NavTab.Planner);
+            view.SetMaximized(NavTab.Planner, maximize);
+
+            int from = plannerWorld.ParentOf(plannerWorld.ShipBody()) >= 0 ? plannerWorld.ShipBody() : -1;
+            int parent = from >= 0 ? plannerWorld.ParentOf(from) : -1;
+            int target = -1, aeon = -1;
+            for (int i = 0; i < plannerWorld.BodyCount; i++)
+            {
+                if (plannerWorld.ParentOf(i) != parent) { continue; }
+                string n = plannerWorld.BodyName(i) ?? string.Empty;
+                if (n.IndexOf("Metus", System.StringComparison.OrdinalIgnoreCase) >= 0) { target = i; }
+                if (n.IndexOf("Aeolus", System.StringComparison.OrdinalIgnoreCase) >= 0) { aeon = i; }
+            }
+
+            if (target < 0) { return "no target body"; }
+            planner.Settings.Mode = PlannerMode.Flyby;
+            planner.Settings.To = target;
+            planner.Settings.OptimizeOrder = true;
+            planner.Settings.LimitFlightTime = limit;
+            planner.Settings.MaxFlightDays = maxDays > 0d ? maxDays : 900d;
+            planner.Settings.StayAtBody = true;
+            planner.Settings.Vias.Clear();
+            foreach (int spec in viaSpec)
+            {
+                int b = spec == -1 ? aeon : spec == -2 ? from : spec;
+                if (b >= 0) { planner.Settings.Vias.Add(b); }
+            }
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            bool found = planner.Search();
+            sw.Stop();
+            view.Tick(0.25f, 0d);
+            await Task.Delay(350);
+            string saved = SaveTarget(path);
+            return saved + " | found=" + found + " routes=" + planner.WindowCount + " ms=" + sw.ElapsedMilliseconds
+                + " status='" + planner.Status + "'";
         }
 
         /// <summary>All three windows open at once, cascaded: the floating-workspace picture.</summary>
