@@ -5,8 +5,8 @@ namespace Galilego.Tablet
 {
     /// <summary>
     /// NAV//CONSOLE: терминальный «скин» навигационного планшета. Не меняет раскладку и логику —
-    /// подключает NavConsole.uss поверх NavTablet.uss, ставит моноширинный шрифт и добавляет
-    /// несколько декоративных слоёв (уголки активного окна, скан-линии, строка подсказок).
+    /// подключает NavConsole.uss поверх NavTablet.uss и ставит моноширинный шрифт.
+    /// Без декоративных слоёв: ни CRT-сканов, ни уголков, ни строки подсказок поверх карты.
     ///
     /// Вызывается один раз из NavTabletView.TryBind после привязки окон: <c>NavConsoleSkin.Apply(root);</c>.
     /// Чтобы вернуть прежний вид — убрать эту строку (всё остальное остаётся совместимым).
@@ -15,17 +15,8 @@ namespace Galilego.Tablet
     {
         public const string RootClass = "nav-console";
 
-        /// <summary>Едва заметные горизонтальные линии поверх карты (эффект ЭЛТ, в референсе — клавиша X CRT).</summary>
-        public static bool Scanlines = true;
-
-        /// <summary>Строка подсказок управления внизу карты.</summary>
-        public static bool Hints = true;
-
         // Порядок как в NavTabletView.Tabs: номер окна = номер «канала».
         private static readonly string[] WindowSlugs = { "frames", "plan", "route", "planner" };
-        private static readonly string[] Corners = { "tl", "tr", "bl", "br" };
-
-        private static Texture2D scanTexture;
 
         public static void Apply(VisualElement root)
         {
@@ -47,7 +38,6 @@ namespace Galilego.Tablet
             AttachFont(root, panelRoot);
             DecorateWindows(root);
             DecorateChrome(root);
-            AddMapLayers(root);
         }
 
         // ------------------------------------------------------------------ стиль и шрифт
@@ -126,15 +116,6 @@ namespace Galilego.Tablet
                 {
                     title.text = (i + 1).ToString("00") + " " + title.text.ToUpperInvariant();
                 }
-
-                // Яркие уголки активного окна. Рисуются рамками USS, picking выключен — на ресайз и drag не влияют.
-                for (int c = 0; c < Corners.Length; c++)
-                {
-                    var corner = new VisualElement { pickingMode = PickingMode.Ignore };
-                    corner.AddToClassList("nc-corner");
-                    corner.AddToClassList("nc-corner--" + Corners[c]);
-                    window.Add(corner);
-                }
             }
         }
 
@@ -148,69 +129,6 @@ namespace Galilego.Tablet
             root.Q("chip-center")?.AddToClassList("nc-chip");
             root.Q("chip-frame")?.AddToClassList("nc-chip");
             root.Q("side-toggle")?.AddToClassList("nc-chip");
-        }
-
-        // ------------------------------------------------------------------ слои поверх карты
-
-        private static void AddMapLayers(VisualElement root)
-        {
-            VisualElement mapView = root.Q("map-view");
-            if (mapView == null)
-            {
-                return;
-            }
-
-            if (Scanlines)
-            {
-                var scan = new VisualElement { pickingMode = PickingMode.Ignore, name = "nc-scan" };
-                scan.AddToClassList("nc-scan");
-                scan.style.backgroundImage = new StyleBackground(ScanTexture());
-                scan.style.backgroundRepeat = new StyleBackgroundRepeat(new BackgroundRepeat(Repeat.Repeat, Repeat.Repeat));
-                mapView.Add(scan);
-            }
-
-            if (Hints)
-            {
-                // Только то, что реально есть в управлении картой: вращение, масштаб, сброс вида, выход.
-                var hints = new Label(HintText()) { pickingMode = PickingMode.Ignore, name = "nc-hints" };
-                hints.enableRichText = true;
-                hints.AddToClassList("nc-hints");
-                mapView.Add(hints);
-            }
-        }
-
-        private static string HintText()
-        {
-            string key = ColorUtility.ToHtmlStringRGB(NavTheme.Main);
-            return "<color=#" + key + ">ЛКМ/ПКМ</color> вращать  │  "
-                 + "<color=#" + key + ">КОЛЕСО</color> масштаб  │  "
-                 + "<color=#" + key + ">2×КЛИК</color> сброс вида  │  "
-                 + "<color=#" + key + ">E/ESC</color> выход";
-        }
-
-        /// <summary>Плитка 1×3: две прозрачные строки и одна тёмная — повторяется по всей карте.</summary>
-        private static Texture2D ScanTexture()
-        {
-            if (scanTexture != null)
-            {
-                return scanTexture;
-            }
-
-            scanTexture = new Texture2D(1, 3, TextureFormat.RGBA32, false)
-            {
-                name = "NavConsoleScan",
-                filterMode = FilterMode.Point,
-                wrapMode = TextureWrapMode.Repeat,
-                hideFlags = HideFlags.HideAndDontSave,
-            };
-            scanTexture.SetPixels32(new[]
-            {
-                new Color32(0, 0, 0, 0),
-                new Color32(0, 0, 0, 0),
-                new Color32(0, 0, 0, 46),
-            });
-            scanTexture.Apply(false, true);
-            return scanTexture;
         }
     }
 }

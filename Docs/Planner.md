@@ -58,10 +58,11 @@ frames panel (its `Opened` handler), and opening the frames panel calls
 the player can switch directly with one click; the first panel collapses
 automatically.
 
-`NavTabletPanelSettings` now matches **width** (`m_Match: 0`, reference
-1024×576). At the user's 1250×840 window the old 0.5 match scaled by height and
-cropped the right side of the tablet, which cut the plan tiles and the heat map;
-matching width fits the whole tablet horizontally.
+`NavTabletPanelSettings` matches **width** (`m_Match: 0`) with a **1280×720** reference
+resolution (the compact console layout instead of the old 1024×576 reference). At the
+user's 1250×840 window the old 0.5 match scaled by height and cropped the right side of
+the tablet, which cut the plan tiles and the heat map; matching width fits the whole
+tablet horizontally.
 
 The drawer layout is a two-column scroll:
 

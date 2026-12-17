@@ -1,9 +1,11 @@
 /* ==========================================================================
    NAV//CONSOLE — терминальная тема навигационного планшета.
 
-   Лежит ПОВЕРХ NavTablet.uss и только перекрашивает: рамки, цвета, шрифт,
-   выбор «инверсией». Раскладку (flex, размеры) не трогает. Подключается
-   из NavConsoleSkin.Apply(), класс .nav-console ставится на корень.
+   Лежит ПОВЕРХ NavTablet.uss: перекрашивает рамки, цвета, шрифт, выбор
+   «инверсией» и подстраивает под терминал токены кегля, чекбоксы и теги.
+   Компактные размеры клавиш, иконок, полей и отступов — в NavTablet.uss и
+   NavTabletPlanner.uss. Подключается из NavConsoleSkin.Apply(), класс .nav-console
+   ставится на корень.
 
    Токены ниже ДОЛЖНЫ совпадать с NavTheme.cs (там та же палитра для карты).
    Правила смысла цвета сохранены:
@@ -28,8 +30,8 @@
     --nc-thrust: #F59A2E;
     --nc-warn: #F0DC72;
     --nc-danger: #F25757;
-    --nc-fs: 12px;
-    --nc-fs-sm: 11px;
+    --nc-fs: 10.5px;
+    --nc-fs-sm: 9px;
 
     color: var(--nc-text);
     font-size: var(--nc-fs);
@@ -207,21 +209,6 @@
     color: var(--nc-main);
 }
 
-/* Яркие уголки у активного окна (рисует NavConsoleSkin). */
-.nav-console .nc-corner {
-    position: absolute;
-    width: 9px;
-    height: 9px;
-    display: none;
-    border-width: 0;
-    border-color: var(--nc-bright);
-}
-.nav-console .nc-win.win--focus > .nc-corner { display: flex; }
-.nav-console .nc-corner--tl { left: -2px;  top: -2px;    border-left-width: 2px;  border-top-width: 2px; }
-.nav-console .nc-corner--tr { right: -2px; top: -2px;    border-right-width: 2px; border-top-width: 2px; }
-.nav-console .nc-corner--bl { left: -2px;  bottom: -2px; border-left-width: 2px;  border-bottom-width: 2px; }
-.nav-console .nc-corner--br { right: -2px; bottom: -2px; border-right-width: 2px; border-bottom-width: 2px; }
-
 /* ---------------------------------------------------------------- кнопки */
 
 .nav-console .btn,
@@ -354,10 +341,10 @@
 
 /* Переключатель орбиты — чекбокс [■] / [ ] вместо «пилюли» */
 .nav-console .sw {
-    width: 12px;
-    min-width: 12px;
-    height: 12px;
-    min-height: 12px;
+    width: 10px;
+    min-width: 10px;
+    height: 10px;
+    min-height: 10px;
     background-color: var(--nc-bg);
     border-width: 1px;
     border-color: var(--nc-dim);
@@ -444,8 +431,9 @@
 .nav-console .planner-tick { color: var(--nc-dim); }
 
 .nav-console .planner-tag {
-    color: var(--nc-bg);
-    background-color: var(--nc-dim);
+    color: var(--nc-dim);
+    background-color: transparent;
+    padding: 0 2px;
     border-radius: 0;
 }
 .nav-console .planner-readout { color: var(--nc-text); }
@@ -505,27 +493,8 @@
 }
 .nav-console .planner-remove { color: var(--nc-danger); }
 
-/* ---------------------------------------------------------------- слои поверх карты (создаёт Skin) */
-
-.nav-console .nc-scan {
-    position: absolute;
-    left: 0;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    background-repeat: repeat;
-}
-
-.nav-console .nc-hints {
-    position: absolute;
-    left: 50%;
-    bottom: 5px;
-    translate: -50% 0;
-    color: var(--nc-dim);
-    font-size: var(--nc-fs-sm);
-    white-space: nowrap;
-    background-color: rgba(5, 12, 13, 0.72);
-    padding: 1px 8px;
-    border-width: 1px;
-    border-color: var(--nc-line);
+/* Компактная плотность: счётчики узлов и номеров карточек тоже квадратные. */
+.nav-console .mc-num,
+.nav-console .route-card-num {
+    border-radius: 0;
 }

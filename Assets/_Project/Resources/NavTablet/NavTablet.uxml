@@ -49,13 +49,6 @@
 
             <ui:VisualElement name="map" class="map">
                 <ui:VisualElement name="map-view" class="map-view" />
-                <nav:NavPlotGrid name="map-plot" class="map-grid" picking-mode="Ignore" />
-
-                <!-- instrument bezel: four corner marks, no full frame -->
-                <ui:VisualElement class="map-corner map-corner--tl" picking-mode="Ignore" />
-                <ui:VisualElement class="map-corner map-corner--tr" picking-mode="Ignore" />
-                <ui:VisualElement class="map-corner map-corner--bl" picking-mode="Ignore" />
-                <ui:VisualElement class="map-corner map-corner--br" picking-mode="Ignore" />
 
                 <!-- HUD: four reserved corners, text is vector UI (crisp at any resolution) -->
                 <ui:VisualElement name="hud-tl" class="hud hud-tl" picking-mode="Ignore">
@@ -71,7 +64,6 @@
                             <ui:Label text="↑" class="hud-compass-arrow" picking-mode="Ignore" />
                             <ui:Label name="hud-north" class="hud-compass-text" picking-mode="Ignore" />
                         </ui:VisualElement>
-                        <nav:NavTiltGauge name="hud-tilt-gauge" class="hud-gauge" picking-mode="Ignore" />
                         <ui:Label name="hud-tilt" class="hud-compass-text" picking-mode="Ignore" />
                     </ui:VisualElement>
                     <ui:Button name="map-reset" text="Сбросить вид" class="btn hud-reset" />
@@ -81,7 +73,6 @@
                     <ui:VisualElement name="hud-note-card" class="hud-card" picking-mode="Ignore">
                         <ui:Label name="hud-note" class="hud-note" picking-mode="Ignore" />
                     </ui:VisualElement>
-                    <ui:Label name="hud-hint" text="Тяните карту — вращать. Колесо — масштаб. Двойной щелчок — сбросить вид." class="hud-hint" picking-mode="Ignore" />
                 </ui:VisualElement>
 
                 <ui:VisualElement name="hud-br" class="hud hud-br hud-scale" picking-mode="Ignore">

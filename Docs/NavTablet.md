@@ -24,10 +24,19 @@ A rail key **toggles** its window: it does not swap one page for another. Every 
 be open at once; the one you touched comes to the front, and each remembers its last
 position and size across closing and reopening. Windows can be moved anywhere over the
 map well — but **never over the top bar or the line-length bar**: `.windows` (the host) is
-inset to the map well in USS (`top: 57px; bottom: 66px`), so the clocks and the
+inset to the map well in USS (`top: 40px; bottom: 46px`), so the clocks and the
 forecast / history sliders stay readable and usable and no window leaves a stub of them
-peeking out beside it. Windows are resized from any edge or corner (the bottom-right grip
-marks the corner). The rail stays on top of the windows, so the keys are always reachable.
+peeking out beside it. The inset stays in step with the chrome: `.topbar` is 34 px plus
+the 6 px map margin, and `.trailbar` is 30 px plus 8 px margin and the 8 px stage padding.
+Windows are resized from any edge or corner (the bottom-right grip marks the corner). The
+rail stays on top of the windows, so the keys are always reachable.
+
+**Compact density.** The panel reference is **1280×720** (matched by width) and the
+NAV//CONSOLE sheet keeps the controls dense: top bar 34 px, trail bar 30 px, rail 36 px
+wide with 30 px keys and 14 px glyphs, window title bar 30 px, keys 20–22 px, fields
+18 px, planner rows 20 px, body type 10–10.5 px and captions 9 px. A 1250–1920 px window
+now renders the layout at a sane desktop scale instead of magnifying the old 1024×576
+reference by 1.2–1.9×.
 
 **Maximize.** Every title bar has a maximize key on the right (a square; two squares while
 maximized, `NavWinGlyph`), and a double click on the title bar does the same. A maximized
@@ -54,7 +63,7 @@ Three zones side by side, each scrolling on its own, with the actions pinned bel
 (a window narrower than ~760 UI stacks the zones into one column instead):
 
 ```
-┌ settings 220 ──┬ map (flex) ─────────────────────┬ result 248 ─────┐
+┌ settings 188 ──┬ map (flex) ─────────────────────┬ result 232 ─────┐
 │ mode           │ search span / flight limit  Find │ found windows   │
 │ route          │ ΔV map: date × flight time       │  № date days ΔV │
 │ departure      │   colour = cost, bright = cheap  │ selected window │
@@ -79,8 +88,10 @@ community's porkchop-plot tools):
 * The result column leads with the answer: a large ΔV figure, a budget bar, and a plain
   sentence ("Запас … останется …" / "Не хватает …"), then the key–value details, then the
   impulses of the built plan. Secondary text is `--tx3` (6:1 contrast on the plate).
-* Text is 12–13 px (UI units) for data and 11 px for captions; rows are 26 px; every
-  control has a text label — no icon-only buttons.
+* Text is 10–11 px (UI units) for data and 9–9.5 px for captions; table rows are 20 px;
+  every control has a text label — no icon-only buttons. These compact sizes pair with
+  the 1280×720 panel reference (before 2026-12-17 the reference was 1024×576 and the
+  same values were 12–13 px with 26 px rows).
 
 ### The route window
 
@@ -102,11 +113,11 @@ preview recipe are in **[`Docs/NavRoute.md`](NavRoute.md)**.
 ### The tab rail
 
 The tabs are a **vertical rail on the map's right edge**, floating over the map where the
-thumb of a hand holding the tablet would reach them. The rail is 52 px wide (44 px keys,
-4 px inset), dark like the map well. A key is a 44×44 raised instrument button; its glyph
-is a 20 px line icon drawn in a 24-unit box with a 1.5-unit stroke. Solid ink is reserved
-for the one element that carries the meaning: the burn node on the route, the best window
-in the plot.
+thumb of a hand holding the tablet would reach them. The compact console rail is 36 px
+wide (30 px keys, 3 px inset), dark like the map well. A key is a 30×30 raised terminal
+key; its glyph is a 14 px line icon drawn in a 24-unit box with a 1.75-unit stroke. Solid
+ink is reserved for the one element that carries the meaning: the burn node on the route,
+the best window in the plot.
 
 The four glyphs say what the window is, not what the widget is:
 
@@ -118,8 +129,8 @@ The four glyphs say what the window is, not what the widget is:
 | Планировщик | 3×3 window field with the best cell lit | the window's own porkchop plot, not a calendar or a magnifier |
 
 **Every open window's key takes the ice glyph**, so the rail reads as a list of open
-windows rather than a radio group. The plan count is a 13 px counter badge on its key — it
-stays visible when the plan window is closed.
+windows rather than a radio group. The plan count is a 13×12 px counter badge (8.5 px
+type) on its key — it stays visible when the plan window is closed.
 
 **An icon alone is ambiguous, so the window names itself.** The title bar carries the title
 and a one-line subject. There is no cross: a rail key is the open/close control. The rail
@@ -135,8 +146,8 @@ edit; only a genuinely new glyph adds a case to `NavTabIcon`.
 
 The icons are `NavTabIcon` (Painter2D), not imported assets: they inherit the key's USS
 `color` and repaint on hover/press/active, so the state is one class on the parent key,
-not a second icon set. The 44 px keys are also the minimum touch target; the rail still
-works with a mouse and a gamepad focus ring.
+not a second icon set. The 30 px compact keys are a mouse/gamepad target; the rail still
+works with a gamepad focus ring.
 
 `NavTab.Planner` exists only after `AttachPlanner`; the tab is disabled until then.
 `PlannerView.Committed` opens the plan window so the player sees what "В план" did.
@@ -156,7 +167,7 @@ The tablet owns the OS cursor while it is open. USS cursor keywords are Editor-o
 | window title bar | four-way move |
 | window edge / corner | horizontal, vertical or diagonal resize |
 
-The resize band is 7 px; the visible corner grip is a 16 px target. Dragging and resizing
+The resize band is 6 px; the visible corner grip is 12 px (a 13 px corner target). Dragging and resizing
 re-apply the cursor on every pointer move, and `NavTabletStation` restores the game cursor
 when the overlay closes. The map/planet deliberately keeps the **normal arrow**: rotating
 it is direct manipulation, not a control that needs its own cursor.
@@ -169,28 +180,30 @@ The plate has **one light from above**. That is the whole material rule:
   `translate: 0 1px` while pressed (`.btn`, `.side-toggle`, `.hud-reset`).
 * **Fields** are inset wells: dark top/left borders, a lighter bottom border, and a
   cyan border on focus (`.tf`, `.dd`).
-* **The map is a recessed well**: dark top/left, catch light bottom/right, and four
-  corner marks. Inside it, `NavPlotGrid` draws a **polar graticule** — four distance
-  rings, eight spokes and 32 px edge ticks at 7/16 alpha — as screen-space UI, not
-  bitmap, so the hairlines stay one device pixel. It is a plotting sheet, not a
-  full-period orbit; it never rotates with the frame.
-* **The turntable has an instrument**: `NavTiltGauge` draws the elevation as a
-  semicircular 0–90° scale with a lit needle. The numeric "Наклон 68°" stays next to it
-  and the gauge is hidden in surface view (`ShowTilt = false`). `TiltDegrees` is the
-  property name: a property called `Angle` shadows `UnityEngine.UIElements.Angle` and
-  breaks `Angle.Degrees` inside the class (paid for once).
+* **The map is a clean recessed well**: dark top/left, catch light bottom/right, and
+  a static procedural **star field** behind the orbital view (dense faint dust stars,
+  sparser mid stars with a small bloom, and a few bright ones with a short four-point
+  glint — drawn into the map bitmap, seeded deterministically, never moving with the
+  camera). Nothing else is painted over the map — no polar graticule, no centre reticle, no edge
+  ticks, no corner marks, no CRT scanlines and no persistent control hints. The old
+  `NavPlotGrid`, `NavTiltGauge` dial and `NavConsoleSkin` scan/hint layers are gone from
+  the scene: the top-right HUD keeps only the text "Вверх / Наклон N°" (`ShowTilt = false`
+  hides the tilt line on the surface) and the reset key. `TiltDegrees` stays the class's
+  property name because a property called `Angle` shadows `UnityEngine.UIElements.Angle`
+  and breaks `Angle.Degrees` inside the class (paid for once).
 * **The plan and planner windows have a procedures spine**: each section has a 1 px left
   border and a 22 px numbered node that cuts the spine, so a list of burns reads like a
   flight-procedure card, not a stack of boxes. Cards touch (`margin-bottom: 0`) and the
   spine is continuous; the numbered node is the only break.
 * **The title is marked**: a 2 × 26 px ice bar on `.app-title`, and a 2 × 16 px version in
   every window title bar (`.win-mark`), the same accent as the open window's rail key.
-* **A window is a plate, not a card**: 2 px corners, a 1 px `--line-hi` border, a 34 px
+* **A window is a plate, not a card**: 2 px corners, a 1 px `--line-hi` border, a 30 px
   title bar with a six-dot drag grip (`NavWindowGrip`, Painter2D) and a resize grip in the
-  bottom-right corner (`NavResizeGrip`). The focused window takes the ice border and mark;
-  background windows stay graphite. Dragging is title-bar only and resizing is the outer
-  ~7 px of every edge/corner, so scrollbars, fields and buttons inside the body keep their
-  normal gestures. Windows are clamped to the map well; the rail stays above them.
+  bottom-right corner (`NavResizeGrip`). The console skin hides the grip and squares the
+  title-bar key. The focused window takes the ice border and mark; background windows stay
+  graphite. Dragging is title-bar only and resizing is the outer ~6 px of every
+  edge/corner, so scrollbars, fields and buttons inside the body keep their normal gestures.
+  Windows are clamped to the map well; the rail stays above them.
 
 Corners are square on the plate and rounded on the controls: panels 0–2 px, fields and
 small keys 4 px, standard keys 5 px, the primary key 7 px, the popup 8 px. The fader is
@@ -387,8 +400,8 @@ $u = "C:\Users\xleb4ikk\AppData\Local\Unity\bin\unity.exe"
 ```
 
 The PNGs land in `AgentScripts/out/`. `Status()` prints the resolved font
-(`unityFont=NotoSans-SemiBold`), the reference layout (1024×576, map 1001.6×451.2,
-windows host = the map well, 1024×453, rail 52) and the last focused window.
+(`unityFont=NotoSans-SemiBold`), the reference layout (1280×720, map 1262×632 at the
+preview target, windows host = the map well, 1280×634, rail 36) and the last focused window.
 `ShootPlannerFound/Max/Plan` run a real search to the first "Mars" (or the first other body),
 select the best window and, for `Plan`, wait for the n-body refinement (≤ 20 s); the file
 name and the planner status are returned. The rig's map renderer is

@@ -78,9 +78,11 @@ namespace Galilego.Tablet
             p.lineWidth = 1f;
             p.lineCap = LineCap.Round;
 
+            // Strokes follow the grip box, so the compact corner keeps all three.
+            float step = Mathf.Max(2f, (Mathf.Min(w, h) - 6f) * 0.5f);
             for (int i = 0; i < 3; i++)
             {
-                float offset = 2f + (i * 4f);
+                float offset = 2f + (i * step);
                 p.BeginPath();
                 p.MoveTo(new Vector2(offset, h - 2f));
                 p.LineTo(new Vector2(w - 2f, offset));

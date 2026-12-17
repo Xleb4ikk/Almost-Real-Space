@@ -66,7 +66,7 @@ namespace Galilego.Tablet
             Painter2D p = ctx.painter2D;
             p.strokeColor = tint;
             p.fillColor = tint;
-            p.lineWidth = 1.5f * s;
+            p.lineWidth = 1.75f * s;
             p.lineCap = LineCap.Butt;
             p.lineJoin = LineJoin.Miter;
 

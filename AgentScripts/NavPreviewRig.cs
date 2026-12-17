@@ -111,9 +111,9 @@ namespace Galilego.AgentScripts
             view.AttachPlanner(planner, () => 5200d);
             view.ShowTab(NavTab.Plan);
 
-            // Match the map view's pixel aspect (1002 x 451 UI at 1.25 = 1253 x 564), so the
-            // preview does not stretch the map the way a mismatched texture would.
-            renderer = new NavMapRenderer(1253, 564, false);
+            // Match the map view's pixel aspect at the 1280x720 reference (1262 x 632 UI = 1 px per unit),
+            // so the preview does not stretch the map the way a mismatched texture would.
+            renderer = new NavMapRenderer(1262, 632, false);
             DrawMap(runner);
             MethodInfo rebuild = typeof(NavTabletView).GetMethod("RebuildCards", BindingFlags.Instance | BindingFlags.NonPublic);
             if (rebuild != null) { rebuild.Invoke(view, null); }
@@ -381,10 +381,12 @@ namespace Galilego.AgentScripts
 
             // Any body except the one the ship orbits: the first "Mars", otherwise the first other body.
             int from = plannerWorld.ShipBody();
+            int parent = from >= 0 ? plannerWorld.ParentOf(from) : -1;
             int destination = -1;
             for (int i = 0; i < plannerWorld.BodyCount; i++)
             {
                 if (i == from) { continue; }
+                if (parent >= 0 && plannerWorld.ParentOf(i) != parent) { continue; }
                 string name = plannerWorld.BodyName(i) ?? string.Empty;
                 if (name.IndexOf("mars", System.StringComparison.OrdinalIgnoreCase) >= 0) { destination = i; break; }
                 if (destination < 0) { destination = i; }

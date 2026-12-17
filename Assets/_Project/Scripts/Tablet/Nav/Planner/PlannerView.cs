@@ -25,8 +25,8 @@ namespace Galilego.Tablet
         private const float StackBelow = 730f;   // ...and the width below which they stack again (hysteresis)
         private const int XTicks = 5;
         private const int YTicks = 5;
-        private const float XTickWidth = 56f;
-        private const float YTickHeight = 14f;
+        private const float XTickWidth = 44f;
+        private const float YTickHeight = 11f;
 
         private static readonly NumberFormatInfo Grouped = new NumberFormatInfo { NumberGroupSeparator = " ", NumberDecimalDigits = 0 };
 
@@ -662,7 +662,7 @@ namespace Galilego.Tablet
             planBody.Add(planKv);
             var cap = new Label("Импульсы");
             cap.AddToClassList("planner-caption");
-            cap.style.marginTop = 10f;
+            cap.style.marginTop = 6f;
             planBody.Add(cap);
             impulseHost = new VisualElement();
             impulseHost.AddToClassList("planner-impulses");

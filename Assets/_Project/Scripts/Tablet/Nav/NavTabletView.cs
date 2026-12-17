@@ -111,9 +111,9 @@ namespace Galilego.Tablet
 
         private const float WindowMinWidth = 280f;
         private const float WindowMinHeight = 280f;
-        private const float ResizeEdgePx = 7f;
-        private const float ResizeCornerPx = 16f;
-        private const float RailWidth = 52f;
+        private const float ResizeEdgePx = 6f;
+        private const float ResizeCornerPx = 13f;
+        private const float RailWidth = 36f;
 
         /// <summary>Gap between a maximized window and the screen edge / the rail.</summary>
         private const float WorkspaceGap = 8f;
@@ -203,7 +203,6 @@ namespace Galilego.Tablet
         // map HUD
         private VisualElement hudLegend, hudRows, hudCompass, hudNoteCard, hudScaleHost, hudScaleBar;
         private Label hudTitle, hudNorth, hudTilt, hudNote, hudScaleText;
-        private NavTiltGauge hudGauge;
         private NavHud hudSource;
         private string hudSignature = string.Empty;
         private float hudScalePx = -1f;
@@ -442,8 +441,8 @@ namespace Galilego.Tablet
 
         private Vector2 DefaultWindowPos(NavWindow window)
         {
-            float hostWidth = windowsHost != null ? windowsHost.resolvedStyle.width : 1024f;
-            if (!(hostWidth > 1f)) { hostWidth = 1024f; }
+            float hostWidth = windowsHost != null ? windowsHost.resolvedStyle.width : 1280f;
+            if (!(hostWidth > 1f)) { hostWidth = 1280f; }
 
             // Start just left of the rail and inside the map well; after that the window is free.
             float x = hostWidth - RailWidth - 12f - (window.Cascade * 26f) - window.FittedWidth;
@@ -507,8 +506,8 @@ namespace Galilego.Tablet
         {
             float hostWidth = windowsHost != null ? windowsHost.resolvedStyle.width : 0f;
             float hostHeight = windowsHost != null ? windowsHost.resolvedStyle.height : 0f;
-            if (!(hostWidth > 1f)) { hostWidth = 1024f; }
-            if (!(hostHeight > 1f)) { hostHeight = 453f; }
+            if (!(hostWidth > 1f)) { hostWidth = 1280f; }
+            if (!(hostHeight > 1f)) { hostHeight = 634f; }
             float top = Mathf.Max(WorkspaceGap, MapInsetTop());
             float left = WorkspaceGap;
             float right = hostWidth - RailWidth - WorkspaceGap;
@@ -773,8 +772,8 @@ namespace Galilego.Tablet
         {
             float hostWidth = windowsHost != null ? windowsHost.resolvedStyle.width : 0f;
             float hostHeight = windowsHost != null ? windowsHost.resolvedStyle.height : 0f;
-            if (!(hostWidth > 1f)) { hostWidth = 1024f; }
-            if (!(hostHeight > 1f)) { hostHeight = 453f; }
+            if (!(hostWidth > 1f)) { hostWidth = 1280f; }
+            if (!(hostHeight > 1f)) { hostHeight = 634f; }
 
             float minWidth = Mathf.Min(window.MinWidth, hostWidth);
             float minHeight = Mathf.Min(window.MinHeight, hostHeight);
@@ -1018,8 +1017,6 @@ namespace Galilego.Tablet
             hudTilt = root.Q<Label>("hud-tilt");
             hudNoteCard = root.Q("hud-note-card");
             hudNote = root.Q<Label>("hud-note");
-            hudGauge = root.Q<NavTiltGauge>("hud-tilt-gauge");
-            if (hudGauge != null) { hudGauge.style.display = DisplayStyle.None; }
             hudScaleHost = root.Q("hud-br");
             hudScaleText = root.Q<Label>("hud-scale-text");
             hudScaleBar = root.Q("hud-scale-bar");
@@ -1760,11 +1757,6 @@ namespace Galilego.Tablet
             hudNorth.text = string.IsNullOrEmpty(h.NorthLabel) ? "Верх" : h.NorthLabel;
             hudTilt.text = h.ShowTilt ? "Наклон " + h.TiltDegrees.ToString(CultureInfo.InvariantCulture) + "°" : string.Empty;
             SetShown(hudTilt, h.ShowTilt);
-            if (hudGauge != null)
-            {
-                SetShown(hudGauge, h.ShowTilt);
-                if (h.ShowTilt) { hudGauge.TiltDegrees = h.TiltDegrees; }
-            }
 
             bool hasNote = !string.IsNullOrEmpty(h.Note);
             hudNote.text = h.Note;

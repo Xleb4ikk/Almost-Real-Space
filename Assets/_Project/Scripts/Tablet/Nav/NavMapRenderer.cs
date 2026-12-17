@@ -90,7 +90,8 @@ namespace Galilego.Tablet
         private readonly List<PickEntry> picks = new List<PickEntry>();
 
         /// <summary>
-        /// A fixed, very dim star field behind the map. Static on purpose: it is
+        /// Fixed star field behind the map: three layers (dust, mid stars, a few bright
+        /// ones with a short glint), seeded by cell coordinates. Static on purpose: it is
         /// backdrop, not world geometry, so it must never read as a moving body.
         /// </summary>
         private readonly List<Star> stars = new List<Star>();
@@ -99,8 +100,8 @@ namespace Galilego.Tablet
         {
             public int X;
             public int Y;
-            public byte Brightness;
-            public bool Glint;
+            public Color32 Color;
+            public byte Kind;   // 0 dust, 1 mid (small bloom), 2 bright (halo + cross glint)
         }
 
         /// <summary>Pick currently under the cursor. Kept between draws so a tag can expand in place.</summary>
@@ -510,46 +511,62 @@ namespace Galilego.Tablet
 
         private void BuildStarfield(int width, int height)
         {
-            const int cell = 22;
+            stars.Clear();
+
+            // Dust stars are dense and faint; mid stars are sparser and brighter; bright
+            // stars are a rare sprinkle with a halo and glint so the sky has depth.
+            ScatterStars(width, height, 13, 0x9E3779B9u, 0.26f, 42, 112, 0);
+            ScatterStars(width, height, 61, 0x7F4A7C15u, 0.34f, 120, 200, 1);
+            ScatterStars(width, height, 173, 0xB5297A4Du, 0.46f, 205, 255, 2);
+        }
+
+        private void ScatterStars(int width, int height, int cell, uint seed, float chance, int minB, int maxB, byte kind)
+        {
             for (int cy = 0; cy < height; cy += cell)
             {
                 for (int cx = 0; cx < width; cx += cell)
                 {
-                    uint h = Hash(cx, cy);
-                    if ((h & 7u) != 0u)
+                    uint h = Hash(cx + (int)(seed & 0xFFFFu), cy + (int)(seed >> 16), seed);
+                    if (((h & 0xFFFFu) / 65536f) >= chance)
                     {
                         continue;
                     }
 
-                    int x = cx + (int)((h >> 8) % cell);
-                    int y = cy + (int)((h >> 16) % cell);
-                    int brightness = 18 + (int)((h >> 24) % 46u);
-                    if (((h >> 5) & 63u) == 0u)
+                    int x = cx + (int)(((h >> 16) & 0xFFFFu) * (uint)cell >> 16);
+                    int y = cy + (int)(((h >> 8) & 0xFFFFu) * (uint)cell >> 16);
+                    if (x >= width || y >= height)
                     {
-                        brightness += 34;
+                        continue;
                     }
 
-                    stars.Add(new Star
-                    {
-                        X = x,
-                        Y = y,
-                        Brightness = (byte)Mathf.Clamp(brightness, 0, 120),
-                        Glint = ((h >> 11) & 7u) == 0u,
-                    });
+                    int brightness = minB + (int)((h >> 24) % (uint)(maxB - minB + 1));
+                    uint tintBits = (h >> 3) & 15u;
+                    float r = 1f, g = 1f, b = 1f;
+                    if (tintBits < 5u) { r = 0.82f; g = 0.90f; b = 1.0f; }        // cool blue-white
+                    else if (tintBits < 10u) { r = 1.0f; g = 0.98f; b = 0.94f; }  // neutral white
+                    else if (tintBits < 13u) { r = 1.0f; g = 0.91f; b = 0.78f; }  // warm cream
+                    else { r = 0.78f; g = 0.94f; b = 0.98f; }                     // pale cyan
+
+                    var color = new Color32(
+                        (byte)Mathf.Clamp(Mathf.RoundToInt(brightness * r), 0, 255),
+                        (byte)Mathf.Clamp(Mathf.RoundToInt(brightness * g), 0, 255),
+                        (byte)Mathf.Clamp(Mathf.RoundToInt(brightness * b), 0, 255),
+                        255);
+                    stars.Add(new Star { X = x, Y = y, Color = color, Kind = kind });
                 }
             }
         }
 
-        private static uint Hash(int x, int y)
+        private static uint Hash(int x, int y, uint seed)
         {
-            uint h = ((uint)x * 73856093u) ^ ((uint)y * 19349663u) ^ 0x9E3779B9u;
+            uint h = ((uint)x * 73856093u) ^ ((uint)y * 19349663u) ^ seed;
             h ^= h >> 13;
             h *= 0x85EBCA6Bu;
             h ^= h >> 16;
             return h;
         }
 
-        /// <summary>Dim backdrop stars inside the map viewport only (not behind the HUD panels).</summary>
+        /// <summary>Backdrop stars inside the map viewport only (not behind the HUD panels).</summary>
         private void DrawStarfield(RectInt rect)
         {
             for (int i = 0; i < stars.Count; i++)
@@ -561,16 +578,36 @@ namespace Galilego.Tablet
                     continue;
                 }
 
-                byte b = star.Brightness;
-                var color = new Color32((byte)(b * 0.72f), b, (byte)(b * 0.92f), 255);
-                canvas.PxBlend(star.X, star.Y, color, 0.85f);
-                if (star.Glint)
+                Color32 c = star.Color;
+                if (star.Kind == 0)
                 {
-                    canvas.PxBlend(star.X - 1, star.Y, color, 0.22f);
-                    canvas.PxBlend(star.X + 1, star.Y, color, 0.22f);
-                    canvas.PxBlend(star.X, star.Y - 1, color, 0.22f);
-                    canvas.PxBlend(star.X, star.Y + 1, color, 0.22f);
+                    canvas.PxBlend(star.X, star.Y, c, 0.92f);
+                    continue;
                 }
+
+                canvas.PxBlend(star.X, star.Y, c, 1f);
+                if (star.Kind == 1)
+                {
+                    canvas.PxBlend(star.X - 1, star.Y, c, 0.22f);
+                    canvas.PxBlend(star.X + 1, star.Y, c, 0.22f);
+                    canvas.PxBlend(star.X, star.Y - 1, c, 0.22f);
+                    canvas.PxBlend(star.X, star.Y + 1, c, 0.22f);
+                    continue;
+                }
+
+                // Bright star: a soft halo, a faint diagonal bloom and a short four-point glint.
+                canvas.PxBlend(star.X - 1, star.Y, c, 0.42f);
+                canvas.PxBlend(star.X + 1, star.Y, c, 0.42f);
+                canvas.PxBlend(star.X, star.Y - 1, c, 0.42f);
+                canvas.PxBlend(star.X, star.Y + 1, c, 0.42f);
+                canvas.PxBlend(star.X - 1, star.Y - 1, c, 0.14f);
+                canvas.PxBlend(star.X + 1, star.Y - 1, c, 0.14f);
+                canvas.PxBlend(star.X - 1, star.Y + 1, c, 0.14f);
+                canvas.PxBlend(star.X + 1, star.Y + 1, c, 0.14f);
+                canvas.PxBlend(star.X - 2, star.Y, c, 0.16f);
+                canvas.PxBlend(star.X + 2, star.Y, c, 0.16f);
+                canvas.PxBlend(star.X, star.Y - 2, c, 0.16f);
+                canvas.PxBlend(star.X, star.Y + 2, c, 0.16f);
             }
         }
 

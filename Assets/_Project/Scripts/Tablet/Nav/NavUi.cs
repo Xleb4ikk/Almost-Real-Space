@@ -6,7 +6,7 @@ namespace Galilego.Tablet
     /// <summary>Small UI Toolkit helpers shared by the navigation tablet views.</summary>
     public static class NavUi
     {
-        private const float ScrollerWidth = 7f;
+        private const float ScrollerWidth = 5f;
 
         /// <summary>
         /// The runtime theme draws a ScrollView's scroller as a wide light strip with arrow buttons. The tablet
@@ -85,7 +85,7 @@ namespace Galilego.Tablet
             {
                 Flat(dragger, thumb);
                 Fix(dragger, ScrollerWidth);
-                Round(dragger, 3.5f);
+                Round(dragger, 2.5f);
                 if (dragger.userData == null)
                 {
                     dragger.userData = "styled";

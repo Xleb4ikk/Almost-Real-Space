@@ -194,7 +194,7 @@ namespace Galilego.Tablet
 
             // Rail and the elapsed part.
             p.strokeColor = (Color)NavTheme.Line;
-            p.lineWidth = 3f;
+            p.lineWidth = 2f;
             p.BeginPath();
             p.MoveTo(new Vector2(pad, y));
             p.LineTo(new Vector2(pad + railWidth, y));
@@ -203,7 +203,7 @@ namespace Galilego.Tablet
             if (angle > 0f)
             {
                 p.strokeColor = enabled ? (Color)NavTheme.Main : (Color)NavTheme.OrbitMid;
-                p.lineWidth = 3f;
+                p.lineWidth = 2f;
                 p.BeginPath();
                 p.MoveTo(new Vector2(pad, y));
                 p.LineTo(new Vector2(x, y));
@@ -218,7 +218,7 @@ namespace Galilego.Tablet
                 p.strokeColor = bold ? (Color)NavTheme.Bright : (Color)NavTheme.Dim;
                 p.lineWidth = bold ? 1.8f : 1.2f;
                 p.BeginPath();
-                p.MoveTo(new Vector2(tx, y - (bold ? 8f : 6f)));
+                p.MoveTo(new Vector2(tx, y - (bold ? 6f : 5f)));
                 p.LineTo(new Vector2(tx, y - 3f));
                 p.Stroke();
             }
@@ -229,21 +229,21 @@ namespace Galilego.Tablet
                 p.fillColor = (Color)NavTheme.PanelBg;
                 p.strokeColor = (Color)NavTheme.Bg;
                 p.lineWidth = 1f;
-                Capsule(p, new Vector2(x, y), 15f, 22f);
+                Capsule(p, new Vector2(x, y), 11f, 16f);
                 p.Fill();
                 p.Stroke();
 
                 p.fillColor = (Color)NavTheme.Bright;
                 p.strokeColor = (Color)NavTheme.Main;
                 p.lineWidth = 1f;
-                Capsule(p, new Vector2(x, y), 9f, 16f);
+                Capsule(p, new Vector2(x, y), 7f, 12f);
                 p.Fill();
                 p.Stroke();
             }
             else
             {
                 p.fillColor = (Color)NavTheme.LineHi;
-                Capsule(p, new Vector2(x, y), 9f, 14f);
+                Capsule(p, new Vector2(x, y), 7f, 11f);
                 p.Fill();
             }
 
@@ -253,8 +253,8 @@ namespace Galilego.Tablet
                 p.strokeColor = (Color)NavTheme.Main;
                 p.lineWidth = 1f;
                 p.BeginPath();
-                p.MoveTo(new Vector2(pad - 3f, y + 12f));
-                p.LineTo(new Vector2(pad + railWidth + 3f, y + 12f));
+                p.MoveTo(new Vector2(pad - 3f, y + 9f));
+                p.LineTo(new Vector2(pad + railWidth + 3f, y + 9f));
                 p.Stroke();
             }
         }

@@ -20,9 +20,9 @@ namespace Galilego.Tablet
         private static readonly Color ThumbActive = NavTheme.Main;
         private static readonly Color ThumbRing = NavTheme.PanelBg;
 
-        private const float CellW = 5f;
+        private const float CellW = 4f;
         private const float CellGap = 2f;
-        private const float CellH = 8f;
+        private const float CellH = 5f;
 
         /// <summary>Logic object. Replace it to bind the element to an existing slider (e.g. NavState.ForecastSlider).</summary>
         public RateSlider Model { get; set; } = new RateSlider();
@@ -113,14 +113,14 @@ namespace Galilego.Tablet
                 float cx = Mathf.Lerp(first, last, i / (float)(cells - 1));
                 bool centre = i == cells / 2;
                 bool filled = active && cx >= lo && cx <= hi;
-                float height = centre ? CellH + 4f : CellH;
+                float height = centre ? CellH + 3f : CellH;
                 FillRect(p, cx - (CellW * 0.5f), cy - (height * 0.5f), CellW, height,
                     filled ? FillColor : (centre ? TickColor : TrackColor));
             }
 
             // Курсор: тёмная подложка и светлый штрих.
-            FillRect(p, tx - 4f, cy - 9f, 8f, 18f, ThumbRing);
-            FillRect(p, tx - 1.5f, cy - 8f, 3f, 16f, Model.Dragging ? ThumbActive : ThumbColor);
+            FillRect(p, tx - 3f, cy - 6f, 6f, 12f, ThumbRing);
+            FillRect(p, tx - 1f, cy - 5f, 2f, 10f, Model.Dragging ? ThumbActive : ThumbColor);
         }
 
         private static void FillRect(Painter2D p, float x, float y, float w, float h, Color color)

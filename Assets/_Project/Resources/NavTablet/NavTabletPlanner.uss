@@ -4,7 +4,7 @@
    with the commands pinned underneath. Narrower than ~790 px the same sections stack into one
    scrolling column (class planner--stack, set from PlannerView).
    Loaded after NavTablet.uss; the palette, keys and wells come from that sheet.
-   Type scale: 13 section heading, 12 body / values, 11.5 field captions, 11 hints, 10.5 axis ticks.
+   Compact type scale: 11 section heading, 10 body / values, 9.5 field captions, 9 hints, 9 axis ticks.
    Secondary text is rgb(134,146,160) (6:1 on the plate), never dimmer.
    ========================================================================================== */
 
@@ -31,7 +31,7 @@
 }
 
 .planner-col--params {
-    width: 220px;
+    width: 188px;
     flex-shrink: 0;
 }
 
@@ -40,8 +40,8 @@
     flex-shrink: 1;
     flex-basis: 0;
     min-width: 0;
-    margin: 0 10px;
-    padding: 0 10px;
+    margin: 0 6px;
+    padding: 0 6px;
     border-width: 0;
     border-left-width: 1px;
     border-right-width: 1px;
@@ -49,7 +49,7 @@
 }
 
 .planner-col--result {
-    width: 248px;
+    width: 232px;
     flex-shrink: 0;
 }
 
@@ -62,18 +62,18 @@
 
 .planner-sec {
     flex-shrink: 0;
-    margin-bottom: 14px;
+    margin-bottom: 9px;
 }
 
 .planner-sec--div {
-    padding-top: 12px;
+    padding-top: 8px;
     border-width: 0;
     border-top-width: 1px;
     border-color: rgb(30, 37, 47);
 }
 
 .planner-sec--bar {
-    margin-bottom: 10px;
+    margin-bottom: 6px;
 }
 
 .planner-sec--plot {
@@ -95,14 +95,14 @@
 .planner--stack .planner-sec--plot {
     flex-grow: 0;
     flex-basis: auto;
-    height: 300px;
-    margin-bottom: 14px;
+    height: 200px;
+    margin-bottom: 9px;
 }
 
 .planner-h {
     color: rgb(236, 239, 243);
-    margin-bottom: 8px;
-    font-size: 13px;
+    margin-bottom: 5px;
+    font-size: 11px;
     -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
 }
 
@@ -114,27 +114,27 @@
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 6px;
+    margin-bottom: 4px;
 }
 
 .planner-tag {
     color: rgb(134, 146, 160);
-    font-size: 11px;
+    font-size: 9px;
 }
 
 .planner-empty {
     color: rgb(134, 146, 160);
     white-space: normal;
-    margin-top: 4px;
-    font-size: 11.5px;
+    margin-top: 2px;
+    font-size: 9.5px;
 }
 
 .planner-caption {
     color: rgb(134, 146, 160);
     white-space: normal;
-    margin-top: 4px;
-    margin-bottom: 4px;
-    font-size: 11px;
+    margin-top: 2px;
+    margin-bottom: 2px;
+    font-size: 9.5px;
 }
 
 /* ---------------------------------------------------------------- parameters */
@@ -144,30 +144,30 @@
 }
 
 .planner-modes > .planner-seg {
-    min-height: 30px;
+    min-height: 22px;
 }
 
 .planner-from {
     color: rgb(165, 174, 185);
     white-space: normal;
-    margin-top: 8px;
-    font-size: 11.5px;
+    margin-top: 5px;
+    font-size: 9.5px;
 }
 
 .planner-row {
     flex-direction: row;
     align-items: center;
-    margin-top: 3px;
-    margin-bottom: 3px;
-    min-height: 28px;
+    margin-top: 2px;
+    margin-bottom: 2px;
+    min-height: 22px;
 }
 
 .planner-label {
-    width: 98px;
+    width: 86px;
     flex-shrink: 0;
     color: rgb(165, 174, 185);
     white-space: nowrap;
-    font-size: 11.5px;
+    font-size: 9.5px;
 }
 
 .planner-dd {
@@ -185,15 +185,15 @@
 .planner-seg {
     flex-grow: 1;
     flex-basis: 0;
-    margin-right: 4px;
-    min-height: 28px;
-    padding: 3px 4px;
-    font-size: 12px;
+    margin-right: 3px;
+    min-height: 21px;
+    padding: 2px 3px;
+    font-size: 10px;
 }
 
 /* the segmented rows: each key keeps a right gap, the row gives it back (no :last-child in USS) */
 .planner-segs {
-    margin-right: -4px;
+    margin-right: -3px;
 }
 
 /* ---------------------------------------------------------------- search bar over the map */
@@ -207,28 +207,28 @@
 .planner-tool {
     flex-direction: row;
     align-items: center;
-    margin-right: 10px;
-    margin-top: 2px;
-    margin-bottom: 2px;
+    margin-right: 7px;
+    margin-top: 1px;
+    margin-bottom: 1px;
 }
 
 .planner-tool-cap {
     color: rgb(165, 174, 185);
-    margin-right: 6px;
-    font-size: 11.5px;
+    margin-right: 4px;
+    font-size: 9.5px;
 }
 
 .planner-field--tool {
     flex-grow: 0;
     flex-basis: auto;
-    width: 50px;
+    width: 40px;
 }
 
 .planner-unit {
     color: rgb(134, 146, 160);
-    min-width: 26px;
-    margin-left: 4px;
-    font-size: 11px;
+    min-width: 20px;
+    margin-left: 3px;
+    font-size: 9px;
 }
 
 .planner-spacer {
@@ -238,10 +238,10 @@
 }
 
 .planner-find {
-    min-width: 96px;
-    min-height: 30px;
-    margin-top: 2px;
-    margin-bottom: 2px;
+    min-width: 74px;
+    min-height: 22px;
+    margin-top: 1px;
+    margin-bottom: 1px;
 }
 
 /* ---------------------------------------------------------------- the map */
@@ -249,8 +249,8 @@
 .planner-plot-head {
     flex-direction: row;
     align-items: center;
-    height: 22px;
-    margin-bottom: 6px;
+    height: 16px;
+    margin-bottom: 4px;
     flex-shrink: 0;
 }
 
@@ -258,18 +258,18 @@
     flex-grow: 1;
     flex-basis: 0;
     min-width: 0;
-    margin-left: 12px;
+    margin-left: 8px;
     color: rgb(236, 239, 243);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     -unity-text-align: middle-right;
-    font-size: 12px;
+    font-size: 10px;
 }
 
 .planner-readout--hint {
     color: rgb(134, 146, 160);
-    font-size: 11px;
+    font-size: 9.5px;
 }
 
 .planner-plotwrap {
@@ -280,11 +280,11 @@
     min-height: 0;
 }
 
-/* the Y axis column is as tall as the plot: the X axis row (18 px + 3 px gap) is subtracted at its foot */
+/* the Y axis column is as tall as the plot: the X axis row (14 px + 3 px gap) is subtracted at its foot */
 .planner-yaxis {
-    width: 52px;
+    width: 42px;
     flex-shrink: 0;
-    margin-bottom: 21px;
+    margin-bottom: 17px;
 }
 
 .planner-plotcol {
@@ -298,7 +298,7 @@
     flex-grow: 1;
     flex-shrink: 1;
     flex-basis: 0;
-    min-height: 90px;
+    min-height: 64px;
     background-color: rgb(5, 7, 10);
     border-width: 1px;
     border-color: rgb(50, 60, 73);
@@ -317,18 +317,18 @@
 
 .planner-heat-empty {
     position: absolute;
-    left: 16px;
-    right: 16px;
+    left: 10px;
+    right: 10px;
     top: 0;
     bottom: 0;
     color: rgb(134, 146, 160);
     white-space: normal;
-    font-size: 12.5px;
+    font-size: 10px;
     -unity-text-align: middle-center;
 }
 
 .planner-xaxis {
-    height: 18px;
+    height: 14px;
     flex-shrink: 0;
     margin-top: 3px;
 }
@@ -337,7 +337,7 @@
     position: absolute;
     color: rgb(134, 146, 160);
     white-space: nowrap;
-    font-size: 10.5px;
+    font-size: 9px;
 }
 
 .planner-xaxis > .planner-tick {
@@ -353,28 +353,28 @@
 .planner-legend {
     flex-direction: row;
     align-items: center;
-    height: 18px;
-    margin-top: 6px;
+    height: 14px;
+    margin-top: 4px;
     flex-shrink: 0;
 }
 
 .planner-legend-cap {
-    margin-left: 52px;
-    margin-right: 8px;
+    margin-left: 42px;
+    margin-right: 6px;
     color: rgb(134, 146, 160);
-    font-size: 11px;
+    font-size: 9px;
 }
 
 .planner-legend-v {
     color: rgb(165, 174, 185);
     white-space: nowrap;
-    font-size: 11px;
+    font-size: 9px;
 }
 
 .planner-legend-bar {
-    width: 110px;
-    height: 8px;
-    margin: 0 8px;
+    width: 90px;
+    height: 6px;
+    margin: 0 6px;
     border-radius: 1px;
 }
 
@@ -386,9 +386,9 @@
 }
 
 .planner-legend-swatch {
-    width: 10px;
-    height: 10px;
-    margin-right: 6px;
+    width: 8px;
+    height: 8px;
+    margin-right: 4px;
     background-color: rgb(34, 69, 84);
     border-width: 1px;
     border-color: rgb(62, 100, 116);
@@ -397,17 +397,17 @@
 /* window numbers on the map and in the list: one badge, so the number in the table finds its marker */
 .planner-mk {
     position: absolute;
-    width: 18px;
-    height: 18px;
-    margin-left: -9px;
-    margin-top: -9px;
+    width: 14px;
+    height: 14px;
+    margin-left: -7px;
+    margin-top: -7px;
     padding: 0;
     background-color: rgb(5, 7, 10);
     border-width: 1px;
     border-color: rgb(236, 239, 243);
-    border-radius: 9px;
+    border-radius: 7px;
     color: rgb(236, 239, 243);
-    font-size: 10.5px;
+    font-size: 8.5px;
     -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
     -unity-text-align: middle-center;
 }
@@ -421,32 +421,32 @@
 
 .planner-mk--sel,
 .planner-mk--sel:hover {
-    width: 22px;
-    height: 22px;
-    margin-left: -11px;
-    margin-top: -11px;
+    width: 17px;
+    height: 17px;
+    margin-left: -8.5px;
+    margin-top: -8.5px;
     background-color: rgb(155, 224, 238);
     border-color: rgb(236, 239, 243);
-    border-radius: 11px;
+    border-radius: 8.5px;
     color: rgb(6, 22, 27);
-    font-size: 11.5px;
+    font-size: 9.5px;
 }
 
 .planner-mk--inline,
 .planner-mk--inline.planner-mk--sel {
     position: relative;
     flex-shrink: 0;
-    width: 18px;
-    height: 18px;
-    margin: 0 8px 0 0;
-    border-radius: 9px;
-    font-size: 10.5px;
+    width: 14px;
+    height: 14px;
+    margin: 0 5px 0 0;
+    border-radius: 7px;
+    font-size: 8.5px;
 }
 
 /* ---------------------------------------------------------------- windows table */
 
 .pw {
-    margin-top: 2px;
+    margin-top: 1px;
 }
 
 .pw-row,
@@ -455,9 +455,9 @@
     flex-direction: row;
     align-items: center;
     justify-content: flex-start;
-    min-height: 26px;
+    min-height: 20px;
     margin: 0;
-    padding: 0 6px 0 4px;
+    padding: 0 4px 0 3px;
     background-color: rgba(0, 0, 0, 0);
     background-image: none;
     border-width: 0;
@@ -467,7 +467,7 @@
     border-radius: 0;
     color: rgb(236, 239, 243);
     -unity-text-align: middle-left;
-    font-size: 12px;
+    font-size: 10px;
 }
 
 .pw-row:hover {
@@ -489,7 +489,7 @@
 
 .pw-head,
 .pw-head:hover {
-    min-height: 22px;
+    min-height: 17px;
     background-color: rgba(0, 0, 0, 0);
     border-top-width: 0;
     border-bottom-width: 1px;
@@ -499,7 +499,7 @@
 }
 
 .pw-n {
-    width: 26px;
+    width: 20px;
     flex-shrink: 0;
     margin: 0;
 }
@@ -508,28 +508,29 @@
     flex-grow: 1;
     flex-basis: 0;
     min-width: 0;
+    padding-right: 4px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     color: rgb(236, 239, 243);
     -unity-text-align: middle-left;
-    font-size: 12px;
+    font-size: 10px;
 }
 
 .pw-dv {
-    width: 58px;
+    width: 48px;
     flex-shrink: 0;
     color: rgb(236, 239, 243);
     -unity-text-align: middle-right;
-    font-size: 12px;
+    font-size: 10px;
     -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
 }
 
 .pw-flag {
-    width: 54px;
+    width: 44px;
     flex-shrink: 0;
     -unity-text-align: middle-right;
-    font-size: 11px;
+    font-size: 9px;
 }
 
 .pw-flag--warn {
@@ -545,7 +546,7 @@
 .pw-head .pw-dv,
 .pw-head .pw-flag {
     color: rgb(134, 146, 160);
-    font-size: 10.5px;
+    font-size: 9px;
     -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-Regular.ttf");
 }
 
@@ -554,31 +555,31 @@
 .planner-hero {
     flex-direction: row;
     align-items: flex-end;
-    margin-top: 2px;
+    margin-top: 1px;
 }
 
 .planner-hero-v {
     color: rgb(236, 239, 243);
-    font-size: 24px;
+    font-size: 19px;
     -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
 }
 
 .planner-hero-u {
-    margin-left: 6px;
-    margin-bottom: 5px;
+    margin-left: 4px;
+    margin-bottom: 3px;
     color: rgb(165, 174, 185);
-    font-size: 12px;
+    font-size: 10px;
 }
 
 .planner-hero-sub {
     color: rgb(134, 146, 160);
-    margin-bottom: 8px;
-    font-size: 11px;
+    margin-bottom: 5px;
+    font-size: 9px;
 }
 
 .planner-bar {
     flex-direction: row;
-    height: 10px;
+    height: 7px;
     background-color: rgb(7, 10, 14);
     border-width: 1px;
     border-color: rgb(44, 53, 64);
@@ -618,8 +619,8 @@
 
 .planner-bar-tick {
     position: absolute;
-    top: -3px;
-    bottom: -3px;
+    top: -2px;
+    bottom: -2px;
     width: 2px;
     margin-left: -1px;
     background-color: rgb(236, 239, 243);
@@ -628,8 +629,8 @@
 .planner-budget {
     color: rgb(165, 174, 185);
     white-space: normal;
-    margin-top: 6px;
-    font-size: 11.5px;
+    margin-top: 4px;
+    font-size: 9.5px;
 }
 
 .planner-budget--tight {
@@ -643,30 +644,30 @@
 .planner-budget-parts {
     color: rgb(134, 146, 160);
     white-space: normal;
-    margin-top: 2px;
-    font-size: 11px;
+    margin-top: 1px;
+    font-size: 9px;
 }
 
 /* key / value rows: caption left, value right, thin rules between */
 .kvs {
-    margin-top: 10px;
+    margin-top: 7px;
 }
 
 .kv {
     flex-direction: row;
     align-items: flex-start;
-    padding: 4px 0;
+    padding: 3px 0;
     border-width: 0;
     border-top-width: 1px;
     border-color: rgb(24, 30, 39);
 }
 
 .kv-k {
-    width: 96px;
+    width: 80px;
     flex-shrink: 0;
     color: rgb(134, 146, 160);
     white-space: normal;
-    font-size: 11.5px;
+    font-size: 9.5px;
 }
 
 .kv-v {
@@ -676,13 +677,13 @@
     color: rgb(236, 239, 243);
     white-space: normal;
     -unity-text-align: upper-right;
-    font-size: 12px;
+    font-size: 10px;
     -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
 }
 
 .kv-v--strong {
     color: rgb(155, 224, 238);
-    font-size: 13px;
+    font-size: 11px;
 }
 
 .kv-v--warn {
@@ -692,24 +693,24 @@
 .planner-flags {
     color: rgb(227, 180, 94);
     white-space: normal;
-    margin-top: 10px;
-    padding: 7px 10px;
+    margin-top: 7px;
+    padding: 5px 7px;
     background-color: rgba(227, 180, 94, 0.1);
     border-width: 0;
     border-left-width: 2px;
     border-color: rgb(227, 180, 94);
     border-radius: 0;
-    font-size: 11.5px;
+    font-size: 9.5px;
 }
 
 /* ---------------------------------------------------------------- plan: impulses */
 
 .planner-impulses {
-    margin-top: 2px;
+    margin-top: 1px;
 }
 
 .pi {
-    padding: 6px 0;
+    padding: 4px 0;
     border-width: 0;
     border-top-width: 1px;
     border-color: rgb(30, 37, 47);
@@ -726,31 +727,31 @@
     min-width: 0;
     color: rgb(236, 239, 243);
     white-space: normal;
-    font-size: 12px;
+    font-size: 10px;
     -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
 }
 
 .pi-dv {
     flex-shrink: 0;
-    margin-left: 8px;
+    margin-left: 6px;
     color: rgb(236, 239, 243);
-    font-size: 12px;
+    font-size: 10px;
     -unity-font: url("project://database/Assets/_Project/Resources/Fonts/NotoSans-SemiBold.ttf");
 }
 
 .pi-meta {
     color: rgb(165, 174, 185);
     white-space: normal;
-    margin-left: 26px;
-    margin-top: 1px;
-    font-size: 11px;
+    margin-left: 18px;
+    margin-top: 0px;
+    font-size: 9px;
 }
 
 .planner-note {
     color: rgb(165, 174, 185);
     white-space: normal;
-    margin-top: 8px;
-    font-size: 11px;
+    margin-top: 5px;
+    font-size: 9px;
 }
 
 /* ---------------------------------------------------------------- pinned commands */
@@ -760,8 +761,8 @@
     flex-direction: row;
     align-items: center;
     justify-content: flex-end;
-    margin-top: 8px;
-    padding-top: 10px;
+    margin-top: 6px;
+    padding-top: 6px;
     border-width: 0;
     border-top-width: 1px;
     border-color: rgb(30, 37, 47);
@@ -771,10 +772,10 @@
     flex-grow: 1;
     flex-basis: 0;
     min-width: 0;
-    margin-right: 12px;
+    margin-right: 8px;
     color: rgb(165, 174, 185);
     white-space: normal;
-    font-size: 11.5px;
+    font-size: 9.5px;
 }
 
 .planner-status--warn {
@@ -784,17 +785,17 @@
 .planner-footer-row {
     flex-direction: row;
     flex-shrink: 0;
-    margin-right: -6px;
+    margin-right: -4px;
 }
 
 .planner-footer-row > .btn {
-    min-height: 30px;
-    min-width: 96px;
-    margin-right: 6px;
+    min-height: 22px;
+    min-width: 76px;
+    margin-right: 4px;
 }
 
 .planner-footer-row > .planner-main {
-    min-width: 150px;
+    min-width: 118px;
 }
 
 .planner--stack .planner-footer {
@@ -804,8 +805,9 @@
 
 .planner--stack .planner-status {
     flex-grow: 0;
+    flex-basis: auto;
     margin-right: 0;
-    margin-bottom: 8px;
+    margin-bottom: 5px;
 }
 
 .planner--stack .planner-footer-row > .btn {
