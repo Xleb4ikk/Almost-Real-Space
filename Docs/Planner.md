@@ -10,14 +10,14 @@ plan as ordinary, editable maneuvers.
 
 * the **start** is the player's current position (the ship's state around the body it is
   in — unchanged from v1);
-* **«Куда»** is the destination planet;
-* intermediate bodies are added with the **«+»** button next to the «Пролёты» dropdown
-  and removed by clicking their chip. The dropdown offers any body with the same parent
-  as the start except the target, **including the start body** (a later return flyby of
-  the home planet); no duplicates, at most 4 intermediate bodies;
+* the gravity-assist route is a vertical chain in the route card: read-only
+  **«Старт: текущая позиция · <тело>»** at the top, then each flyby as its own dropdown
+  row with a **«−»** key beside it (removes that stop), **«↓»** arrows between the rows,
+  the **«+»** key (adds another flyby dropdown, up to 4) and the **«Куда»** arrival
+  dropdown at the very bottom. Every flyby dropdown offers any body with the same parent
+  as the start except the target, **including the start body** and repeated bodies;
 * **«Лучший порядок обхода»** (on by default) tries every unique permutation of the
-  selected bodies (`≤ 4! = 24`) and keeps the cheapest routes; off uses the order in
-  which the bodies were added;
+  selected bodies (`≤ 4! = 24`) and keeps the cheapest routes; off uses the row order;
 * **«Ограничить время»** (off by default) enables the `Макс. время` field, days. Off:
   the search minimises total ΔV with no flight-time limit. On: only routes with
   `arrival − departure ≤ MaxFlightDays` are accepted. The same control is not shown in

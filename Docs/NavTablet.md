@@ -76,11 +76,14 @@ Three zones side by side, each scrolling on its own, with the actions pinned bel
 ```
 
 **Gravity-assist routes.** In «Грав. манёвр» the single «Через» dropdown is replaced by
-the route editor: «Старт: текущая позиция · <тело>» (the ship's actual state), «Куда» =
-destination, a «Пролёты» dropdown with a **«+»** key that appends the chosen body as a
-chip (any body of the same parent except the target, including the start body; up to 4;
-chips are buttons with «×» that remove the body), and the switch «Лучший порядок обхода»
-(default on — the engine tries all unique orders of the selected bodies). The search
+the ordered route chain: read-only **«Старт: текущая позиция · <тело>»** (the ship's actual
+state) at the top, then one row per flyby separated by **«↓»** arrows, a **«+»** key that
+inserts another flyby dropdown, and the arrival planet **«Куда»** dropdown at the very
+bottom. Every flyby is a dropdown of any body with the same parent except the target
+(including the start body; repeats allowed; up to 4) with a **«−»** key next to it that
+removes that stop; arrows always show the current order. The switch «Лучший порядок
+обхода» (default on — the engine tries all unique orders of the selected bodies) sits
+below the chain. The search
 bar shows the switch **«Ограничить время»** and the `сут` field only in this mode: off
 (default) finds the cheapest ΔV path ignoring flight time; on restricts the result to
 `arrival − departure ≤ max days`. The mode search button reads «Найти маршруты», the

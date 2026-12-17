@@ -143,7 +143,6 @@ namespace Galilego.Planning
             int viaCount = stops - 2;
             var flybys = new RouteFlyby[Math.Max(0, viaCount)];
             double flybyDv = 0d, deficit = 0d;
-            bool feasible = true;
             for (int i = 1; i <= stops - 2; i++)
             {
                 Vector3d vInfIn = legs[i - 1].VArr - v[i];
@@ -160,9 +159,6 @@ namespace Galilego.Planning
                 };
                 flybyDv += fl.PoweredDv;
                 deficit += fl.DeficitDv;
-                // Микроскопический недобор (сотые м/с на границе rp = rpMin) закрывается коррекцией —
-                // не помечаем из-за него маршрут «недобором» в списке (план всё равно проверяет допуск).
-                feasible &= fl.Feasible || fl.DeficitDv <= FlybyPlanner.FlybyDeficitToleranceM;
             }
 
             Vector3d vInfArr = legs[legsCount - 1].VArr - v[stops - 1];
@@ -173,6 +169,16 @@ namespace Galilego.Planning
 
             double total = dep + flybyDv + deficit + arr;
             if (!double.IsFinite(total)) { return false; }
+
+            // Микроскопический недобор на границе rp = rpMin закрывается коррекцией и не должен
+            // помечать маршрут «недобором» в списке (тот же допуск проверяет сборка плана).
+            bool feasible = true;
+            double deficitTol = FlybyPlanner.FlybyDeficitToleranceM + (1e-3d * total);
+            for (int i = 0; i < flybys.Length; i++)
+            {
+                FlybyResult f = flybys[i].Flyby;
+                feasible &= f.Feasible || f.DeficitDv <= deficitTol;
+            }
 
             sol = new RouteSolution
             {

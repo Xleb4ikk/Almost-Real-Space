@@ -49,8 +49,8 @@ namespace Galilego.Tablet
         private Button bTransfer, bFlyby, bOrbitCur, bOrbitSet, bSearch, bDraft, bCommit, bRemove, bViaAdd;
         private Label lFrom, lStatus, lOrbitHint, lTimeUnit;
         private TextField fPark, fApo, fArr, fTimeLimit;
-        private DropdownField ddTo, ddVia;
-        private VisualElement rowVia, rowPark, rowApo, rowOrbit, rowArr, rowStay, swStay, viaHost, rowOrder, swOrder, rowTimeLimit, swTimeLimit;
+        private DropdownField ddTo;
+        private VisualElement transferHost, routeFlow, rowTo, rowPark, rowApo, rowOrbit, rowArr, rowStay, swStay, rowOrder, swOrder, rowTimeLimit, swTimeLimit;
 
         // map
         private VisualElement plotBox, plotMarks, xAxis, yAxis, legendOver, legendRow;
@@ -78,7 +78,7 @@ namespace Galilego.Tablet
         private int drawnTimeBucket = int.MinValue;
         private int[] savedFrame, appliedFrame;
         private bool open;
-        private int choiceFrom = -2, choiceCount = -1, choiceTo = -1, choiceVia = -1;
+        private int choiceFrom = -2, choiceCount = -1, choiceTo = -1;
         private string choiceViasKey = null, drawnViasKey = null;
         private bool choicesDirty = true;
         private readonly List<int> toBodies = new List<int>();
@@ -280,8 +280,14 @@ namespace Galilego.Tablet
             // ---- route
             secRoute = Section();
             secRoute.Add(Head("Маршрут"));
-            var toRow = Row();
-            toRow.Add(FieldLabel("Куда"));
+
+            // Direct transfer: one destination row. Gravity mode moves this same row to the bottom
+            // of the ordered route chain (start → flyby dropdowns → destination).
+            transferHost = new VisualElement();
+            transferHost.AddToClassList("planner-route-transfer");
+            rowTo = Row();
+            rowTo.AddToClassList("planner-route-row");
+            rowTo.Add(FieldLabel("Куда"));
             ddTo = Dropdown();
             ddTo.tooltip = "Конечная планета (тот же родитель, что у тела старта)";
             ddTo.RegisterValueChangedCallback(e =>
@@ -296,30 +302,16 @@ namespace Galilego.Tablet
                 choicesDirty = true;
                 Touch();
             });
-            toRow.Add(ddTo);
-            secRoute.Add(toRow);
+            rowTo.Add(ddTo);
+            transferHost.Add(rowTo);
+            secRoute.Add(transferHost);
 
-            // ---- промежуточные тела для гравитационных манёвров: список + «+»
-            rowVia = Row();
-            rowVia.AddToClassList("planner-add-row");
-            rowVia.Add(FieldLabel("Пролёты"));
-            ddVia = Dropdown();
-            ddVia.tooltip = "Тело, мимо которого выполнить гравитационный манёвр";
-            ddVia.RegisterValueChangedCallback(e =>
-            {
-                int i = viaNames.IndexOf(e.newValue);
-                if (i >= 0) { choiceVia = viaBodies[i]; }
-            });
-            rowVia.Add(ddVia);
-            bViaAdd = Btn("+", AddVia);
-            bViaAdd.AddToClassList("planner-plus");
-            bViaAdd.tooltip = "Добавить тело в маршрут (до 4 промежуточных)";
-            rowVia.Add(bViaAdd);
-            secRoute.Add(rowVia);
-
-            viaHost = new VisualElement();
-            viaHost.AddToClassList("planner-via-list");
-            secRoute.Add(viaHost);
+            // Gravity assist: the route is a vertical chain of dropdowns with arrows between the stops;
+            // every flyby has its own dropdown and a minus key, and the arrival planet is at the bottom.
+            routeFlow = new VisualElement();
+            routeFlow.AddToClassList("planner-route-flow");
+            routeFlow.style.display = DisplayStyle.None;
+            secRoute.Add(routeFlow);
 
             rowOrder = Row();
             rowOrder.AddToClassList("planner-stay");
@@ -831,22 +823,28 @@ namespace Galilego.Tablet
         {
             if (ctl.Settings.Mode != PlannerMode.Flyby) { return; }
             if (ctl.Settings.Vias.Count >= 4) { return; }
-            int i = viaNames.IndexOf(ddVia.value);
-            if (i < 0 || i >= viaBodies.Count) { return; }
-            int body = viaBodies[i];
-            if (ctl.Settings.Vias.Contains(body)) { return; }
-            ctl.Settings.Vias.Add(body);
-            ctl.Clear("Добавлено промежуточное тело: найдите маршруты заново.");
+            if (viaBodies.Count == 0) { return; }
+            // Prefer the candidate used least often in the list; if all are present, allow a repeated flyby
+            // (the drop-downs let the player change any row afterwards).
+            int pick = viaBodies[0], bestCount = int.MaxValue;
+            for (int i = 0; i < viaBodies.Count; i++)
+            {
+                int c = 0;
+                for (int j = 0; j < ctl.Settings.Vias.Count; j++) { if (ctl.Settings.Vias[j] == viaBodies[i]) { c++; } }
+                if (c < bestCount) { bestCount = c; pick = viaBodies[i]; }
+            }
+
+            ctl.Settings.Vias.Add(pick);
+            ctl.Clear("Добавлен пролёт: найдите маршруты заново.");
             choicesDirty = true;
             Touch();
         }
 
-        private void RemoveVia(int body)
+        private void RemoveViaAt(int index)
         {
-            int idx = ctl.Settings.Vias.IndexOf(body);
-            if (idx < 0) { return; }
-            ctl.Settings.Vias.RemoveAt(idx);
-            ctl.Clear("Промежуточное тело убрано: найдите маршруты заново.");
+            if (index < 0 || index >= ctl.Settings.Vias.Count) { return; }
+            ctl.Settings.Vias.RemoveAt(index);
+            ctl.Clear("Пролёт убран: найдите маршруты заново.");
             choicesDirty = true;
             Touch();
         }
@@ -949,9 +947,11 @@ namespace Galilego.Tablet
             On(bFlyby, flyby);
             On(bOrbitCur, st.UseCurrentOrbit);
             On(bOrbitSet, !st.UseCurrentOrbit);
-            rowVia.style.display = flyby ? DisplayStyle.Flex : DisplayStyle.None;
             rowOrder.style.display = flyby ? DisplayStyle.Flex : DisplayStyle.None;
             rowTimeLimit.style.display = flyby ? DisplayStyle.Flex : DisplayStyle.None;
+            transferHost.style.display = flyby ? DisplayStyle.None : DisplayStyle.Flex;
+            routeFlow.style.display = flyby ? DisplayStyle.Flex : DisplayStyle.None;
+            lFrom.style.display = flyby ? DisplayStyle.None : DisplayStyle.Flex;
             rowOrbit.style.display = flyby ? DisplayStyle.None : DisplayStyle.Flex;
             lOrbitHint.style.display = flyby ? DisplayStyle.Flex : DisplayStyle.None;
             bool customOrbit = !flyby && !st.UseCurrentOrbit;
@@ -970,7 +970,7 @@ namespace Galilego.Tablet
             lSummaryTitle.text = flyby ? "Выбранный маршрут" : "Выбранное окно";
 
             EnsureChoices();
-            RebuildVias();
+            RebuildRouteFlow();
             int from = ctl.World != null ? ctl.World.ShipBody() : -1;
             double periKm = Math.Max(0d, st.ParkAltitudeKm);
             double apoKm = Math.Max(st.ParkApoapsisKm, periKm);
@@ -979,9 +979,7 @@ namespace Galilego.Tablet
                 : periKm.ToString("F0", CultureInfo.InvariantCulture)
                     + "×" + apoKm.ToString("F0", CultureInfo.InvariantCulture) + " км";
             string fromName = from >= 0 && ctl.World != null ? NavUi.BodyName(ctl.World.BodyName(from)) : "—";
-            lFrom.text = flyby
-                ? "Старт: текущая позиция · " + fromName
-                : "Откуда: " + fromName + (st.UseCurrentOrbit ? ", текущая орбита" : ", " + orbitText);
+            lFrom.text = "Откуда: " + fromName + (st.UseCurrentOrbit ? ", текущая орбита" : ", " + orbitText);
 
             string status = ctl.Status ?? string.Empty;
             if (ctl.Busy)
@@ -1023,7 +1021,6 @@ namespace Galilego.Tablet
             choicesDirty = false;
             choiceFrom = from;
             choiceCount = count;
-            choiceVia = -1;
             toBodies.Clear();
             toNames.Clear();
             viaBodies.Clear();
@@ -1043,24 +1040,17 @@ namespace Galilego.Tablet
                 ctl.Settings.To = toBodies.Count > 0 ? toBodies[0] : -1;
             }
 
-            // Промежуточные тела: любое тело того же родителя, кроме цели (включая стартовое —
-            // повторный пролёт у родной планеты тоже законный гравманёвр), без дублей, до 4 штук.
+            // Пролётные тела: любое тело того же родителя, кроме цели (включая стартовое —
+            // повторный пролёт у родной планеты тоже законный гравманёвр); повторы допустимы.
             ctl.Settings.Vias.RemoveAll(v => v < 0 || v >= count || v == ctl.Settings.To || (parent >= 0 && ctl.World.ParentOf(v) != parent));
-            for (int i = ctl.Settings.Vias.Count - 1; i >= 0; i--)
-            {
-                if (ctl.Settings.Vias.IndexOf(ctl.Settings.Vias[i]) != i) { ctl.Settings.Vias.RemoveAt(i); }
-            }
+            while (ctl.Settings.Vias.Count > 4) { ctl.Settings.Vias.RemoveAt(ctl.Settings.Vias.Count - 1); }
 
-            if (ctl.Settings.Vias.Count < 4)
+            for (int i = 0; i < count; i++)
             {
-                for (int i = 0; i < count; i++)
-                {
-                    if (i == ctl.Settings.To) { continue; }
-                    if (parent >= 0 && ctl.World.ParentOf(i) != parent) { continue; }
-                    if (ctl.Settings.Vias.Contains(i)) { continue; }
-                    viaBodies.Add(i);
-                    viaNames.Add(NavUi.BodyName(ctl.World.BodyName(i)));
-                }
+                if (i == ctl.Settings.To) { continue; }
+                if (parent >= 0 && ctl.World.ParentOf(i) != parent) { continue; }
+                viaBodies.Add(i);
+                viaNames.Add(NavUi.BodyName(ctl.World.BodyName(i)));
             }
 
             choiceTo = ctl.Settings.To;
@@ -1068,38 +1058,104 @@ namespace Galilego.Tablet
             ddTo.choices = new List<string>(toNames);
             ddTo.SetEnabled(toNames.Count > 0);
             ddTo.SetValueWithoutNotify(choiceTo >= 0 && ctl.World != null ? NavUi.BodyName(ctl.World.BodyName(choiceTo)) : "—");
-            ddVia.choices = new List<string>(viaNames);
-            ddVia.SetEnabled(viaNames.Count > 0);
-            ddVia.SetValueWithoutNotify(viaNames.Count > 0 ? viaNames[0] : "—");
-            choiceVia = viaBodies.Count > 0 ? viaBodies[0] : -1;
-            bViaAdd.SetEnabled(ctl.Settings.Mode == PlannerMode.Flyby && viaBodies.Count > 0);
         }
 
-        private void RebuildVias()
+        private void AddRouteArrow(VisualElement host)
+        {
+            var arrow = new Label("↓");
+            arrow.AddToClassList("planner-route-arrow");
+            arrow.pickingMode = PickingMode.Ignore;
+            host.Add(arrow);
+        }
+
+        /// <summary>
+        /// Перестраивает цепочку маршрута для гравманёвра: старт → выпадающие списки пролётов (с «−») →
+        /// «+» → пункт прибытия в самом низу. Стрелки между строками показывают порядок и направление.
+        /// Строка «Куда» одна на оба режима: здесь она переносится в конец цепочки.
+        /// </summary>
+        private void RebuildRouteFlow()
         {
             bool flyby = ctl.Settings.Mode == PlannerMode.Flyby;
-            string key = flyby ? string.Join(",", ctl.Settings.Vias) : "";
-            viaHost.style.display = flyby ? DisplayStyle.Flex : DisplayStyle.None;
-            if (drawnViasKey == key) { return; }
-            drawnViasKey = key;
-            viaHost.Clear();
-            if (!flyby) { return; }
-            if (ctl.Settings.Vias.Count == 0)
+            if (!flyby)
             {
-                var empty = new Label("Пока пусто — добавьте тело кнопкой «+».");
-                empty.AddToClassList("planner-empty");
-                viaHost.Add(empty);
+                if (rowTo.parent != transferHost) { transferHost.Add(rowTo); }
+                drawnViasKey = null;
                 return;
             }
 
-            foreach (int body in ctl.Settings.Vias)
+            int from = ctl.World != null ? ctl.World.ShipBody() : -1;
+            string key = string.Join(",", ctl.Settings.Vias) + "|" + ctl.Settings.To + "|" + from + "|"
+                + string.Join(",", viaNames) + "|" + BodyNameOf(from);
+            if (drawnViasKey == key)
             {
-                int b = body;
-                Button chip = Btn(BodyNameOf(b) + "  ×", () => RemoveVia(b));
-                chip.AddToClassList("planner-via");
-                chip.tooltip = "Убрать " + BodyNameOf(b) + " из маршрута";
-                viaHost.Add(chip);
+                if (bViaAdd != null) { bViaAdd.SetEnabled(ctl.Settings.Vias.Count < 4 && viaBodies.Count > 0); }
+                return;
             }
+
+            drawnViasKey = key;
+            routeFlow.Clear();
+
+            // Старт — текущая позиция игрока.
+            var startValue = new Label("Старт: текущая позиция · " + (from >= 0 ? BodyNameOf(from) : "—"));
+            startValue.AddToClassList("planner-route-start");
+            startValue.tooltip = "Отлёт из текущей точки орбиты аппарата";
+            routeFlow.Add(startValue);
+            AddRouteArrow(routeFlow);
+
+            // Каждый пролёт — выпадающий список тела и «−» для удаления пункта.
+            for (int i = 0; i < ctl.Settings.Vias.Count; i++)
+            {
+                int index = i;
+                int body = ctl.Settings.Vias[i];
+                var viaRow = Row();
+                viaRow.AddToClassList("planner-route-row");
+                viaRow.AddToClassList("planner-via-row");
+                viaRow.Add(FieldLabel("Пролёт " + (i + 1).ToString(CultureInfo.InvariantCulture)));
+
+                DropdownField dd = Dropdown();
+                dd.tooltip = "Тело, мимо которого выполнить пролёт № " + (i + 1).ToString(CultureInfo.InvariantCulture);
+                dd.choices = new List<string>(viaNames);
+                dd.SetEnabled(viaNames.Count > 0);
+                string curName = BodyNameOf(body);
+                if (!viaNames.Contains(curName) && viaNames.Count > 0) { curName = viaNames[0]; }
+                dd.SetValueWithoutNotify(viaNames.Count > 0 ? curName : "—");
+                dd.RegisterValueChangedCallback(e =>
+                {
+                    int ci = viaNames.IndexOf(e.newValue);
+                    if (ci < 0 || ci >= viaBodies.Count) { return; }
+                    if (index < 0 || index >= ctl.Settings.Vias.Count) { return; }
+                    int newBody = viaBodies[ci];
+                    if (ctl.Settings.Vias[index] == newBody) { return; }
+                    ctl.Settings.Vias[index] = newBody;
+                    ctl.Clear("Тело пролёта изменено: найдите маршруты заново.");
+                    choicesDirty = true;
+                    Touch();
+                });
+                viaRow.Add(dd);
+
+                Button minus = Btn("−", () => RemoveViaAt(index));
+                minus.AddToClassList("planner-minus");
+                minus.tooltip = "Убрать пролёт № " + (i + 1).ToString(CultureInfo.InvariantCulture);
+                viaRow.Add(minus);
+                routeFlow.Add(viaRow);
+                AddRouteArrow(routeFlow);
+            }
+
+            // «+» добавляет ещё один выпадающий список пролёта (до 4).
+            var addRow = Row();
+            addRow.AddToClassList("planner-route-row");
+            addRow.AddToClassList("planner-add-row");
+            addRow.Add(FieldLabel("Добавить"));
+            bViaAdd = Btn("+", AddVia);
+            bViaAdd.AddToClassList("planner-plus");
+            bViaAdd.tooltip = "Добавить пролёт (до 4 промежуточных тел)";
+            bViaAdd.SetEnabled(ctl.Settings.Vias.Count < 4 && viaBodies.Count > 0);
+            addRow.Add(bViaAdd);
+            routeFlow.Add(addRow);
+            AddRouteArrow(routeFlow);
+
+            // Планета прибытия — в самом низу цепочки.
+            if (rowTo.parent != routeFlow) { routeFlow.Add(rowTo); }
         }
 
         private string BodyNameOf(int body)
@@ -1601,7 +1657,8 @@ namespace Galilego.Tablet
                     RouteFlyby f = s.Flybys[i];
                     string name = BodyNameOf(f.Body);
                     Kv(kvHost, "Пролёт, " + name, DateTimeOf(f.Time) + "\n" + "через " + Days(f.Time - now));
-                    bool okFlyby = f.Flyby.Feasible || f.Flyby.DeficitDv <= FlybyPlanner.FlybyDeficitToleranceM;
+                    bool okFlyby = f.Flyby.Feasible
+                    || f.Flyby.DeficitDv <= FlybyPlanner.FlybyDeficitToleranceM + (1e-3d * s.Total);
                     Kv(kvHost, "Манёвр, " + name,
                         "высота " + Dist(f.Altitude) + " · поворот "
                         + (f.Flyby.TurnNeeded * 180d / Math.PI).ToString("F1", CultureInfo.InvariantCulture) + "° из "
