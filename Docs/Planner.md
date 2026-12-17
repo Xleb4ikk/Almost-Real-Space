@@ -108,9 +108,10 @@ home-planet flyby failed leg-2 shooting and fell back to a valid patched plan wi
   skips preparation when the ship is already on that ellipse.
 * **Search limits removed** from the UI: `SearchSpanDays` / `MaxFlightDays`
   fields are gone and the search always uses automatic windows. The «Найти окна»
-  command sits in the pinned command bar, not above the map. Next to it one contextual
-  plan key follows the selected candidate: «Построить план» → «Отменить расчёт» →
-  «В план» (or «Повторить расчёт» after a failure); «Убрать» appears only when the plan
+  command sits in the pinned command bar, not above the map. «В план» is always present:
+  grey/locked with a hover tip until a candidate is selected, then enabled — it commits
+  a ready draft, or starts the n-body draft and commits it when done; while busy it
+  becomes «Отменить поиск» / «Отменить расчёт». «Убрать» appears only when the plan
   holds planner maneuvers.
 * **Dropdown popups** in the console skin use explicit label colours (the old
   `color: inherit` rendered labels transparent), compact rows and no horizontal

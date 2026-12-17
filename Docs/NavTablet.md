@@ -71,28 +71,30 @@ them (a window narrower than ~760 UI stacks the zones into one column instead):
 │ arrival        │   hover readout, legend          │  details, flags │
 │                │                                  │ maneuver plan   │
 ├────────────────┴──────────────────────────────────┴─────────────────┤
-│ status        [ Find routes ] → [ Build plan / Add to plan ]  [ Remove ] │
+│ status                          [ Find routes ] → [ Add to plan ]  [ Remove ] │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-**One contextual plan key.** The command bar shows only the keys the current step needs:
+**Two keys, «В план» always present.** The command bar holds «Найти маршруты» and
+«В план» (plus «Убрать» only while the maneuver plan holds planner impulses):
 
 * **«Найти маршруты»** («Найти окна» in transfer mode) runs the Lambert / grid search,
-  selects the best candidate and fills the list / map. It is the only key while there is
-  no selected candidate (fresh window, after any setting change, after a failed search)
-  and stays as a secondary key afterwards for a fresh search.
-* Next to it sits **one contextual plan slot** that follows the selected candidate:
-  **«Построить план»** while its n-body draft does not exist, **«Отменить расчёт»**
-  (danger) while the draft runs, **«Повторить расчёт»** after a failure or cancel, and
-  **«В план»** once the draft is valid (commit the impulses). Building stays an explicit
-  click: the n-body refinement is the heavy step (tens of seconds of shooting on far
-  windows), so changing a row never restarts it by accident.
+  selects the best candidate and fills the list / map. It carries the primary highlight
+  until candidates exist.
+* **«В план»** is in the bar from the start. While no candidate is selected (fresh
+  window, after any setting change, after an empty search) it is grey and locked
+  (`.planner-btn--locked`); hovering it shows the tablet-owned tip «Сначала нужно найти
+  маршруты…» (or «…окна»). Selecting a row, a map marker or a map point unlocks it and
+  gives it the primary highlight.
+* Pressing **«В план»** commits a ready draft immediately; when the selected candidate
+  has no n-body draft yet, the same click starts the draft and commits it automatically
+  when the refinement finishes (the heavy step stays a deliberate click, never triggered
+  by changing a row). While busy the key becomes **«Отменить поиск»** / **«Отменить
+  расчёт»** (danger) so the run can be interrupted; the plan section shows the progress.
 * **«Убрать»** is shown only while the maneuver plan actually holds planner impulses.
 
-Exactly one visible key carries the primary highlight — the next step: search while there
-is no candidate selected, otherwise build / retry / commit. A dim hint under the list and
-the plan section both point at «Построить план» until a draft exists; while the refinement
-runs the plan section shows «Идёт расчёт плана в n-телесной физике…».
+The list hint and the plan section both point at «В план»; a dim hint under the list says
+the click will calculate the impulses and add them to the flight plan.
 
 **Gravity-assist routes.** In «Грав. манёвр» the single «Через» dropdown is replaced by
 the ordered route chain: read-only **«Старт: текущая позиция · <тело>»** (the ship's actual

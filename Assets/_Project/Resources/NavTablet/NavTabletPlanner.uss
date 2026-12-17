@@ -226,6 +226,18 @@
     margin-left: 8px;
 }
 
+/* «В план» is always present; it stays grey and non-actionable until a route/window is selected */
+.planner-btn--locked,
+.planner-btn--locked:hover,
+.planner-btn--locked:active,
+.planner-btn--locked:focus {
+    opacity: 0.42;
+    background-color: rgb(20, 26, 34);
+    border-color: rgb(50, 60, 73);
+    color: rgb(236, 239, 243);
+    translate: 0 0;
+}
+
 .planner-hint {
     color: rgb(134, 146, 160);
     white-space: normal;

@@ -15,9 +15,9 @@ namespace Galilego.Tablet
     ///   (found windows, the selected window with its ΔV budget, the built plan).
     /// The map is the centre of the window: it fills all the free room, has date / flight-time axes, a colour legend,
     /// numbered window markers, and a live readout under the pointer. One command bar is pinned under the three zones:
-    /// «Найти маршруты» plus a single contextual plan slot that reads «Построить план» → «Отменить расчёт» →
-    /// «В план» (or «Повторить расчёт» after a failure); «Убрать» appears only when the plan holds planner maneuvers.
-    /// The search options (time limit) live in the route card.
+    /// «Найти маршруты → В план». «В план» is always present — dimmed and locked with a hover explanation until a
+    /// candidate is selected, then it builds the n-body draft if needed and commits it when the draft finishes;
+    /// «Убрать» appears only when the plan holds planner maneuvers. The search options (time limit) live in the route card.
     /// When the window is narrower than ~790 px (or on a small tablet) the same sections stack into one scrolling
     /// column. The view only mirrors <see cref="PlannerController"/> state and sends it commands; all physics runs in
     /// the controller.
@@ -83,6 +83,8 @@ namespace Galilego.Tablet
         private int drawnTimeBucket = int.MinValue;
         private int[] savedFrame, appliedFrame;
         private bool open;
+        private bool commitAfterDraft;
+        private int commitSelection = -1;
         private int choiceFrom = -2, choiceCount = -1, choiceTo = -1;
         private string choiceViasKey = null, drawnViasKey = null;
         private bool choicesDirty = true;
@@ -161,7 +163,17 @@ namespace Galilego.Tablet
         public void Tick()
         {
             if (!open && !ctl.Busy) { return; }
+            bool wasBusy = ctl.Busy;
             ctl.Tick(6d);
+            if (wasBusy && !ctl.Busy && commitAfterDraft)
+            {
+                // «В план» was pressed on a candidate without a draft: commit as soon as the n-body draft is ready.
+                bool commit = open && ctl.CanCommit && commitSelection == ctl.Selected;
+                commitAfterDraft = false;
+                commitSelection = -1;
+                if (commit) { CommitAction(); }
+            }
+
             if (!open) { return; }
 
             // The game clock keeps running: relative times ("через 23 сут") are refreshed every couple of game hours.
@@ -818,10 +830,10 @@ namespace Galilego.Tablet
         }
 
         /// <summary>
-        /// The one command bar pinned under the three zones: status on the left, then «Найти маршруты» and a single
-        /// contextual plan slot — «Построить план» while the selected candidate has no draft, «Отменить расчёт» while
-        /// it runs, «Повторить расчёт» after a failure, «В план» once the draft is valid. «Убрать» is only shown while
-        /// the maneuver plan actually holds planner impulses. Exactly one visible key carries the primary highlight.
+        /// The one command bar pinned under the three zones: status on the left, then «Найти маршруты → В план».
+        /// «В план» is always present: dimmed and locked with a hover tip while there is no selected candidate, then
+        /// enabled (starts the n-body draft if needed and commits it when done); while busy it cancels the run.
+        /// «Убрать» is only shown while the maneuver plan actually holds planner impulses.
         /// </summary>
         private void BuildFooter(VisualElement host)
         {
@@ -838,9 +850,19 @@ namespace Galilego.Tablet
             bSearch.AddToClassList("planner-find");
             bSearch.tooltip = "Перебрать даты отлёта и времена полёта (около секунды)";
             flowArrow = FlowArrow();
-            bPlan = Btn("Построить план", PlanAction);
+            bPlan = Btn("В план", PlanAction);
             bPlan.AddToClassList("planner-main");
-            bPlan.tooltip = "Рассчитать выбранное окно в n-телесной физике";
+            bPlan.RegisterCallback<PointerEnterEvent>(_ =>
+            {
+                string tip = PlanLockedTip();
+                if (tip != null)
+                {
+                    CancelTipHide();
+                    ShowCheckTip(tip, bPlan);
+                }
+            });
+            bPlan.RegisterCallback<PointerOutEvent>(_ => ScheduleTipHide(bPlan));
+            bPlan.RegisterCallback<PointerLeaveEvent>(_ => HideCheckTip(bPlan));
             bRemove = Btn("Убрать", RemoveAction);
             bRemove.AddToClassList("planner-remove");
             bRemove.tooltip = "Убрать манёвры планировщика из плана";
@@ -983,13 +1005,56 @@ namespace Galilego.Tablet
             }).ExecuteLater(30);
         }
 
-        /// <summary>The single contextual plan key: cancel the running draft, commit a ready plan, or start the draft.</summary>
+        /// <summary>
+        /// The «В план» key: disabled action while no candidate is selected; otherwise commits a ready draft, or
+        /// starts the n-body draft and commits it automatically when it finishes. While busy it cancels the run.
+        /// </summary>
         private void PlanAction()
         {
-            if (ctl.Busy) { ctl.Cancel(); Touch(); return; }
+            if (ctl.Busy)
+            {
+                commitAfterDraft = false;
+                commitSelection = -1;
+                ctl.Cancel();
+                Touch();
+                return;
+            }
+
+            if (ctl.Selected < 0 || ctl.Selected >= ctl.WindowCount) { return; }
             if (ctl.CanCommit) { CommitAction(); return; }
-            ctl.BeginDraft();
+            commitSelection = ctl.Selected;
+            commitAfterDraft = true;
+            if (!ctl.BeginDraft())
+            {
+                commitAfterDraft = false;
+                commitSelection = -1;
+            }
+
             Touch();
+        }
+
+        private void SelectRow(int index)
+        {
+            commitAfterDraft = false;
+            commitSelection = -1;
+            ctl.Select(index);
+            Touch();
+        }
+
+        /// <summary>Hover explanation for the locked «В план» key; null while the key is actionable.</summary>
+        private string PlanLockedTip()
+        {
+            if (ctl.Busy) { return null; }
+            if (ctl.Selected >= 0 && ctl.Selected < ctl.WindowCount) { return null; }
+            bool flyby = ctl.Settings.Mode == PlannerMode.Flyby;
+            if (ctl.WindowCount == 0)
+            {
+                return flyby
+                    ? "Сначала нужно найти маршруты — нажмите «Найти маршруты»."
+                    : "Сначала нужно найти окна — нажмите «Найти окна».";
+            }
+
+            return flyby ? "Выберите маршрут в списке или на карте." : "Выберите окно в списке или на карте.";
         }
 
         private void CommitAction()
@@ -1082,45 +1147,38 @@ namespace Galilego.Tablet
             lFrom.text = "Откуда: " + fromName + (st.UseCurrentOrbit ? ", текущая орбита" : ", " + orbitText);
 
             string status = ctl.Status ?? string.Empty;
-            if (ctl.Busy)
+            if (ctl.Busy && ctl.Draft != null)
             {
                 string shots = "Пробных запусков: " + ctl.Shots.ToString(CultureInfo.InvariantCulture);
                 status = status.Length > 0 ? status + ". " + shots : shots;
             }
 
             bool canBuild = ctl.Selected >= 0 && ctl.Selected < ctl.WindowCount;
-            bool ready = ctl.CanCommit;
-            bool failed = !ctl.Busy && ctl.Draft != null && !ctl.Draft.Valid;
-            bool retry = !ctl.Busy && canBuild && ctl.Draft != null && !ctl.Draft.Valid;
-            bool showPlan = ctl.Busy || (canBuild && (ready || retry || ctl.Draft == null));
+            bool busy = ctl.Busy;
+            bool searching = busy && ctl.Draft == null;   // background route search, not the n-body draft
+            bool failed = !busy && ctl.Draft != null && !ctl.Draft.Valid;
+            bool locked = !busy && !canBuild;
+            if (!locked && tipAnchor == bPlan) { HideCheckTip(bPlan); }
 
             lStatus.text = status;
             lStatus.style.display = string.IsNullOrEmpty(status) ? DisplayStyle.None : DisplayStyle.Flex;
             lStatus.EnableInClassList("planner-status--warn", failed);
 
-            // «Найти …» stays available for a fresh search; the second slot follows the selected candidate.
-            bSearch.SetEnabled(!ctl.Busy);
-            bPlan.style.display = showPlan ? DisplayStyle.Flex : DisplayStyle.None;
-            bPlan.SetEnabled(showPlan);
-            bPlan.text = ctl.Busy ? "Отменить расчёт" : ready ? "В план" : retry ? "Повторить расчёт" : "Построить план";
-            bPlan.tooltip = ctl.Busy
-                ? "Прервать расчёт плана в n-телесной физике"
-                : ready
-                    ? "Добавить импульсы планировщика в план манёвров"
-                    : retry
-                        ? "Запустить расчёт плана заново для выбранного " + (flyby ? "маршрута" : "окна")
-                        : "Рассчитать выбранный " + (flyby ? "маршрут" : "окно") + " в n-телесной физике: даты, импульсы и точки прицеливания";
-            bPlan.EnableInClassList("btn-danger", ctl.Busy);
-            bPlan.EnableInClassList("btn-primary", ready || retry || (!ctl.Busy && canBuild && ctl.Draft == null));
-            bPlan.EnableInClassList("planner-commit", ready);
+            // «Найти …» is the primary key until candidates exist; «В план» is always present — grey and locked
+            // until a candidate is selected, then it builds the draft (if needed) and commits it.
+            bSearch.SetEnabled(!busy);
+            bSearch.EnableInClassList("btn-primary", !busy && ctl.WindowCount == 0);
+            bPlan.text = searching ? "Отменить поиск" : busy ? "Отменить расчёт" : "В план";
+            bPlan.EnableInClassList("planner-btn--locked", locked);
+            bPlan.EnableInClassList("btn-danger", busy);
+            bPlan.EnableInClassList("btn-primary", !busy && canBuild);
+            bPlan.EnableInClassList("planner-commit", !busy && canBuild);
 
             bool hasManeuvers = HasPlannerManeuvers();
             bRemove.style.display = hasManeuvers ? DisplayStyle.Flex : DisplayStyle.None;
             bRemove.SetEnabled(hasManeuvers);
 
-            // Ровно одна клавиша — следующий шаг: поиск (когда плана ещё нет), сборка/повтор или перенос в план.
-            bSearch.EnableInClassList("btn-primary", !ctl.Busy && !showPlan);
-            flowArrow.style.display = showPlan && !ctl.Busy ? DisplayStyle.Flex : DisplayStyle.None;
+            flowArrow.style.display = busy ? DisplayStyle.None : DisplayStyle.Flex;
 
             RebuildWindows();
             DrawHeat();
@@ -1333,9 +1391,11 @@ namespace Galilego.Tablet
             lWinCount.text = count > 0 ? "найдено: " + count.ToString(CultureInfo.InvariantCulture) : string.Empty;
             if (count == 0)
             {
-                var empty = new Label(flyby
-                    ? "Маршрутов нет. Добавьте тела кнопкой «+», выберите цель и нажмите «Найти маршруты»."
-                    : "Окон нет. Нажмите «Найти окна».");
+                var empty = new Label(ctl.Busy
+                    ? (flyby ? "Поиск маршрутов…" : "Поиск окон…")
+                    : (flyby
+                        ? "Маршрутов нет. Добавьте тела кнопкой «+», выберите цель и нажмите «Найти маршруты»."
+                        : "Окон нет. Нажмите «Найти окна»."));
                 empty.AddToClassList("planner-empty");
                 winHost.Add(empty);
                 return;
@@ -1368,7 +1428,7 @@ namespace Galilego.Tablet
             for (int i = 0; i < count; i++)
             {
                 int index = i;
-                var row = new Button(() => { ctl.Select(index); Touch(); });
+                var row = new Button(() => SelectRow(index));
                 row.AddToClassList("btn");
                 row.AddToClassList("pw-row");
                 row.EnableInClassList("btn--on", i == ctl.Selected);
@@ -1415,9 +1475,9 @@ namespace Galilego.Tablet
                 winHost.Add(row);
             }
 
-            // A row is only a candidate: the exact n-body plan is a separate, deliberate step.
+            // A row is only a candidate: «В план» builds the exact n-body plan and commits it.
             var next = new Label("Выберите " + (flyby ? "маршрут" : "окно")
-                + " и нажмите «Построить план» — появится точный план импульсов.");
+                + " и нажмите «В план» — рассчитаем импульсы и добавим их в план полёта.");
             next.AddToClassList("planner-hint");
             winHost.Add(next);
         }
@@ -1585,8 +1645,7 @@ namespace Galilego.Tablet
                     badge.RegisterCallback<PointerDownEvent>(e =>
                     {
                         if (e.button != 0) { return; }
-                        ctl.Select(index);
-                        Touch();
+                        SelectRow(index);
                         e.StopPropagation();
                     });
                     plotMarks.Add(badge);
@@ -1711,11 +1770,7 @@ namespace Galilego.Tablet
                 if (d < bestD) { bestD = d; best = i; }
             }
 
-            if (best >= 0)
-            {
-                ctl.Select(best);
-                Touch();
-            }
+            if (best >= 0) { SelectRow(best); }
         }
 
         // ------------------------------------------------------------------------------------------------ selected window and plan
@@ -1756,8 +1811,8 @@ namespace Galilego.Tablet
                     : "Выберите окно в списке или на карте.";
                 lPlanEmpty.style.display = DisplayStyle.Flex;
                 lPlanEmpty.text = ctl.Settings.Mode == PlannerMode.Flyby
-                    ? "Появится после поиска и выбора маршрута."
-                    : "Появится после поиска и выбора окна.";
+                    ? "Появится после выбора маршрута и нажатия «В план»."
+                    : "Появится после выбора окна и нажатия «В план».";
                 planBody.style.display = DisplayStyle.None;
                 return;
             }
@@ -1785,7 +1840,7 @@ namespace Galilego.Tablet
                     string name = BodyNameOf(f.Body);
                     Kv(kvHost, "Пролёт, " + name, DateTimeOf(f.Time) + "\n" + "через " + Days(f.Time - now));
                     bool okFlyby = f.Flyby.Feasible
-                    || f.Flyby.DeficitDv <= FlybyPlanner.FlybyDeficitToleranceM + (1e-3d * s.Total);
+                    || f.Flyby.DeficitDv <= FlybyPlanner.FlybyDeficitToleranceM + (1e-4d * s.Total);
                     Kv(kvHost, "Манёвр, " + name,
                         "высота " + Dist(f.Altitude) + " · поворот "
                         + (f.Flyby.TurnNeeded * 180d / Math.PI).ToString("F1", CultureInfo.InvariantCulture) + "° из "
@@ -1852,15 +1907,13 @@ namespace Galilego.Tablet
                     if (!string.IsNullOrEmpty(d.Note)) { lPlanEmpty.text = d.Note; }
                     else if (ctl.Status != null && ctl.Status.StartsWith("Отменено", StringComparison.Ordinal))
                     {
-                        lPlanEmpty.text = "Расчёт отменён. Нажмите «Повторить расчёт» или выберите другой " + (flyby ? "маршрут." : "окно.");
+                        lPlanEmpty.text = "Расчёт отменён. Нажмите «В план», чтобы повторить.";
                     }
-                    else { lPlanEmpty.text = "План не построен. Нажмите «Повторить расчёт» или выберите другой " + (flyby ? "маршрут." : "окно."); }
+                    else { lPlanEmpty.text = "План не построен. Нажмите «В план», чтобы повторить."; }
                 }
                 else
                 {
-                    lPlanEmpty.text = flyby
-                        ? "План ещё не построен. Нажмите «Построить план» — рассчитаем импульсы для выбранного маршрута."
-                        : "План ещё не построен. Нажмите «Построить план» — рассчитаем импульсы для выбранного окна.";
+                    lPlanEmpty.text = "План ещё не построен. Нажмите «В план» — рассчитаем импульсы и добавим их в план полёта.";
                 }
             }
             else

@@ -558,6 +558,16 @@
 
 .nav-console .planner-limit-toggle:hover .planner-stay-label { color: var(--nc-bright); }
 .nav-console .planner-flow-arrow { color: var(--nc-dim); }
+.nav-console .btn.planner-btn--locked,
+.nav-console .btn.planner-btn--locked:hover,
+.nav-console .btn.planner-btn--locked:active,
+.nav-console .btn.planner-btn--locked:focus {
+    background-color: var(--nc-panel);
+    border-color: var(--nc-line);
+    color: var(--nc-dim);
+    opacity: 0.55;
+    translate: 0 0;
+}
 .nav-console .planner-minus { border-radius: 0; }
 .nav-console .planner-plus { border-radius: 0; }
 .nav-console .planner-route-start { color: var(--nc-bright); }
