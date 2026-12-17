@@ -139,7 +139,24 @@ namespace Galilego.Building
         public bool UiOpen { get; set; }
 
         /// <summary>A part is selected for placement (hotbar slot, set by BuildUI).</summary>
-        public bool HasSelection { get; set; }
+        public bool HasSelection
+        {
+            get { return hasSelection; }
+            set
+            {
+                hasSelection = value;
+                if (!value)
+                {
+                    // Empty hand: drop the shape and every placement ghost at once.
+                    // Switching to an empty slot does not go through SelectedPreset,
+                    // so without this the previous slot's ghost (floor / ladder) stayed.
+                    ResetPartShape();
+                    HideGhost();
+                }
+            }
+        }
+
+        private bool hasSelection;
 
         /// <summary>
         /// Preset of the selected panel slot (set by BuildUI): part kind and its
@@ -3622,6 +3639,7 @@ namespace Galilego.Building
         private void HideGhost()
         {
             ghostVisible = false;
+            ghostValid = false;
             aim.Visible = false;
             ghostDisplayInit = false;
             feedback.Hide();
@@ -3631,10 +3649,12 @@ namespace Galilego.Building
                 ghost.Root.SetActive(false);
             }
 
-            if (shelfPlacementGhost != null)
-            {
-                shelfPlacementGhost.gameObject.SetActive(false);
-            }
+            // Every procedural furniture ghost has its own root rather than the
+            // shared `ghost` visual: hide all of them, or switching to an empty
+            // slot leaves the previous shelf / floor / ladder hologram on screen.
+            HideShelfGhost();
+            HideFloorGhost();
+            HideLadderGhost();
         }
 
         // ─── Debug stack ─────────────────────────────────────────────────
