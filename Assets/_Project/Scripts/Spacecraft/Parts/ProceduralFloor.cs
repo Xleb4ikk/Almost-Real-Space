@@ -57,11 +57,20 @@ namespace Galilego.Spacecraft
         private Mesh mesh;
         private MeshFilter filter;
         private MeshRenderer meshRenderer;
+        private FloorShape builtShape;
+        private bool hasBuilt;
 
         private void OnEnable()
         {
             Ensure();
-            Rebuild();
+            if (!hasBuilt || !SameShape(builtShape, Shape))
+            {
+                Rebuild();
+            }
+            else if (meshRenderer != null)
+            {
+                meshRenderer.sharedMaterials = BuildMaterialSlots();
+            }
         }
 
         private void OnValidate()
@@ -114,6 +123,8 @@ namespace Galilego.Spacecraft
                 {
                     filter.sharedMesh = mesh;
                 }
+
+                hasBuilt = false;
             }
         }
 
@@ -129,11 +140,20 @@ namespace Galilego.Spacecraft
                 return;
             }
 
-            FloorMesh.Fill(mesh, Shape);
+            FloorShape shape = Shape;
+            FloorMesh.Fill(mesh, shape);
+            builtShape = shape;
+            hasBuilt = true;
             if (meshRenderer != null)
             {
                 meshRenderer.sharedMaterials = BuildMaterialSlots();
             }
+        }
+
+        private static bool SameShape(FloorShape a, FloorShape b)
+        {
+            return a.Radius == b.Radius && a.HoleRadius == b.HoleRadius
+                && a.Thickness == b.Thickness && a.Segments == b.Segments;
         }
 
         private Material[] BuildMaterialSlots()

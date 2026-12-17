@@ -175,6 +175,11 @@ namespace Galilego.Spacecraft
                 Mathf.Min(1.15f, Mathf.Max(0.15f, radius) * 0.34f));
         }
 
+        // The mesh builder owns ~1.2 MB of vertex/index lists on the default
+        // floor; keeping one buffer set and clearing it avoids a large GC churn
+        // on every hatch-size step of the left drag (main thread only).
+        private static Builder reuseBuilder;
+
         /// <summary>Fill an existing mesh (reused — HDRP dislikes destroyed meshes).</summary>
         public static void Fill(Mesh target, FloorShape shape)
         {
@@ -183,7 +188,8 @@ namespace Galilego.Spacecraft
                 return;
             }
 
-            var b = new Builder();
+            Builder b = reuseBuilder ?? (reuseBuilder = new Builder());
+            b.Reset();
             Layout layout = Layout.Compute(shape);
             List<Vector2> boundary = BuildBoundary(shape);
             List<Vector2> cutPath = BuildCutPath(shape, out List<Vector2> cutNormals);
@@ -1220,6 +1226,17 @@ namespace Galilego.Spacecraft
                 new List<int>(), new List<int>(), new List<int>(), new List<int>(),
             };
 
+            public void Reset()
+            {
+                Vertices.Clear();
+                Normals.Clear();
+                Uvs.Clear();
+                for (int i = 0; i < Triangles.Length; i++)
+                {
+                    Triangles[i].Clear();
+                }
+            }
+
             private int Add(Vector3 position, Vector3 normal, Vector2 uv)
             {
                 Vertices.Add(position);
@@ -1287,25 +1304,74 @@ namespace Galilego.Spacecraft
                     return;
                 }
 
-                var points = new List<Vector2>(boundary);
-                EnsureCounterClockwise(points);
-                var indices = new List<int>(points.Count);
-                for (int i = 0; i < points.Count; i++)
+                var raw = new List<Vector2>(boundary);
+                EnsureCounterClockwise(raw);
+                // Drop collinear and duplicate boundary points first: the slot
+                // sides carry several of them and they would only become invalid
+                // ears later. The flat face is unchanged (planar UV, one normal).
+                var points = new List<Vector2>(raw.Count);
+                for (int i = 0; i < raw.Count; i++)
                 {
-                    indices.Add(i);
+                    Vector2 before = raw[(i - 1 + raw.Count) % raw.Count];
+                    Vector2 here = raw[i];
+                    Vector2 after = raw[(i + 1) % raw.Count];
+                    if ((here - before).sqrMagnitude <= 1e-12f
+                        || Mathf.Abs(Cross(here - before, after - here)) <= 1e-9f)
+                    {
+                        continue;
+                    }
+
+                    points.Add(here);
+                }
+
+                int count = points.Count;
+                if (count < 3)
+                {
+                    return;
                 }
 
                 Vector3 normal = up ? Vector3.up : Vector3.down;
+                if (count == 3)
+                {
+                    FlatTriangle(sub, new Vector3(points[0].x, y, points[0].y),
+                        new Vector3(points[1].x, y, points[1].y),
+                        new Vector3(points[2].x, y, points[2].y), normal, tile);
+                    return;
+                }
+
+                // Linked-list ear clipping. The old restart-from-zero scan walked
+                // every remaining vertex for every candidate, which cost tens of
+                // milliseconds on the floor outline (every hatch-size step rebuilt
+                // the mesh). Now the cursor follows the clipped ear's neighbour and
+                // an ear test only looks at reflex vertices.
+                var prev = new int[count];
+                var next = new int[count];
+                var reflex = new bool[count];
+                for (int i = 0; i < count; i++)
+                {
+                    prev[i] = i == 0 ? count - 1 : i - 1;
+                    next[i] = i == count - 1 ? 0 : i + 1;
+                }
+
+                for (int i = 0; i < count; i++)
+                {
+                    reflex[i] = Cross(points[i] - points[prev[i]], points[next[i]] - points[i]) < -1e-9f;
+                }
+
+                int remaining = count;
+                int cursor = 0;
                 int guard = 0;
-                int limit = Mathf.Max(64, points.Count * points.Count);
-                while (indices.Count > 3 && guard++ < limit)
+                int limit = Mathf.Max(64, count * count);
+                while (remaining > 3 && guard++ < limit)
                 {
                     bool clipped = false;
-                    for (int i = 0; i < indices.Count; i++)
+                    int candidate = cursor;
+                    for (int scanned = 0; scanned < remaining; scanned++)
                     {
-                        int i0 = indices[(i - 1 + indices.Count) % indices.Count];
-                        int i1 = indices[i];
-                        int i2 = indices[(i + 1) % indices.Count];
+                        int i1 = candidate;
+                        int i0 = prev[i1];
+                        int i2 = next[i1];
+                        candidate = i2;
                         Vector2 a = points[i0];
                         Vector2 b = points[i1];
                         Vector2 c = points[i2];
@@ -1313,7 +1379,17 @@ namespace Galilego.Spacecraft
 
                         if (Mathf.Abs(cross) <= 1e-9f)
                         {
-                            indices.RemoveAt(i);
+                            next[i0] = i2;
+                            prev[i2] = i0;
+                            remaining--;
+                            if (remaining > 2)
+                            {
+                                reflex[i0] = Cross(points[i0] - points[prev[i0]],
+                                    points[next[i0]] - points[i0]) < -1e-9f;
+                                reflex[i2] = Cross(points[i2] - points[prev[i2]],
+                                    points[next[i2]] - points[i2]) < -1e-9f;
+                            }
+                            cursor = i0;
                             clipped = true;
                             break;
                         }
@@ -1324,15 +1400,9 @@ namespace Galilego.Spacecraft
                         }
 
                         bool ear = true;
-                        for (int j = 0; j < indices.Count; j++)
+                        for (int j = next[i2]; j != i0; j = next[j])
                         {
-                            int index = indices[j];
-                            if (index == i0 || index == i1 || index == i2)
-                            {
-                                continue;
-                            }
-
-                            if (PointInTriangle(points[index], a, b, c))
+                            if (reflex[j] && PointInTriangle(points[j], a, b, c))
                             {
                                 ear = false;
                                 break;
@@ -1346,7 +1416,17 @@ namespace Galilego.Spacecraft
 
                         FlatTriangle(sub, new Vector3(a.x, y, a.y), new Vector3(b.x, y, b.y),
                             new Vector3(c.x, y, c.y), normal, tile);
-                        indices.RemoveAt(i);
+                        next[i0] = i2;
+                        prev[i2] = i0;
+                        remaining--;
+                        if (remaining > 2)
+                        {
+                            reflex[i0] = Cross(points[i0] - points[prev[i0]],
+                                points[next[i0]] - points[i0]) < -1e-9f;
+                            reflex[i2] = Cross(points[i2] - points[prev[i2]],
+                                points[next[i2]] - points[i2]) < -1e-9f;
+                        }
+                        cursor = i0;
                         clipped = true;
                         break;
                     }
@@ -1357,23 +1437,30 @@ namespace Galilego.Spacecraft
                     }
                 }
 
-                if (indices.Count == 3)
+                if (remaining == 3)
                 {
-                    Vector2 a = points[indices[0]];
-                    Vector2 b = points[indices[1]];
-                    Vector2 c = points[indices[2]];
+                    int i0 = cursor;
+                    int i1 = next[i0];
+                    int i2 = next[i1];
+                    Vector2 a = points[i0];
+                    Vector2 b = points[i1];
+                    Vector2 c = points[i2];
                     FlatTriangle(sub, new Vector3(a.x, y, a.y), new Vector3(b.x, y, b.y),
                         new Vector3(c.x, y, c.y), normal, tile);
                 }
-                else if (indices.Count > 3)
+                else if (remaining > 3)
                 {
-                    Vector2 a = points[indices[0]];
-                    for (int i = 1; i < indices.Count - 1; i++)
+                    int first = cursor;
+                    Vector2 a = points[first];
+                    int index = next[first];
+                    while (next[index] != first)
                     {
-                        Vector2 b = points[indices[i]];
-                        Vector2 c = points[indices[i + 1]];
+                        int after = next[index];
+                        Vector2 b = points[index];
+                        Vector2 c = points[after];
                         FlatTriangle(sub, new Vector3(a.x, y, a.y), new Vector3(b.x, y, b.y),
                             new Vector3(c.x, y, c.y), normal, tile);
+                        index = after;
                     }
                 }
             }
@@ -1630,8 +1717,8 @@ namespace Galilego.Spacecraft
                 }
 
                 EnsureCounterClockwise(pts);
-                Polygon(sub, pts, y1, true, TextureTile);
-                Polygon(sub, pts, y0, false, TextureTile);
+                BandFace(sub, pts, segments, y1, true);
+                BandFace(sub, pts, segments, y0, false);
                 for (int i = 0; i < pts.Count; i++)
                 {
                     Vector2 a = pts[i];
@@ -1645,6 +1732,65 @@ namespace Galilego.Spacecraft
 
                     Wall(sub, a, b, y0, y1, new Vector3(e.y / len, 0f, -e.x / len));
                 }
+            }
+
+            /// <summary>
+            /// Fill a <see cref="BandSolid"/> face: a clean quad strip between the
+            /// outer arc (points 0..segments) and the inner arc (points
+            /// 2·segments..segments+1 in reverse). Both chains are monotonic in
+            /// angle around the ring, so zipping them by angle triangulates the
+            /// band in O(n) — the old generic ear clip on this ~300–600-point
+            /// outline was the bulk of every M-07 mesh rebuild.
+            /// </summary>
+            private void BandFace(int sub, List<Vector2> pts, int segments, float y, bool up)
+            {
+                Vector3 normal = up ? Vector3.up : Vector3.down;
+                int i = 0;      // outer chain: 0 (upper) → segments (lower)
+                int j = 0;      // inner chain: 2·segments (upper) → segments + 1 (lower)
+                int innerLast = segments - 1;
+                while (i < segments || j < innerLast)
+                {
+                    bool takeOuter;
+                    if (i >= segments)
+                    {
+                        takeOuter = false;
+                    }
+                    else if (j >= innerLast)
+                    {
+                        takeOuter = true;
+                    }
+                    else
+                    {
+                        float nextOuter = AngleOf(pts[i + 1]);
+                        float nextInner = AngleOf(pts[2 * segments - (j + 1)]);
+                        takeOuter = nextOuter <= nextInner;
+                    }
+
+                    if (takeOuter)
+                    {
+                        Vector2 a = pts[i];
+                        Vector2 b = pts[i + 1];
+                        Vector2 c = pts[2 * segments - j];
+                        FlatTriangle(sub, new Vector3(a.x, y, a.y), new Vector3(b.x, y, b.y),
+                            new Vector3(c.x, y, c.y), normal, TextureTile);
+                        i++;
+                    }
+                    else
+                    {
+                        Vector2 a = pts[2 * segments - j];
+                        Vector2 b = pts[2 * segments - (j + 1)];
+                        Vector2 c = pts[i];
+                        FlatTriangle(sub, new Vector3(a.x, y, a.y), new Vector3(b.x, y, b.y),
+                            new Vector3(c.x, y, c.y), normal, TextureTile);
+                        j++;
+                    }
+                }
+            }
+
+            private static float AngleOf(Vector2 p)
+            {
+                float angle = Mathf.Atan2(p.y, p.x);
+                return angle < 0f ? angle + (2f * Mathf.PI) : angle;
             }
 
             public void Box(int sub, Vector3 center, Quaternion rotation, Vector3 size)

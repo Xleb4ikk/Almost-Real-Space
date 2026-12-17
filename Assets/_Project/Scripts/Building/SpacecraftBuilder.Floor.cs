@@ -352,9 +352,12 @@ namespace Galilego.Building
             if (floorPlacementGhost == null)
             {
                 var root = new GameObject("Floor M-07 Aim Ghost");
+                root.SetActive(false);
                 root.transform.SetParent(Zone.transform, false);
                 floorPlacementGhost = root.AddComponent<ProceduralFloor>();
                 floorPlacementGhost.Segments = 0;
+                floorPlacementGhost.Radius = innerRadius;
+                floorPlacementGhost.HoleRadius = holeRadius;
                 PartCatalog.ApplyFloorMaterials(floorPlacementGhost, ghostMaterial, ghostMaterial);
                 floorGhostPaint = null;
 
@@ -363,6 +366,12 @@ namespace Galilego.Building
                 {
                     renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 }
+
+                // Build once with the aimed size before activating: OnEnable then
+                // sees the shape is current and skips the default-disc rebuild.
+                floorPlacementGhost.Rebuild();
+                root.SetActive(true);
+                return;
             }
 
             if (!floorPlacementGhost.gameObject.activeSelf)

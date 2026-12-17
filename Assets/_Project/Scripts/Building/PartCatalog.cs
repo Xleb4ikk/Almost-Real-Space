@@ -1979,12 +1979,17 @@ namespace Galilego.Building
                     EnsureFloorMaterials();
                     float wall = Mathf.Clamp(metrics.Radius, 0.15f, HullRingMaxRadius);
                     float hole = floorHole > 0f ? floorHole : FloorDefaultHole;
+                    // Built inactive and rebuilt once with the final size: adding
+                    // the component to an active object ran OnEnable with the
+                    // default disc, then the real Rebuild repeated the build.
+                    root.SetActive(false);
                     var floor = root.AddComponent<ProceduralFloor>();
                     floor.Radius = wall;
                     floor.HoleRadius = ClampFloorHole(wall, hole);
                     floor.Thickness = metrics.Height > 0.005f ? metrics.Height : FloorThickness;
                     ApplyFloorMaterials(floor, tankCap != null ? tankCap : tankSide, tankSide);
                     floor.Rebuild();
+                    root.SetActive(true);
                     break;
                 }
 
