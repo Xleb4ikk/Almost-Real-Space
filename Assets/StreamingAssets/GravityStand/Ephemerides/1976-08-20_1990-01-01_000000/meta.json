@@ -1,0 +1,17 @@
+{
+ "startUtc": "1976-08-20T00:00:00Z",
+ "endUtc": "1990-01-01T00:00:00Z",
+ "spanYears": 13.375342782885346,
+ "spanSeconds": 421804810.0010723,
+ "bodyCount": 99,
+ "segmentCount": 92867,
+ "bytes": 28981929,
+ "bakeSeconds": 56.52,
+ "createdAtUtc": "2026-12-17T21:35:00Z",
+ "settingsDescription": "DOP853 fixed, шаг≤900 с, фаза/шаг 0.08, degree 12, равномерный шаг + Hermite-выборка узлов, BE2 (float64), 1PN=Солнце, банк=1.0 м",
+ "degree": 12,
+ "phasePerStep": 0.08,
+ "maxStepSeconds": 900.0,
+ "solar1Pn": true,
+ "useUniformSteps": true
+}
