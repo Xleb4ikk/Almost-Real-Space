@@ -98,5 +98,82 @@ namespace Galilego.Planning
             plan = new PrepPlan { Valid = true, T1 = t1, T2 = t1 + half, Dv1 = dv1, Dv2 = vCirc - v2, RAfter = r2, VAfter = vCirc };
             return true;
         }
+
+        /// <summary>
+        /// Подготовка орбиты из почти круговой (e ≤ maxEcc) в заданный эллипс с перицентром rPeri и апоцентом rApo:
+        /// первый импульс в текущей точке переводит на промежуточный эллипс, второй (через пол-периода) — на целевой.
+        /// Круговая цель (rPeri ≈ rApo) идёт через обычный Хоман.
+        /// </summary>
+        public static bool TryEllipse(double mu, double t1, Vector3d r0, Vector3d v0, double rPeri, double rApo, double maxEcc, out PrepPlan plan)
+        {
+            plan = default;
+            double r1 = r0.Magnitude;
+            if (!(mu > 0d) || !(r1 > 0d) || !(rPeri > 0d) || !(rApo > 0d)) { return false; }
+            if (rApo < rPeri) { double tmp = rPeri; rPeri = rApo; rApo = tmp; }
+            if (Math.Abs(rApo - rPeri) <= 1e-6d * rApo) { return TryHohmann(mu, t1, r0, v0, rPeri, maxEcc, out plan); }
+
+            Vector3d h = Vector3d.Cross(r0, v0);
+            double hm = h.Magnitude;
+            if (!(hm > 0d) || v0.SqrMagnitude >= 2d * mu / r1) { return false; }
+            Vector3d eVec = ((r0 * (v0.SqrMagnitude - (mu / r1))) - (v0 * Vector3d.Dot(r0, v0))) / mu;
+            if (eVec.Magnitude > maxEcc) { return false; }
+
+            Vector3d hHat = h / hm;
+            Vector3d tHat = Vector3d.Cross(hHat, r0 / r1);
+            double eTarget = (rApo - rPeri) / (rApo + rPeri);
+
+            bool raiseToApo = r1 <= rApo;
+            double rTrPeri, rTrApo;
+            if (raiseToApo)
+            {
+                // Из текущей точки (перицентр промежуточного эллипса) поднимаем апоцентр до rApo.
+                rTrPeri = r1;
+                rTrApo = rApo;
+            }
+            else
+            {
+                // Из текущей точки (апоцентр промежуточного эллипса) опускаем перицентр до rPeri.
+                rTrPeri = rPeri;
+                rTrApo = r1;
+            }
+
+            double eTr = (rTrApo - rTrPeri) / (rTrApo + rTrPeri);
+            double vAfter1Mag = raiseToApo
+                ? Math.Sqrt(mu * (1d + eTr) / rTrPeri)
+                : Math.Sqrt(mu * (1d - eTr) / rTrApo);
+            Vector3d vAfter1 = tHat * vAfter1Mag;
+            Vector3d dv1 = vAfter1 - v0;
+
+            double aT = 0.5d * (rTrPeri + rTrApo);
+            double half = Math.PI * Math.Sqrt(aT * aT * aT / mu);
+            if (!UniversalKepler.TryPropagate(mu, r0, vAfter1, half, out Vector3d r2, out Vector3d v2)) { return false; }
+
+            double r2m = r2.Magnitude;
+            Vector3d dir = v2.Magnitude > 1e-9d ? v2 / v2.Magnitude : tHat;
+            double vTarget = raiseToApo
+                ? Math.Sqrt(mu * (1d - eTarget) / r2m)   // в апоцентре целевого эллипса
+                : Math.Sqrt(mu * (1d + eTarget) / r2m);  // в перицентре целевого эллипса
+            Vector3d vAfter2 = dir * vTarget;
+            Vector3d dv2 = vAfter2 - v2;
+            plan = new PrepPlan { Valid = true, T1 = t1, T2 = t1 + half, Dv1 = dv1, Dv2 = dv2, RAfter = r2, VAfter = vAfter2 };
+            return true;
+        }
+
+        /// <summary>Совпадает ли текущая орбита с целевым эллипсом (те же перицентр и апоцентр в пределах допуска).</summary>
+        public static bool MatchesEllipse(double mu, Vector3d r, Vector3d v, double rPeri, double rApo, double relTol = 0.002d)
+        {
+            if (!(mu > 0d) || !(rPeri > 0d) || !(rApo > 0d)) { return false; }
+            double rn = r.Magnitude;
+            if (!(rn > 0d)) { return false; }
+            double energy = (0.5d * v.SqrMagnitude) - (mu / rn);
+            if (!(energy < -1e-12d)) { return false; }
+            double a = -mu / (2d * energy);
+            Vector3d eVec = ((r * (v.SqrMagnitude - (mu / rn))) - (v * Vector3d.Dot(r, v))) / mu;
+            double e = eVec.Magnitude;
+            if (!(e < 1d)) { return false; }
+            double rp = a * (1d - e), ra = a * (1d + e);
+            double lo = Math.Min(rPeri, rApo), hi = Math.Max(rPeri, rApo);
+            return Math.Abs(rp - lo) <= relTol * lo && Math.Abs(ra - hi) <= relTol * hi;
+        }
     }
 }

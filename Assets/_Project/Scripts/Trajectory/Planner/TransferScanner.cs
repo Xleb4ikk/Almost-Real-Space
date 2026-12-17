@@ -29,6 +29,8 @@ namespace Galilego.Planning
 
         public double MuFrom;
         public double ParkRadiusFrom;
+        /// <summary>Эксцентриситет орбиты отлёта (периапсис ParkRadiusFrom); 0 — круговая.</summary>
+        public double ParkEccentricityFrom;
         public double MuTo;
         public double ParkRadiusTo;
         public CaptureKind Capture = CaptureKind.Circular;
@@ -107,7 +109,7 @@ namespace Galilego.Planning
 
             Vector3d infDep = v1 - vA;
             Vector3d infArr = v2 - vB;
-            double dep = ConicMath.EscapeDvCircular(s.MuFrom, s.ParkRadiusFrom, infDep.Magnitude);
+            double dep = ConicMath.EscapeDvEllipse(s.MuFrom, s.ParkRadiusFrom, s.ParkEccentricityFrom, infDep.Magnitude);
             double arr = 0d;
             double vInfArr = infArr.Magnitude;
             if (s.Capture == CaptureKind.Circular)

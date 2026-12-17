@@ -181,10 +181,12 @@ The plate has **one light from above**. That is the whole material rule:
 * **Fields** are inset wells: dark top/left borders, a lighter bottom border, and a
   cyan border on focus (`.tf`, `.dd`).
 * **The map is a clean recessed well**: dark top/left, catch light bottom/right, and
-  a static procedural **star field** behind the orbital view (dense faint dust stars,
-  sparser mid stars with a small bloom, and a few bright ones with a short four-point
-  glint — drawn into the map bitmap, seeded deterministically, never moving with the
-  camera). Nothing else is painted over the map — no polar graticule, no centre reticle, no edge
+  a procedural **star field** behind the orbital view (dense faint dust stars, sparser
+  mid stars with a small bloom, and a few bright ones with a short four-point glint —
+  drawn into the map bitmap). The stars live on a unit sky sphere in the reference
+  frame and are projected through the current turntable camera on every draw, so the
+  sky pans, tilts and rolls with azimuth/elevation instead of sticking to the screen.
+  Nothing else is painted over the map — no polar graticule, no centre reticle, no edge
   ticks, no corner marks, no CRT scanlines and no persistent control hints. The old
   `NavPlotGrid`, `NavTiltGauge` dial and `NavConsoleSkin` scan/hint layers are gone from
   the scene: the top-right HUD keeps only the text "Вверх / Наклон N°" (`ShowTilt = false`

@@ -46,11 +46,11 @@ namespace Galilego.Tablet
         private bool arrangedWide, arrangedFlyby, arranged;
 
         // parameters
-        private Button bTransfer, bFlyby, bOrbitCur, bOrbitSet, bCapC, bCapE, bCapF, bSearch, bDraft, bCommit, bRemove;
-        private Label lFrom, lStatus, lOrbitHint, lSpanUnit, lFlightUnit;
-        private TextField fPark, fArr, fEcc, fSpan, fFlight;
+        private Button bTransfer, bFlyby, bOrbitCur, bOrbitSet, bSearch, bDraft, bCommit, bRemove;
+        private Label lFrom, lStatus, lOrbitHint;
+        private TextField fPark, fApo, fArr;
         private DropdownField ddTo, ddVia;
-        private VisualElement rowVia, rowPark, rowOrbit, rowArr, rowEcc;
+        private VisualElement rowVia, rowPark, rowApo, rowOrbit, rowArr, rowStay, swStay;
 
         // map
         private VisualElement plotBox, plotMarks, xAxis, yAxis, legendOver, legendRow;
@@ -323,7 +323,7 @@ namespace Galilego.Tablet
             bOrbitCur = Segmented("Текущая", () => SetOrbit(true));
             bOrbitCur.tooltip = "Отлёт с текущей орбиты аппарата";
             bOrbitSet = Segmented("Задать", () => SetOrbit(false));
-            bOrbitSet.tooltip = "Сначала перевести аппарат на круговую орбиту заданной высоты";
+            bOrbitSet.tooltip = "Сначала перевести аппарат на заданную орбиту (перицентр/апоцентр), затем отлёт с неё";
             rowOrbit.Add(bOrbitCur);
             rowOrbit.Add(bOrbitSet);
             secOrbit.Add(rowOrbit);
@@ -334,39 +334,51 @@ namespace Galilego.Tablet
             secOrbit.Add(lOrbitHint);
 
             rowPark = Row();
-            rowPark.Add(FieldLabel("Высота, км"));
+            rowPark.Add(FieldLabel("Перицентр, км"));
             fPark = Field(ctl.Settings.ParkAltitudeKm, v => ctl.Settings.ParkAltitudeKm = v);
+            fPark.tooltip = "Высота перицентра орбиты отлёта (режим «Задать»).";
             rowPark.Add(fPark);
             secOrbit.Add(rowPark);
 
-            // ---- arrival
+            rowApo = Row();
+            rowApo.Add(FieldLabel("Апоцентр, км"));
+            fApo = Field(ctl.Settings.ParkApoapsisKm, v => ctl.Settings.ParkApoapsisKm = v);
+            fApo.tooltip = "Высота апоцентра орбиты отлёта; равна перицентру — круговая.";
+            rowApo.Add(fApo);
+            secOrbit.Add(rowApo);
+
+            // ---- arrival: just the final altitude; flyby by default, optional minimum-dV capture ellipse
             secArrival = Section();
             secArrival.AddToClassList("planner-sec--div");
             secArrival.Add(Head("Прибытие"));
-            var capRow = Row();
-            capRow.AddToClassList("planner-segs");
-            bCapC = Segmented("Круг", () => SetCapture(CaptureKind.Circular));
-            bCapC.tooltip = "Выход на круговую орбиту у цели";
-            bCapE = Segmented("Эллипс", () => SetCapture(CaptureKind.Elliptic));
-            bCapE.tooltip = "Выход на эллиптическую орбиту у цели";
-            bCapF = Segmented("Пролёт", () => SetCapture(CaptureKind.None));
-            bCapF.tooltip = "Без захвата: пролёт мимо цели";
-            capRow.Add(bCapC);
-            capRow.Add(bCapE);
-            capRow.Add(bCapF);
-            secArrival.Add(capRow);
 
             rowArr = Row();
             rowArr.Add(FieldLabel("Высота, км"));
             fArr = Field(ctl.Settings.ArrivalAltitudeKm, v => ctl.Settings.ArrivalAltitudeKm = v);
+            fArr.tooltip = "Конечная высота (перицентр) у цели.";
             rowArr.Add(fArr);
             secArrival.Add(rowArr);
 
-            rowEcc = Row();
-            rowEcc.Add(FieldLabel("Эксцентриситет"));
-            fEcc = Field(ctl.Settings.CaptureEccentricity, v => ctl.Settings.CaptureEccentricity = Math.Max(0d, Math.Min(0.99d, v)));
-            rowEcc.Add(fEcc);
-            secArrival.Add(rowEcc);
+            rowStay = Row();
+            rowStay.AddToClassList("planner-stay");
+            swStay = new VisualElement();
+            swStay.AddToClassList("sw");
+            swStay.AddToClassList("sw--on");
+            var stayKnob = new VisualElement();
+            stayKnob.AddToClassList("sw-knob");
+            swStay.Add(stayKnob);
+            rowStay.Add(swStay);
+            var stayLabel = new Label("Остаться у тела (мин. ΔV)");
+            stayLabel.AddToClassList("planner-stay-label");
+            stayLabel.pickingMode = PickingMode.Ignore;
+            rowStay.Add(stayLabel);
+            rowStay.tooltip = "Захват в эллипс с минимальным ΔV: перицентр на конечной высоте, апоцентр у сферы действия тела. Без галочки — просто пролёт.";
+            rowStay.AddManipulator(new Clickable(() =>
+            {
+                ctl.Settings.StayAtBody = !ctl.Settings.StayAtBody;
+                Touch();
+            }));
+            secArrival.Add(rowStay);
 
             BuildSearchBar();
             BuildPlot();
@@ -375,21 +387,13 @@ namespace Galilego.Tablet
             BuildPlanSection();
         }
 
-        /// <summary>The search settings and the search command sit right above the map they produce.</summary>
+        /// <summary>The search command sits right above the map it produces; the limits are chosen automatically.</summary>
         private void BuildSearchBar()
         {
             secSearch = Section();
             secSearch.AddToClassList("planner-sec--bar");
             var bar = new VisualElement();
             bar.AddToClassList("planner-toolbar");
-
-            fSpan = Field(0d, v => ctl.Settings.SearchSpanDays = Math.Max(0d, v), UpdateUnits);
-            fSpan.tooltip = "0 — подобрать автоматически";
-            bar.Add(Tool("Искать", fSpan, out lSpanUnit));
-
-            fFlight = Field(0d, v => ctl.Settings.MaxFlightDays = Math.Max(0d, v), UpdateUnits);
-            fFlight.tooltip = "0 — подобрать автоматически";
-            bar.Add(Tool("Полёт до", fFlight, out lFlightUnit));
 
             var spacer = new VisualElement();
             spacer.AddToClassList("planner-spacer");
@@ -401,21 +405,6 @@ namespace Galilego.Tablet
             bSearch.AddToClassList("planner-find");
             bar.Add(bSearch);
             secSearch.Add(bar);
-        }
-
-        private VisualElement Tool(string caption, TextField field, out Label unit)
-        {
-            var group = new VisualElement();
-            group.AddToClassList("planner-tool");
-            var cap = new Label(caption);
-            cap.AddToClassList("planner-tool-cap");
-            group.Add(cap);
-            field.AddToClassList("planner-field--tool");
-            group.Add(field);
-            unit = new Label("авто");
-            unit.AddToClassList("planner-unit");
-            group.Add(unit);
-            return group;
         }
 
         /// <summary>
@@ -711,31 +700,14 @@ namespace Galilego.Tablet
         private void SyncFields()
         {
             fPark.SetValueWithoutNotify(ctl.Settings.ParkAltitudeKm.ToString("0.###", CultureInfo.InvariantCulture));
+            fApo.SetValueWithoutNotify(ctl.Settings.ParkApoapsisKm.ToString("0.###", CultureInfo.InvariantCulture));
             fArr.SetValueWithoutNotify(ctl.Settings.ArrivalAltitudeKm.ToString("0.###", CultureInfo.InvariantCulture));
-            fEcc.SetValueWithoutNotify(ctl.Settings.CaptureEccentricity.ToString("0.###", CultureInfo.InvariantCulture));
-            fSpan.SetValueWithoutNotify(ctl.Settings.SearchSpanDays.ToString("0.###", CultureInfo.InvariantCulture));
-            fFlight.SetValueWithoutNotify(ctl.Settings.MaxFlightDays.ToString("0.###", CultureInfo.InvariantCulture));
-            UpdateUnits();
-        }
-
-        /// <summary>"0" in a search field means "pick automatically": the unit label says so instead of a lone zero.</summary>
-        private void UpdateUnits()
-        {
-            if (lSpanUnit != null) { lSpanUnit.text = ctl.Settings.SearchSpanDays > 0d ? "сут" : "авто"; }
-            if (lFlightUnit != null) { lFlightUnit.text = ctl.Settings.MaxFlightDays > 0d ? "сут" : "авто"; }
         }
 
         private void SetMode(PlannerMode mode)
         {
             if (ctl.Settings.Mode == mode) { return; }
             ctl.Settings.Mode = mode;
-            // The flyby mode always captures at the final target (the "Пролёт" button is hidden there).
-            // A stale None from transfer mode must not silently turn the destination into a flyby.
-            if (mode == PlannerMode.Flyby && ctl.Settings.Capture == CaptureKind.None)
-            {
-                ctl.Settings.Capture = CaptureKind.Circular;
-            }
-
             ctl.Clear("Режим изменён: найдите окна заново.");
             choicesDirty = true;
             drawnWindows = -1;
@@ -753,12 +725,6 @@ namespace Galilego.Tablet
             ctl.Clear(current
                 ? "Отлёт с текущей орбиты: найдите окна заново."
                 : "Орбита отлёта изменена: найдите окна заново.");
-            Touch();
-        }
-
-        private void SetCapture(CaptureKind capture)
-        {
-            ctl.Settings.Capture = capture;
             Touch();
         }
 
@@ -849,24 +815,25 @@ namespace Galilego.Tablet
             On(bFlyby, flyby);
             On(bOrbitCur, st.UseCurrentOrbit);
             On(bOrbitSet, !st.UseCurrentOrbit);
-            On(bCapC, st.Capture == CaptureKind.Circular);
-            On(bCapE, st.Capture == CaptureKind.Elliptic);
-            On(bCapF, st.Capture == CaptureKind.None);
-            bCapF.style.display = flyby ? DisplayStyle.None : DisplayStyle.Flex;
             rowVia.style.display = flyby ? DisplayStyle.Flex : DisplayStyle.None;
             rowOrbit.style.display = flyby ? DisplayStyle.None : DisplayStyle.Flex;
             lOrbitHint.style.display = flyby ? DisplayStyle.Flex : DisplayStyle.None;
-            rowPark.style.display = st.UseCurrentOrbit ? DisplayStyle.None : DisplayStyle.Flex;
-            rowEcc.style.display = st.Capture == CaptureKind.Elliptic ? DisplayStyle.Flex : DisplayStyle.None;
+            bool customOrbit = !flyby && !st.UseCurrentOrbit;
+            rowPark.style.display = customOrbit ? DisplayStyle.Flex : DisplayStyle.None;
+            rowApo.style.display = customOrbit ? DisplayStyle.Flex : DisplayStyle.None;
+            swStay.EnableInClassList("sw--on", st.StayAtBody);
             secPlot.style.display = flyby ? DisplayStyle.None : DisplayStyle.Flex;
-            UpdateUnits();
 
             EnsureChoices();
             int from = ctl.World != null ? ctl.World.ShipBody() : -1;
+            double periKm = Math.Max(0d, st.ParkAltitudeKm);
+            double apoKm = Math.Max(st.ParkApoapsisKm, periKm);
+            string orbitText = Math.Abs(apoKm - periKm) < 0.5d
+                ? periKm.ToString("F0", CultureInfo.InvariantCulture) + " км"
+                : periKm.ToString("F0", CultureInfo.InvariantCulture)
+                    + "×" + apoKm.ToString("F0", CultureInfo.InvariantCulture) + " км";
             lFrom.text = "Откуда: " + (from >= 0 && ctl.World != null ? NavUi.BodyName(ctl.World.BodyName(from)) : "—")
-                + (st.UseCurrentOrbit
-                    ? ", текущая орбита"
-                    : ", орбита " + st.ParkAltitudeKm.ToString("F0", CultureInfo.InvariantCulture) + " км");
+                + (st.UseCurrentOrbit ? ", текущая орбита" : ", " + orbitText);
 
             string status = ctl.Status ?? string.Empty;
             if (ctl.Busy)

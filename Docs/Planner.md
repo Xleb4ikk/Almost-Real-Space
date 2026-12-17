@@ -4,6 +4,31 @@ The tablet's **ПЛАНИРОВЩИК** window finds interplanetary windows, ref
 with the game's own n-body physics, and writes the impulses into the maneuver
 plan as ordinary, editable maneuvers.
 
+## Arrival, departure orbit and UI (2026-12-17)
+
+* **Arrival** has one field, the final altitude (periapsis at the target), and one
+  checkbox **«Остаться у тела (мин. ΔV)»**, on by default. Unchecked = pure flyby
+  (`CaptureKind.None`, no capture burn). Checked = cheapest bound capture ellipse:
+  the periapsis is the final altitude and the apoapsis sits at the target's sphere
+  of influence boundary, so the eccentricity is
+  `e = (R_soi − rp) / (R_soi + rp)` and the capture burn is
+  `√(v∞² + 2μ/rp) − √(μ(1+e)/rp)`. The old Круг/Эллипс/Пролёт buttons and the
+  manual eccentricity field are gone.
+* **Departure orbit → «Задать»** takes both **periapsis** and **apoapsis** heights
+  (`ParkAltitudeKm`, `ParkApoapsisKm`; equal = circular). The ideal grid price uses
+  `ConicMath.EscapeDvEllipse` (departure from the periapsis;
+  `TransferSpec.ParkEccentricityFrom`). The draft prepares the orbit with
+  `OrbitPrep.TryEllipse`: a two-impulse transfer from the near-circular current
+  orbit to the requested ellipse (intermediate ellipse with one apsis at the
+  current radius, second burn at the opposite apsis); `OrbitPrep.MatchesEllipse`
+  skips preparation when the ship is already on that ellipse.
+* **Search limits removed** from the UI: `SearchSpanDays` / `MaxFlightDays`
+  fields are gone and the search always uses automatic windows. Only the
+  «Найти окна» command stays above the map.
+* **Dropdown popups** in the console skin use explicit label colours (the old
+  `color: inherit` rendered labels transparent), compact rows and no horizontal
+  scrollbar; this fixes the broken «Куда» / «Через» / frame selectors.
+
 ## Files
 
 ```

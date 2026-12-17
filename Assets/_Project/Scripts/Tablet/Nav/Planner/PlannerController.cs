@@ -13,10 +13,10 @@ namespace Galilego.Tablet
         public PlannerMode Mode = PlannerMode.Transfer;
         public int To = -1, Via = -1;                        // индексы тел; старт — тело, в сфере которого корабль
         public bool UseCurrentOrbit = true;
-        public double ParkAltitudeKm = 300d;
-        public CaptureKind Capture = CaptureKind.Circular;
-        public double ArrivalAltitudeKm = 300d, CaptureEccentricity = 0.5d;
-        public double SearchSpanDays, MaxFlightDays;         // 0 — автоматически
+        public double ParkAltitudeKm = 300d;                 // «Задать»: высота перицентра орбиты отлёта
+        public double ParkApoapsisKm = 300d;                 // «Задать»: высота апоцентра орбиты отлёта
+        public double ArrivalAltitudeKm = 300d;              // конечная высота у цели (перицентр захвата / пролёта)
+        public bool StayAtBody = true;                       // галочка: минимальный ΔV, чтобы остаться у тела (эллипс)
     }
 
     /// <summary>
@@ -93,7 +93,6 @@ namespace Galilego.Tablet
             double now = World.UniverseNow;
             World.TryBodyState(FromBody, now, out Vector3d bp, out _);
             double shipRadius = (sp - bp).Magnitude;
-            const double Day = 86400d;
 
             // Планировщик строит отлётную гиперболу из ТЕКУЩЕЙ орбиты. Если корабль на поверхности/в атмосфере,
             // мгновенное состояние — не орбита, и такой план не имеет смысла: отсекаем это до поиска окон.
@@ -107,32 +106,31 @@ namespace Galilego.Tablet
 
             // Высоты ниже SafeAltitude (атмосфера/корона) не годятся ни для парковки, ни для захвата.
             // Не меняем поля игрока, но в расчёт передаём безопасный минимум и сообщаем об этом в статусе.
-            double parkKm = Settings.UseCurrentOrbit
-                ? Settings.ParkAltitudeKm
-                : Math.Max(Settings.ParkAltitudeKm, World.SafeAltitude(FromBody) / 1e3);
+            double rawPeriKm = Settings.ParkAltitudeKm;
+            double rawApoKm = Math.Max(Settings.ParkApoapsisKm, rawPeriKm);
+            double parkPeriKm = Settings.UseCurrentOrbit ? rawPeriKm : Math.Max(rawPeriKm, World.SafeAltitude(FromBody) / 1e3);
+            double parkApoKm = Settings.UseCurrentOrbit ? parkPeriKm : Math.Max(rawApoKm, parkPeriKm);
             double arrKm = Math.Max(Settings.ArrivalAltitudeKm, World.SafeAltitude(Settings.To) / 1e3);
-            bool altClamped = (!Settings.UseCurrentOrbit && parkKm > Settings.ParkAltitudeKm + 1e-9d)
+            bool altClamped = (!Settings.UseCurrentOrbit && (parkPeriKm > rawPeriKm + 1e-9d || parkApoKm > rawApoKm + 1e-9d))
                 || (arrKm > Settings.ArrivalAltitudeKm + 1e-9d);
             string altNote = altClamped ? "Высоты подняты до безопасных. " : "";
+
+            // Прибытие: по умолчанию только пролёт; галочка «остаться у тела» добавляет минимальный захват —
+            // эллипс с перицентром на конечной высоте и апоцентром на границе сферы действия тела.
+            CaptureKind capture = Settings.StayAtBody ? CaptureKind.Elliptic : CaptureKind.None;
+            double captureE = Settings.StayAtBody ? MinCaptureEccentricity(Settings.To, arrKm) : 0d;
 
             if (Settings.Mode == PlannerMode.Transfer)
             {
                 tRq = new TransferRequest
                 {
-                    From = FromBody, To = Settings.To, UseCurrentOrbit = Settings.UseCurrentOrbit, ParkAltitudeM = parkKm * 1e3,
-                    Capture = Settings.Capture, ArrivalAltitudeM = arrKm * 1e3, CaptureEccentricity = Settings.CaptureEccentricity,
-                    SearchSpanS = Settings.SearchSpanDays * Day, TofMaxS = Settings.MaxFlightDays * Day,
+                    From = FromBody, To = Settings.To, UseCurrentOrbit = Settings.UseCurrentOrbit,
+                    ParkAltitudeM = parkPeriKm * 1e3, ParkApoapsisM = parkApoKm * 1e3,
+                    Capture = capture, ArrivalAltitudeM = arrKm * 1e3, CaptureEccentricity = captureE,
                 };
                 if (!PlannerEngine.TryBuildSpec(World, tRq, now, shipRadius, out TransferSpec spec, out string why)) { Status = why; return false; }
                 TransferSpec = spec;
                 PlannerEngine.DefaultWindow(World, tRq, now, out double start, out double span, out double tofMin, out double tofMax);
-                if (Settings.MaxFlightDays > 0d && tofMax < tofMin)
-                {
-                    Status = "Максимальное время полёта " + Settings.MaxFlightDays.ToString("0.###") + " сут меньше минимального "
-                        + (tofMin / Day).ToString("0.#") + " сут.";
-                    return false;
-                }
-
                 if (tofMax <= tofMin) { tofMax = tofMin; }
                 Windows.AddRange(PlannerEngine.FindWindows(spec, start, span, tofMin, tofMax, 120, out PorkchopGrid grid));
                 Grid = grid;
@@ -142,27 +140,34 @@ namespace Galilego.Tablet
                 if (Settings.Via < 0 || Settings.Via >= World.BodyCount) { Status = "Выберите тело гравитационного манёвра."; return false; }
                 fRq = new FlybyRequest
                 {
-                    From = FromBody, Via = Settings.Via, To = Settings.To, Capture = Settings.Capture,
-                    ArrivalAltitudeM = arrKm * 1e3, CaptureEccentricity = Settings.CaptureEccentricity,
-                    SearchSpanS = Settings.SearchSpanDays * Day,
+                    From = FromBody, Via = Settings.Via, To = Settings.To, Capture = capture,
+                    ArrivalAltitudeM = arrKm * 1e3, CaptureEccentricity = captureE,
                 };
                 if (!FlybyPlanner.TryBuildSpec(World, fRq, now, shipRadius, out FlybySpec fs, out string why)) { Status = why; return false; }
                 FlybySpec = fs;
                 FlybyPlanner.DefaultWindows(World, fRq, now, out double a0, out double a1, out double b0, out double b1, out double c0, out double c1);
-                if (Settings.MaxFlightDays > 0d) { c1 = Math.Min(c1, a0 + (Settings.MaxFlightDays * Day)); b1 = Math.Min(b1, c1); }
-                if (b1 < b0 || c1 < c0)
-                {
-                    Status = "Максимальное время полёта " + Settings.MaxFlightDays.ToString("0.###") + " сут не оставляет окна у гиганта.";
-                    return false;
-                }
-
                 FlybyWindows.AddRange(FlybyPlanner.FindWindows(fs, a0, a1, b0, b1, c0, c1));
             }
 
-            Status = altNote + (WindowCount > 0 ? "Найдено окон: " + WindowCount : "Окон нет: расширьте поиск или измените цель.");
+            Status = altNote + (WindowCount > 0 ? "Найдено окон: " + WindowCount : "Окон нет: измените цель или режим.");
             if (WindowCount > 0) { Selected = 0; }
             Version++;
             return WindowCount > 0;
+        }
+
+        /// <summary>
+        /// Минимальный эксцентриситет захвата, чтобы остаться у тела: перицентр на конечной высоте,
+        /// апоцентр — на границе сферы действия тела (наименьший импульс среди связных эллипсов).
+        /// </summary>
+        private double MinCaptureEccentricity(int body, double altitudeKm)
+        {
+            if (World == null || body < 0 || body >= World.BodyCount) { return 0d; }
+            double rp = World.Radius(body) + (altitudeKm * 1e3);
+            double ra = World.SoiRadius(body);
+            if (!(rp > 0d) || !(ra > rp)) { return 0d; }
+            double e = (ra - rp) / (ra + rp);
+            if (!(e > 0d)) { return 0d; }
+            return Math.Min(e, 0.9995d);
         }
 
         // -------------------------------------------------------------------------------------------- черновик (n-body)

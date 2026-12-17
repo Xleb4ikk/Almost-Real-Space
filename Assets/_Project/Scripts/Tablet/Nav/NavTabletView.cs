@@ -759,6 +759,7 @@ namespace Galilego.Tablet
                     || element.ClassListContains("is-node-hot")
                     || element.ClassListContains("planner-heat")
                     || element.ClassListContains("planner-mk")
+                    || element.ClassListContains("planner-stay")
                     || element.ClassListContains("unity-base-dropdown__item"))
                 {
                     return NavCursorKind.Hand;

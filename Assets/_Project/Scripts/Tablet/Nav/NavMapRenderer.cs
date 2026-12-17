@@ -90,18 +90,18 @@ namespace Galilego.Tablet
         private readonly List<PickEntry> picks = new List<PickEntry>();
 
         /// <summary>
-        /// Fixed star field behind the map: three layers (dust, mid stars, a few bright
-        /// ones with a short glint), seeded by cell coordinates. Static on purpose: it is
-        /// backdrop, not world geometry, so it must never read as a moving body.
+        /// Star field behind the map: three layers (dust, mid stars, a few bright ones
+        /// with a short glint) on the unit sky sphere in the reference frame
+        /// (right0, up0, normal). The directions never change; each draw projects them
+        /// through the current turntable camera, so the sky turns with the map.
         /// </summary>
         private readonly List<Star> stars = new List<Star>();
 
         private struct Star
         {
-            public int X;
-            public int Y;
+            public Vector3 Dir;   // unit direction on the sky sphere (frame coordinates)
             public Color32 Color;
-            public byte Kind;   // 0 dust, 1 mid (small bloom), 2 bright (halo + cross glint)
+            public byte Kind;     // 0 dust, 1 mid (small bloom), 2 bright (halo + cross glint)
         }
 
         /// <summary>Pick currently under the cursor. Kept between draws so a tag can expand in place.</summary>
@@ -253,7 +253,7 @@ namespace Galilego.Tablet
                 wrapMode = TextureWrapMode.Clamp,
             };
 
-            BuildStarfield(width, height);
+            BuildStarfield();
         }
 
         public Texture2D Texture => texture;
@@ -509,51 +509,52 @@ namespace Galilego.Tablet
 
         // ─── Map geometry ─────────────────────────────────────────────────────
 
-        private void BuildStarfield(int width, int height)
+        private const float StarFovDegrees = 70f;
+        private const double GoldenAngle = 2.399963229728653d;
+
+        private void BuildStarfield()
         {
             stars.Clear();
 
             // Dust stars are dense and faint; mid stars are sparser and brighter; bright
             // stars are a rare sprinkle with a halo and glint so the sky has depth.
-            ScatterStars(width, height, 13, 0x9E3779B9u, 0.26f, 42, 112, 0);
-            ScatterStars(width, height, 61, 0x7F4A7C15u, 0.34f, 120, 200, 1);
-            ScatterStars(width, height, 173, 0xB5297A4Du, 0.46f, 205, 255, 2);
+            ScatterStars(8000, 0x9E3779B9u, 42, 112, 0);
+            ScatterStars(520, 0x7F4A7C15u, 120, 200, 1);
+            ScatterStars(100, 0xB5297A4Du, 205, 255, 2);
         }
 
-        private void ScatterStars(int width, int height, int cell, uint seed, float chance, int minB, int maxB, byte kind)
+        /// <summary>Jittered Fibonacci sphere: even sky coverage with a deterministic seed.</summary>
+        private void ScatterStars(int count, uint seed, int minB, int maxB, byte kind)
         {
-            for (int cy = 0; cy < height; cy += cell)
+            for (int i = 0; i < count; i++)
             {
-                for (int cx = 0; cx < width; cx += cell)
-                {
-                    uint h = Hash(cx + (int)(seed & 0xFFFFu), cy + (int)(seed >> 16), seed);
-                    if (((h & 0xFFFFu) / 65536f) >= chance)
-                    {
-                        continue;
-                    }
+                uint h = Hash(i, (int)(seed & 0xFFFFu), seed);
+                float t = (i + 0.5f) / count;
+                float z = 1f - (2f * t);
+                float r = Mathf.Sqrt(Mathf.Max(0f, 1f - (z * z)));
+                float theta = (float)((i * GoldenAngle) % (Math.PI * 2d));
+                float jx = ((((h >> 8) & 0xFFu) / 255f) - 0.5f) * 0.07f;
+                float jy = ((((h >> 16) & 0xFFu) / 255f) - 0.5f) * 0.07f;
+                float jz = ((((h >> 24) & 0xFFu) / 255f) - 0.5f) * 0.07f;
+                var dir = new Vector3(
+                    (r * Mathf.Cos(theta)) + jx,
+                    (r * Mathf.Sin(theta)) + jy,
+                    z + jz).normalized;
 
-                    int x = cx + (int)(((h >> 16) & 0xFFFFu) * (uint)cell >> 16);
-                    int y = cy + (int)(((h >> 8) & 0xFFFFu) * (uint)cell >> 16);
-                    if (x >= width || y >= height)
-                    {
-                        continue;
-                    }
+                int brightness = minB + (int)((h & 0xFFFFu) % (uint)(maxB - minB + 1));
+                uint tintBits = (h >> 4) & 15u;
+                float cr = 1f, cg = 1f, cb = 1f;
+                if (tintBits < 5u) { cr = 0.82f; cg = 0.90f; cb = 1.0f; }        // cool blue-white
+                else if (tintBits < 10u) { cr = 1.0f; cg = 0.98f; cb = 0.94f; }  // neutral white
+                else if (tintBits < 13u) { cr = 1.0f; cg = 0.91f; cb = 0.78f; }  // warm cream
+                else { cr = 0.78f; cg = 0.94f; cb = 0.98f; }                     // pale cyan
 
-                    int brightness = minB + (int)((h >> 24) % (uint)(maxB - minB + 1));
-                    uint tintBits = (h >> 3) & 15u;
-                    float r = 1f, g = 1f, b = 1f;
-                    if (tintBits < 5u) { r = 0.82f; g = 0.90f; b = 1.0f; }        // cool blue-white
-                    else if (tintBits < 10u) { r = 1.0f; g = 0.98f; b = 0.94f; }  // neutral white
-                    else if (tintBits < 13u) { r = 1.0f; g = 0.91f; b = 0.78f; }  // warm cream
-                    else { r = 0.78f; g = 0.94f; b = 0.98f; }                     // pale cyan
-
-                    var color = new Color32(
-                        (byte)Mathf.Clamp(Mathf.RoundToInt(brightness * r), 0, 255),
-                        (byte)Mathf.Clamp(Mathf.RoundToInt(brightness * g), 0, 255),
-                        (byte)Mathf.Clamp(Mathf.RoundToInt(brightness * b), 0, 255),
-                        255);
-                    stars.Add(new Star { X = x, Y = y, Color = color, Kind = kind });
-                }
+                var color = new Color32(
+                    (byte)Mathf.Clamp(Mathf.RoundToInt(brightness * cr), 0, 255),
+                    (byte)Mathf.Clamp(Mathf.RoundToInt(brightness * cg), 0, 255),
+                    (byte)Mathf.Clamp(Mathf.RoundToInt(brightness * cb), 0, 255),
+                    255);
+                stars.Add(new Star { Dir = dir, Color = color, Kind = kind });
             }
         }
 
@@ -566,14 +567,44 @@ namespace Galilego.Tablet
             return h;
         }
 
-        /// <summary>Backdrop stars inside the map viewport only (not behind the HUD panels).</summary>
-        private void DrawStarfield(RectInt rect)
+        /// <summary>
+        /// Backdrop stars projected from the sky sphere through the current turntable camera.
+        /// Azimuth / elevation move the camera around the reference frame, so the sky pans,
+        /// tilts and rolls with the orbit view instead of sticking to the screen.
+        /// </summary>
+        private void DrawStarfield(RectInt rect, Vector3d right0, Vector3d up0, Vector3d normal,
+            Vector3d screenRight, Vector3d screenUp, Vector3d camDir)
         {
+            float cx = rect.x + (rect.width * 0.5f);
+            float cy = rect.y + (rect.height * 0.5f);
+            float focal = (rect.height * 0.5f) / Mathf.Tan((StarFovDegrees * 0.5f) * Mathf.Deg2Rad);
+
+            // Star coordinates are (right0, up0, normal); project the camera axes onto that basis once.
+            float srx = (float)Vector3d.Dot(right0, screenRight);
+            float sry = (float)Vector3d.Dot(up0, screenRight);
+            float srz = (float)Vector3d.Dot(normal, screenRight);
+            float sux = (float)Vector3d.Dot(right0, screenUp);
+            float suy = (float)Vector3d.Dot(up0, screenUp);
+            float suz = (float)Vector3d.Dot(normal, screenUp);
+            float fwx = -(float)Vector3d.Dot(right0, camDir);
+            float fwy = -(float)Vector3d.Dot(up0, camDir);
+            float fwz = -(float)Vector3d.Dot(normal, camDir);
+
+            int xMin = rect.x, xMax = rect.x + rect.width, yMin = rect.y, yMax = rect.y + rect.height;
             for (int i = 0; i < stars.Count; i++)
             {
                 Star star = stars[i];
-                if (star.X < rect.x || star.X >= rect.x + rect.width
-                    || star.Y < rect.y || star.Y >= rect.y + rect.height)
+                Vector3 d = star.Dir;
+                float z = (d.x * fwx) + (d.y * fwy) + (d.z * fwz);
+                if (z <= 0.06f)
+                {
+                    continue;
+                }
+
+                float inv = focal / z;
+                int ix = Mathf.RoundToInt(cx + (((d.x * srx) + (d.y * sry) + (d.z * srz)) * inv));
+                int iy = Mathf.RoundToInt(cy - (((d.x * sux) + (d.y * suy) + (d.z * suz)) * inv));
+                if (ix < xMin || ix >= xMax || iy < yMin || iy >= yMax)
                 {
                     continue;
                 }
@@ -581,33 +612,33 @@ namespace Galilego.Tablet
                 Color32 c = star.Color;
                 if (star.Kind == 0)
                 {
-                    canvas.PxBlend(star.X, star.Y, c, 0.92f);
+                    canvas.PxBlend(ix, iy, c, 0.92f);
                     continue;
                 }
 
-                canvas.PxBlend(star.X, star.Y, c, 1f);
+                canvas.PxBlend(ix, iy, c, 1f);
                 if (star.Kind == 1)
                 {
-                    canvas.PxBlend(star.X - 1, star.Y, c, 0.22f);
-                    canvas.PxBlend(star.X + 1, star.Y, c, 0.22f);
-                    canvas.PxBlend(star.X, star.Y - 1, c, 0.22f);
-                    canvas.PxBlend(star.X, star.Y + 1, c, 0.22f);
+                    canvas.PxBlend(ix - 1, iy, c, 0.22f);
+                    canvas.PxBlend(ix + 1, iy, c, 0.22f);
+                    canvas.PxBlend(ix, iy - 1, c, 0.22f);
+                    canvas.PxBlend(ix, iy + 1, c, 0.22f);
                     continue;
                 }
 
                 // Bright star: a soft halo, a faint diagonal bloom and a short four-point glint.
-                canvas.PxBlend(star.X - 1, star.Y, c, 0.42f);
-                canvas.PxBlend(star.X + 1, star.Y, c, 0.42f);
-                canvas.PxBlend(star.X, star.Y - 1, c, 0.42f);
-                canvas.PxBlend(star.X, star.Y + 1, c, 0.42f);
-                canvas.PxBlend(star.X - 1, star.Y - 1, c, 0.14f);
-                canvas.PxBlend(star.X + 1, star.Y - 1, c, 0.14f);
-                canvas.PxBlend(star.X - 1, star.Y + 1, c, 0.14f);
-                canvas.PxBlend(star.X + 1, star.Y + 1, c, 0.14f);
-                canvas.PxBlend(star.X - 2, star.Y, c, 0.16f);
-                canvas.PxBlend(star.X + 2, star.Y, c, 0.16f);
-                canvas.PxBlend(star.X, star.Y - 2, c, 0.16f);
-                canvas.PxBlend(star.X, star.Y + 2, c, 0.16f);
+                canvas.PxBlend(ix - 1, iy, c, 0.42f);
+                canvas.PxBlend(ix + 1, iy, c, 0.42f);
+                canvas.PxBlend(ix, iy - 1, c, 0.42f);
+                canvas.PxBlend(ix, iy + 1, c, 0.42f);
+                canvas.PxBlend(ix - 1, iy - 1, c, 0.14f);
+                canvas.PxBlend(ix + 1, iy - 1, c, 0.14f);
+                canvas.PxBlend(ix - 1, iy + 1, c, 0.14f);
+                canvas.PxBlend(ix + 1, iy + 1, c, 0.14f);
+                canvas.PxBlend(ix - 2, iy, c, 0.16f);
+                canvas.PxBlend(ix + 2, iy, c, 0.16f);
+                canvas.PxBlend(ix, iy - 2, c, 0.16f);
+                canvas.PxBlend(ix, iy + 2, c, 0.16f);
             }
         }
 
@@ -684,7 +715,7 @@ namespace Galilego.Tablet
                 return new Vector2(sx, syPx);
             }
 
-            DrawStarfield(rect);
+            DrawStarfield(rect, right0, up0, normal, screenRight, screenUp, camDir);
             DrawVignette(rect);
 
             // A globe already gives scale and orientation; the old concentric rings

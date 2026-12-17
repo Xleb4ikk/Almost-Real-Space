@@ -56,7 +56,8 @@ namespace Galilego.Planning
     {
         public int From, To;
         public bool UseCurrentOrbit = true;
-        public double ParkAltitudeM;                 // если !UseCurrentOrbit
+        public double ParkAltitudeM;                 // если !UseCurrentOrbit: перицентр орбиты отлёта
+        public double ParkApoapsisM;                 // апоцентр орбиты отлёта; 0 или ≤ ParkAltitudeM — круговая
         public CaptureKind Capture = CaptureKind.Circular;
         public double ArrivalAltitudeM = 400e3, CaptureEccentricity;
         public double SearchStartS, SearchSpanS;     // 0 ⇒ авто
@@ -88,12 +89,14 @@ namespace Galilego.Planning
             var from = new BodyTrack(w, rq.From, parent);
             if (!from.TryEvaluate(now, out Vector3d r, out Vector3d v)) { why = "Нет эфемерид тела старта."; return false; }
             Vector3d n = Vector3d.Cross(r, v).Normalized;
-            double rParkFrom = rq.UseCurrentOrbit ? shipRadius : w.Radius(rq.From) + rq.ParkAltitudeM;
+            double rPeriFrom = rq.UseCurrentOrbit ? shipRadius : w.Radius(rq.From) + rq.ParkAltitudeM;
+            double rApoFrom = rq.UseCurrentOrbit ? shipRadius : w.Radius(rq.From) + Math.Max(rq.ParkAltitudeM, rq.ParkApoapsisM);
+            double eFrom = rApoFrom > rPeriFrom ? (rApoFrom - rPeriFrom) / (rApoFrom + rPeriFrom) : 0d;
             spec = new TransferSpec
             {
                 MuCentral = w.Mu(parent), CentralRadius = w.Radius(parent), MinCentralRadius = 1.05d * w.Radius(parent),
                 From = from, To = new BodyTrack(w, rq.To, parent), Normal = n, Prograde = true,
-                MuFrom = w.Mu(rq.From), ParkRadiusFrom = rParkFrom,
+                MuFrom = w.Mu(rq.From), ParkRadiusFrom = rPeriFrom, ParkEccentricityFrom = eFrom,
                 MuTo = w.Mu(rq.To), ParkRadiusTo = w.Radius(rq.To) + rq.ArrivalAltitudeM, Capture = rq.Capture, CaptureEccentricity = rq.CaptureEccentricity,
             };
             why = "";
@@ -179,10 +182,11 @@ namespace Galilego.Planning
             double shipEpoch = now; Vector3d r0 = rRel, v0 = vRel;
             if (!rq.UseCurrentOrbit)
             {
-                double rNew = w.Radius(rq.From) + rq.ParkAltitudeM;
-                if (Math.Abs(rNew - rRel.Magnitude) > 0.002d * rNew)
+                double rPeriNew = w.Radius(rq.From) + rq.ParkAltitudeM;
+                double rApoNew = w.Radius(rq.From) + Math.Max(rq.ParkAltitudeM, rq.ParkApoapsisM);
+                if (!OrbitPrep.MatchesEllipse(muA, rRel, vRel, rPeriNew, rApoNew))
                 {
-                    if (!OrbitPrep.TryHohmann(muA, now + rq.LeadTimeS, PropagateRel(muA, rRel, vRel, rq.LeadTimeS, out Vector3d vAtLead), vAtLead, rNew, rq.MaxPrepEccentricity, out PrepPlan prep))
+                    if (!OrbitPrep.TryEllipse(muA, now + rq.LeadTimeS, PropagateRel(muA, rRel, vRel, rq.LeadTimeS, out Vector3d vAtLead), vAtLead, rPeriNew, rApoNew, rq.MaxPrepEccentricity, out PrepPlan prep))
                     { d.Note = "Орбита не круговая (e > " + rq.MaxPrepEccentricity + "): сначала выровняйте её или оставьте «текущая орбита»."; yield break; }
                     if (prep.T2 + 60d > win.T0) { d.Note = "Подготовка орбиты не успевает до этого окна."; yield break; }
                     AddImpulse(d, w, ImpulseRole.PrepOrbit, prep.T1, rq.From, prep.Dv1, "ПОДГОТОВКА 1", muA, rRel, vRel, now);

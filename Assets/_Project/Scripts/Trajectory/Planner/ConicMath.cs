@@ -19,6 +19,12 @@ namespace Galilego.Planning
             return Math.Sqrt((vInf * vInf) + (2d * mu / r)) - Math.Sqrt(mu / r);
         }
 
+        /// <summary>F-MAN-05: отлёт из периапсиса rp эллиптической орбиты эксцентриситета e на гиперболический избыток vInf.</summary>
+        public static double EscapeDvEllipse(double mu, double rp, double e, double vInf)
+        {
+            return Math.Sqrt((vInf * vInf) + (2d * mu / rp)) - Math.Sqrt(mu * (1d + e) / rp);
+        }
+
         /// <summary>F-MAN-05: захват в периапсисе rp на круговую орбиту (то же выражение, что и отлёт).</summary>
         public static double CaptureDvCircular(double mu, double rp, double vInf)
         {

@@ -162,6 +162,25 @@
     min-height: 22px;
 }
 
+.planner-stay {
+    flex-direction: row;
+    align-items: center;
+    margin-top: 4px;
+    margin-bottom: 2px;
+    min-height: 16px;
+}
+
+.planner-stay-label {
+    margin-left: 6px;
+    color: rgb(165, 174, 185);
+    white-space: normal;
+    font-size: 9.5px;
+}
+
+.planner-stay:hover .planner-stay-label {
+    color: rgb(236, 239, 243);
+}
+
 .planner-label {
     width: 86px;
     flex-shrink: 0;
@@ -202,33 +221,6 @@
     flex-direction: row;
     align-items: center;
     flex-wrap: wrap;
-}
-
-.planner-tool {
-    flex-direction: row;
-    align-items: center;
-    margin-right: 7px;
-    margin-top: 1px;
-    margin-bottom: 1px;
-}
-
-.planner-tool-cap {
-    color: rgb(165, 174, 185);
-    margin-right: 4px;
-    font-size: 9.5px;
-}
-
-.planner-field--tool {
-    flex-grow: 0;
-    flex-basis: auto;
-    width: 40px;
-}
-
-.planner-unit {
-    color: rgb(134, 146, 160);
-    min-width: 20px;
-    margin-left: 3px;
-    font-size: 9px;
 }
 
 .planner-spacer {

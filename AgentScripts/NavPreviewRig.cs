@@ -268,8 +268,9 @@ namespace Galilego.AgentScripts
                 var rq = new FlybyRequest
                 {
                     From = planner.FromBody, Via = planner.Settings.Via, To = planner.Settings.To,
-                    Capture = planner.Settings.Capture, ArrivalAltitudeM = planner.Settings.ArrivalAltitudeKm * 1e3,
-                    CaptureEccentricity = planner.Settings.CaptureEccentricity,
+                    Capture = planner.FlybySpec != null ? planner.FlybySpec.Capture : CaptureKind.None,
+                    ArrivalAltitudeM = planner.Settings.ArrivalAltitudeKm * 1e3,
+                    CaptureEccentricity = planner.FlybySpec != null ? planner.FlybySpec.CaptureEccentricity : 0d,
                 };
                 draft = FlybyPlanner.MakeDraft(planner.World, rq, planner.FlybySpec,
                     planner.FlybyWindows[planner.Selected], null);
