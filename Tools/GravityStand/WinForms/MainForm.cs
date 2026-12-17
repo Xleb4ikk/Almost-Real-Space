@@ -1,0 +1,1687 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Galilego.Core;
+using Galilego.Stand;
+using Galilego.Universe;
+
+namespace GravityStand.Win
+{
+    internal sealed class MainForm : Form
+    {
+        private const double AuMeters = 1.495978707e11;
+        private const double DaySeconds = 86400d;
+        private static readonly double[] SpeedsDaysPerSec = { 0.1d, 0.5d, 1d, 5d, 30d, 100d, 500d };
+        private static readonly string[] SpeedLabels = { "0.1 д/с", "0.5 д/с", "1 д/с", "5 д/с", "30 д/с", "100 д/с", "500 д/с" };
+
+        private readonly string smokeImagePath;
+        private readonly string smokeEnd;
+        private readonly string smokeJump;
+        private readonly string smokeBody;
+        private readonly string smokeFit;
+        private readonly string smokeTab;
+        private readonly string smokeCompare;
+        private readonly TaskCompletionSource<bool> productReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        private TabControl mainTabs;
+
+        // Controls
+        private Label epochLabel;
+        private TextBox endDateBox;
+        private Button generateButton;
+        private Button cancelButton;
+        private ProgressBar progressBar;
+        private Label progressLabel;
+        private Label currentDateLabel;
+        private Label currentSubLabel;
+        private TrackBar timeTrack;
+        private Button playButton;
+        private ComboBox speedCombo;
+        private TextBox jumpDateBox;
+        private FlowLayoutPanel quickRow;
+        private MapPanel map;
+        private FlowLayoutPanel mapTools;
+        private ListView bodiesList;
+        private TextBox detailsBox;
+        private ComboBox comparisonCombo;
+        private ComparisonPlot comparisonPlot;
+        private Label comparisonSummary;
+        private ListView comparisonList;
+        private Button comparisonCsvButton;
+        private Button comparisonJumpButton;
+        private GravityStandNasaReference nasaReference;
+        private GravityStandNasaComparison comparison;
+        private int comparisonObjectIndex = 0; // 0 = barycentres, else dataset body index + 1
+        private int comparisonNearestEpoch = -1;
+        private bool comparisonBuilding;
+        private TextBox logBox;
+        private ToolStripStatusLabel statusMain;
+        private ToolStripStatusLabel statusRight;
+        private System.Windows.Forms.Timer uiTimer;
+
+        // Data
+        private SolarSystemDataset dataset;
+        private GravityStandClock clock;
+        private GravityStandEphemerisService.LoadedEphemeris loaded;
+        private GravityStandVerificationSummary verification;
+        private StarSystem system;
+        private int selectedIndex;
+        private double spanSeconds;
+        private double currentSeconds;
+        private bool playing;
+        private double speedDaysPerSec = 1d;
+        private bool sliderUpdating;
+        private bool listSelecting;
+        private Stopwatch playClock = new Stopwatch();
+        private double lastListUpdate = -10d;
+        private double lastPlayTick = 0d;
+
+        // Background job (shared with worker thread under jobLock)
+        private readonly object jobLock = new object();
+        private readonly List<string> pendingLogs = new List<string>();
+        private Thread workerThread;
+        private bool jobRunning;
+        private volatile bool cancelRequested;
+        private bool workerDone;
+        private string workerError;
+        private GravityStandBakeInfo workerInfo;
+        private GravityStandEphemerisService.LoadedEphemeris workerLoaded;
+        private GravityStandVerificationSummary workerVerify;
+        private double workerProgress;
+        private string workerMessage = "";
+        private bool workerWasLoadOnly;
+        private double jobStart;
+
+        private readonly List<string> logLines = new List<string>(1024);
+
+        public MainForm(string smokeImagePath = null, string smokeEnd = null, string smokeJump = null, string smokeBody = null, string smokeFit = null,
+            string smokeTab = null, string smokeCompare = null)
+        {
+            this.smokeImagePath = smokeImagePath;
+            this.smokeEnd = smokeEnd;
+            this.smokeJump = smokeJump;
+            this.smokeBody = smokeBody;
+            this.smokeFit = smokeFit;
+            this.smokeTab = smokeTab;
+            this.smokeCompare = smokeCompare;
+            Text = "Gravity Stand — Солнечная система · 100 тел · эпоха 20.08.1976 00:00 UTC";
+            Width = 1480;
+            Height = 900;
+            MinimumSize = new Size(1100, 700);
+            StartPosition = FormStartPosition.CenterScreen;
+            Font = new Font("Segoe UI", 9f);
+
+            BuildUi();
+            LoadDataset();
+            if (dataset != null && smokeEnd == null) StartDefaultLoad();
+            uiTimer = new System.Windows.Forms.Timer { Interval = 33 };
+            uiTimer.Tick += (s, e) => UiTimerTick();
+            uiTimer.Start();
+
+            FormClosing += (s, e) =>
+            {
+                cancelRequested = true;
+                if (uiTimer != null) uiTimer.Stop();
+                DisposeSystem();
+            };
+        }
+
+        public Task ProductReadyTask => productReady.Task;
+
+        // ------------------------------------------------------------ UI construction
+
+        private void BuildUi()
+        {
+            var top = new Panel { Dock = DockStyle.Top, Height = 154, Padding = new Padding(6, 4, 6, 2), BackColor = SystemColors.Control };
+            var topLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty };
+            topLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            topLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 62f));
+            topLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 54f));
+            topLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            top.Controls.Add(topLayout);
+
+            // Row 0: dataset epoch + end date + generate + progress
+            var genRow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, WrapContents = true, Margin = new Padding(0) };
+            genRow.Controls.Add(new Label { Text = "Эпоха: 20.08.1976 00:00 UTC", AutoSize = true, Margin = new Padding(3, 7, 12, 3) });
+            epochLabel = new Label { Text = "Epoch TDB JD …", AutoSize = true, Margin = new Padding(3, 7, 14, 3), ForeColor = SystemColors.GrayText };
+            genRow.Controls.Add(epochLabel);
+            genRow.Controls.Add(new Label { Text = "Конец (UTC):", AutoSize = true, Margin = new Padding(3, 7, 3, 3) });
+            endDateBox = new TextBox { Text = DataPaths.DefaultEndLabel, Width = 150, Margin = new Padding(3, 3, 6, 3) };
+            genRow.Controls.Add(endDateBox);
+            generateButton = new Button { Text = "Сгенерировать эфемериды", AutoSize = true, Margin = new Padding(3, 1, 6, 1) };
+            generateButton.Click += (s, e) => OnGenerateClicked();
+            genRow.Controls.Add(generateButton);
+            cancelButton = new Button { Text = "Отменить", AutoSize = true, Enabled = false, Margin = new Padding(0, 1, 6, 1) };
+            cancelButton.Click += (s, e) => OnCancelClicked();
+            genRow.Controls.Add(cancelButton);
+            genRow.Controls.Add(new Label { Text = "1990:", AutoSize = true, Margin = new Padding(4, 7, 0, 3), ForeColor = SystemColors.GrayText });
+            AddPresetButton(genRow, "1990", "01.01.1990 00:00:00");
+            AddPresetButton(genRow, "2000", "01.01.2000 00:00:00");
+            AddPresetButton(genRow, "2026", "01.01.2026 00:00:00");
+            progressBar = new ProgressBar { Width = 220, Height = 16, Margin = new Padding(10, 5, 6, 3), Style = ProgressBarStyle.Continuous, Maximum = 1000 };
+            genRow.Controls.Add(progressBar);
+            progressLabel = new Label { Text = "ожидание…", AutoSize = true, Margin = new Padding(2, 7, 3, 3), ForeColor = SystemColors.GrayText };
+            genRow.Controls.Add(progressLabel);
+            topLayout.Controls.Add(genRow, 0, 0);
+
+            // Row 1: current date + scrubber + playback
+            var timeLayout = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, Height = 54, ColumnCount = 3, RowCount = 1, Margin = new Padding(0) };
+            timeLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300f));
+            timeLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            timeLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 440f));
+            topLayout.Controls.Add(timeLayout, 0, 1);
+
+            var datePanel = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
+            currentDateLabel = new Label { Text = "20.08.1976 00:00:00", AutoSize = true, Font = new Font("Segoe UI", 14f, FontStyle.Bold), Location = new Point(2, 1) };
+            datePanel.Controls.Add(currentDateLabel);
+            currentSubLabel = new Label { Text = "UTC · T+ 0д 00:00:00", AutoSize = true, ForeColor = SystemColors.GrayText, Location = new Point(4, 32) };
+            datePanel.Controls.Add(currentSubLabel);
+            timeLayout.Controls.Add(datePanel, 0, 0);
+
+            timeTrack = new TrackBar { Dock = DockStyle.Fill, Minimum = 0, Maximum = 10000, TickStyle = TickStyle.None, SmallChange = 1, LargeChange = 200, Margin = new Padding(4, 8, 4, 4) };
+            timeTrack.ValueChanged += (s, e) =>
+            {
+                if (sliderUpdating || system == null) return;
+                if (playing) { playing = false; UpdatePlayButton(); }
+                ApplyTime(timeTrack.Value / 10000d * spanSeconds, true);
+            };
+            timeLayout.Controls.Add(timeTrack, 1, 0);
+
+            var playPanel = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, WrapContents = false, Margin = new Padding(0) };
+            playButton = new Button { Text = "▶ Пуск", Width = 78, Height = 28, Margin = new Padding(2, 8, 3, 2) };
+            playButton.Click += (s, e) => OnPlayClicked();
+            playPanel.Controls.Add(playButton);
+            speedCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 78, Margin = new Padding(0, 9, 4, 2) };
+            speedCombo.Items.AddRange(SpeedLabels);
+            speedCombo.SelectedIndex = 2;
+            speedCombo.SelectedIndexChanged += (s, e) =>
+            {
+                int idx = speedCombo.SelectedIndex;
+                if (idx >= 0 && idx < SpeedsDaysPerSec.Length)
+                {
+                    speedDaysPerSec = SpeedsDaysPerSec[idx];
+                    if (system != null) AddLog("Скорость воспроизведения: " + SpeedLabels[idx]);
+                }
+            };
+            playPanel.Controls.Add(speedCombo);
+            AddSmallButton(playPanel, "◀ Эпоха", () => { if (system != null) JumpTo(0d, "эпоха"); });
+            AddSmallButton(playPanel, "−1 д", () => { if (system != null) JumpTo(currentSeconds - DaySeconds, "шаг −1 день"); });
+            AddSmallButton(playPanel, "+1 д", () => { if (system != null) JumpTo(currentSeconds + DaySeconds, "шаг +1 день"); });
+            timeLayout.Controls.Add(playPanel, 2, 0);
+
+            // Row 2: date jump + Voyager quick buttons
+            quickRow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, WrapContents = true, Margin = new Padding(0) };
+            quickRow.Controls.Add(new Label { Text = "Перейти к дате (UTC):", AutoSize = true, Margin = new Padding(3, 6, 3, 3) });
+            jumpDateBox = new TextBox { Width = 140, Margin = new Padding(3, 3, 4, 3) };
+            jumpDateBox.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Enter)
+                {
+                    e.SuppressKeyPress = true;
+                    OnJumpClicked();
+                }
+            };
+            quickRow.Controls.Add(jumpDateBox);
+            var jumpBtn = new Button { Text = "Перейти", AutoSize = true, Margin = new Padding(0, 1, 10, 1) };
+            jumpBtn.Click += (s, e) => OnJumpClicked();
+            quickRow.Controls.Add(jumpBtn);
+            quickRow.Controls.Add(new Label { Text = "Быстро:", AutoSize = true, Margin = new Padding(3, 6, 3, 3), ForeColor = SystemColors.GrayText });
+            topLayout.Controls.Add(quickRow, 0, 2);
+
+            // Main area: map left + tabs right
+            var main = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(0) };
+            main.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            main.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 480f));
+            main.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            Controls.Add(main);
+            Controls.Add(top);
+
+            var mapHost = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
+            main.Controls.Add(mapHost, 0, 0);
+
+            mapTools = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 30, WrapContents = false, BackColor = SystemColors.Control, Padding = new Padding(4, 2, 4, 2) };
+            mapHost.Controls.Add(mapTools);
+            AddToolButton("Вся система", () => map.FitAll());
+            AddToolButton("Планеты", () => map.FitPlanets());
+            AddToolButton("Внутренняя", () => map.SetView(0d, 0d, 6.5d));
+            AddToolButton("−", () => map.ZoomBy(1d / 1.35d));
+            AddToolButton("+", () => map.ZoomBy(1.35d));
+            AddToolButton("Сброс", () => map.SetView(0d, 0d, 66d));
+            AddToolButton("К выбранному", () => map.CenterOnBody(selectedIndex, true));
+
+            map = new MapPanel { Dock = DockStyle.Fill };
+            map.BodyClicked += idx => SelectBody(idx, false);
+            mapHost.Controls.Add(map);
+            map.BringToFront();
+
+            var tabs = new TabControl { Dock = DockStyle.Fill };
+            mainTabs = tabs;
+            main.Controls.Add(tabs, 1, 0);
+
+            // Tab: bodies
+            var bodiesTab = new TabPage("Тела (100)");
+            tabs.TabPages.Add(bodiesTab);
+            bodiesList = new ListView
+            {
+                Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = false,
+                GridLines = false
+            };
+            bodiesList.Columns.Add("№", 34);
+            bodiesList.Columns.Add("Тело", 112);
+            bodiesList.Columns.Add("Тип", 66);
+            bodiesList.Columns.Add("R, км", 64);
+            bodiesList.Columns.Add("r☉, а.е.", 72);
+            bodiesList.Columns.Add("v, км/с", 68);
+            bodiesList.ItemSelectionChanged += (s, e) =>
+            {
+                if (listSelecting) return;
+                if (bodiesList.SelectedIndices.Count > 0) SelectBody(bodiesList.SelectedIndices[0], true);
+            };
+            bodiesTab.Controls.Add(bodiesList);
+
+            // Tab: details
+            var dataTab = new TabPage("Данные");
+            tabs.TabPages.Add(dataTab);
+            detailsBox = new TextBox
+            {
+                Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false,
+                Font = new Font("Consolas", 9.5f), BackColor = SystemColors.Window
+            };
+            dataTab.Controls.Add(detailsBox);
+
+            // Tab: NASA/JPL DE441 comparison
+            var verifyTab = new TabPage("Сравнение NASA");
+            tabs.TabPages.Add(verifyTab);
+            var cmpLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(4) };
+            cmpLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            cmpLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30f));
+            cmpLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 200f));
+            cmpLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 46f));
+            cmpLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            verifyTab.Controls.Add(cmpLayout);
+
+            var cmpBar = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = new Padding(0) };
+            cmpBar.Controls.Add(new Label { Text = "Объект:", AutoSize = true, Margin = new Padding(2, 7, 2, 0) });
+            comparisonCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 215, Margin = new Padding(2, 4, 4, 0) };
+            comparisonCombo.SelectedIndexChanged += (s, e) =>
+            {
+                if (comparisonBuilding) return;
+                comparisonObjectIndex = comparisonCombo.SelectedIndex;
+                RefreshComparisonView();
+            };
+            cmpBar.Controls.Add(comparisonCombo);
+            comparisonCsvButton = new Button { Text = "CSV…", AutoSize = true, Margin = new Padding(2, 2, 2, 0) };
+            comparisonCsvButton.Click += (s, e) => ExportComparisonCsv();
+            cmpBar.Controls.Add(comparisonCsvButton);
+            comparisonJumpButton = new Button { Text = "Эпоха NASA", AutoSize = true, Margin = new Padding(2, 2, 2, 0) };
+            comparisonJumpButton.Click += (s, e) =>
+            {
+                if (comparison == null || comparison.Epochs.Count == 0 || system == null) return;
+                GravityStandNasaComparisonEpoch nearest = FindNearestComparisonEpoch();
+                if (nearest != null) JumpTo(nearest.SecondsFromEpoch, "эпоха NASA " + nearest.UtcDate);
+            };
+            cmpBar.Controls.Add(comparisonJumpButton);
+            cmpLayout.Controls.Add(cmpBar, 0, 0);
+
+            comparisonPlot = new ComparisonPlot { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 0, 2) };
+            comparisonPlot.EpochPicked += t =>
+            {
+                if (system != null) JumpTo(t, "эпоха NASA (график)");
+            };
+            cmpLayout.Controls.Add(comparisonPlot, 0, 1);
+
+            comparisonSummary = new Label
+            {
+                Dock = DockStyle.Fill, AutoSize = false, Text = "Сравнение с NASA/JPL DE441 не загружено.",
+                Font = new Font("Segoe UI", 9f), Padding = new Padding(2, 2, 2, 2), ForeColor = SystemColors.ControlText,
+                BackColor = SystemColors.ControlLightLight, BorderStyle = BorderStyle.FixedSingle
+            };
+            cmpLayout.Controls.Add(comparisonSummary, 0, 2);
+
+            comparisonList = new ListView
+            {
+                Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = false,
+                Font = new Font("Consolas", 8.75f), Margin = new Padding(0, 2, 0, 0)
+            };
+            comparisonList.DoubleClick += (s, e) =>
+            {
+                if (system == null || comparisonList.SelectedItems.Count == 0) return;
+                if (comparisonList.SelectedItems[0].Tag is double t) JumpTo(t, "эпоха NASA (таблица)");
+            };
+            comparisonList.MouseClick += (s, e) =>
+            {
+                if (system == null || comparisonList.SelectedItems.Count == 0) return;
+                if (comparisonList.SelectedItems[0].Tag is double t) JumpTo(t, "эпоха NASA (таблица)");
+            };
+            cmpLayout.Controls.Add(comparisonList, 0, 3);
+
+            // Tab: log
+            var logTab = new TabPage("Журнал");
+            tabs.TabPages.Add(logTab);
+            var logHost = new Panel { Dock = DockStyle.Fill };
+            logTab.Controls.Add(logHost);
+            var logButtons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 32, Padding = new Padding(2) };
+            var saveLog = new Button { Text = "Сохранить лог", AutoSize = true };
+            saveLog.Click += (s, e) => SaveLogToFile();
+            logButtons.Controls.Add(saveLog);
+            var clearLog = new Button { Text = "Очистить", AutoSize = true };
+            clearLog.Click += (s, e) => { logLines.Clear(); logBox.Clear(); AddLog("Журнал очищен."); };
+            logButtons.Controls.Add(clearLog);
+            logHost.Controls.Add(logButtons);
+            logBox = new TextBox
+            {
+                Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = true,
+                Font = new Font("Consolas", 8.5f), BackColor = SystemColors.Window
+            };
+            logHost.Controls.Add(logBox);
+            logBox.BringToFront();
+
+            // Status strip
+            var status = new StatusStrip { Dock = DockStyle.Bottom };
+            statusMain = new ToolStripStatusLabel { Text = "инициализация…", Spring = true, TextAlign = ContentAlignment.MiddleLeft };
+            statusRight = new ToolStripStatusLabel { Text = "" };
+            status.Items.Add(statusMain);
+            status.Items.Add(statusRight);
+            Controls.Add(status);
+        }
+
+        private void AddPresetButton(FlowLayoutPanel parent, string text, string dateText)
+        {
+            var b = new Button { Text = text, AutoSize = true, Margin = new Padding(0, 1, 2, 1) };
+            b.Click += (s, e) => { endDateBox.Text = dateText; OnGenerateClicked(); };
+            parent.Controls.Add(b);
+        }
+
+        private void AddSmallButton(FlowLayoutPanel parent, string text, Action action)
+        {
+            var b = new Button { Text = text, AutoSize = true, Margin = new Padding(2, 6, 2, 2) };
+            b.Click += (s, e) => action();
+            parent.Controls.Add(b);
+        }
+
+        private void AddToolButton(string text, Action action)
+        {
+            var b = new Button { Text = text, AutoSize = true, Margin = new Padding(2, 1, 2, 1), Padding = new Padding(4, 0, 4, 0) };
+            b.Click += (s, e) => action();
+            mapTools.Controls.Add(b);
+        }
+
+        // ------------------------------------------------------------ dataset & startup
+
+        private void LoadDataset()
+        {
+            try
+            {
+                string path = DataPaths.DatasetPath;
+                var options = new JsonSerializerOptions { IncludeFields = true, PropertyNameCaseInsensitive = true };
+                dataset = JsonSerializer.Deserialize<SolarSystemDataset>(File.ReadAllText(path), options);
+                if (dataset == null) throw new InvalidOperationException("Пустой JSON датасета");
+                dataset.Validate();
+                clock = dataset.CreateClock();
+                selectedIndex = dataset.FindIndex("Sun");
+                if (selectedIndex < 0) selectedIndex = 0;
+                epochLabel.Text = "TDB JD " + clock.EpochTdbJd.ToString("F7", CultureInfo.InvariantCulture) + " · тел: " + dataset.Count;
+                AddLog("Датасет загружен: " + dataset.Count + " тел · " + dataset.title);
+                AddLog("Файл: " + path);
+                AddLog("Эпоха: " + clock.FormatIsoUtc(0d) + " · TDB JD " + clock.EpochTdbJd.ToString("F10", CultureInfo.InvariantCulture));
+                AddLog("Источник: " + dataset.source);
+                BuildBodyList();
+                BuildQuickJumpButtons();
+                InitComparisonCombo();
+                LoadNasaReference();
+                SelectBody(selectedIndex, false);
+                statusMain.Text = "датасет 100 тел · загрузка предвычисленных эфемерид…";
+            }
+            catch (Exception ex)
+            {
+                dataset = null;
+                AddLog("ОШИБКА загрузки датасета: " + ex.Message);
+                progressLabel.Text = "ошибка датасета";
+                MessageBox.Show(this, ex.Message, "Ошибка датасета", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void InitComparisonCombo()
+        {
+            comparisonBuilding = true;
+            comparisonCombo.Items.Clear();
+            comparisonCombo.Items.Add("Барицентры систем (Земля, Юпитер, Сатурн, Уран, Нептун)");
+            for (int i = 0; i < dataset.Count; i++)
+            {
+                SolarBodyRecord rec = dataset.bodies[i];
+                comparisonCombo.Items.Add(rec.rank.ToString("00", CultureInfo.InvariantCulture) + "  " + rec.name + " · " + MapPanel.KindLabel(rec.kind));
+            }
+
+            if (comparisonCombo.Items.Count > 0) comparisonCombo.SelectedIndex = 0;
+            comparisonBuilding = false;
+        }
+
+        private void LoadNasaReference()
+        {
+            try
+            {
+                string path = DataPaths.NasaReferencePath;
+                if (!File.Exists(path))
+                {
+                    AddLog("Эталон NASA не найден: " + path + " — вкладка «Сравнение NASA» будет пустой.");
+                    comparisonSummary.Text = "Эталон NASA не найден: " + path;
+                    return;
+                }
+
+                nasaReference = GravityStandNasaReference.Load(path);
+                if (nasaReference.BodyCount != dataset.Count)
+                {
+                    AddLog("Эталон NASA имеет " + nasaReference.BodyCount + " тел, а датасет — " + dataset.Count + "; сравнение отключено.");
+                    nasaReference = null;
+                    return;
+                }
+
+                comparisonSummary.Text = "Эталон NASA/JPL DE441 загружен: " + nasaReference.EpochCount
+                    + " эпох (20.08.1976 … 20.08.2056, шаг 1 год), 100 тел, реконструкция центров планет по барицентрам DE441.";
+                AddLog("Эталон NASA/JPL DE441: " + nasaReference.EpochCount + " эпох (1976–2056, шаг 1 год), " + nasaReference.BodyCount + " тел, " + path);
+            }
+            catch (Exception ex)
+            {
+                nasaReference = null;
+                AddLog("ОШИБКА загрузки эталона NASA: " + ex.Message);
+                comparisonSummary.Text = "Ошибка загрузки эталона NASA: " + ex.Message;
+            }
+        }
+
+        private void BuildBodyList()
+        {
+            if (dataset == null) return;
+            bodiesList.BeginUpdate();
+            bodiesList.Items.Clear();
+            for (int i = 0; i < dataset.Count; i++)
+            {
+                SolarBodyRecord rec = dataset.bodies[i];
+                var item = new ListViewItem(rec.rank.ToString("00", CultureInfo.InvariantCulture));
+                item.SubItems.Add(rec.name);
+                item.SubItems.Add(MapPanel.KindLabel(rec.kind));
+                item.SubItems.Add(rec.radiusKm.ToString("N1", CultureInfo.InvariantCulture));
+                item.SubItems.Add("—");
+                item.SubItems.Add("—");
+                item.Tag = i;
+                bodiesList.Items.Add(item);
+            }
+
+            bodiesList.EndUpdate();
+        }
+
+        private void BuildQuickJumpButtons()
+        {
+            if (dataset == null || dataset.checkEpochs == null) return;
+            quickRow.Controls.Add(new Label { Text = "Точки сверки:", AutoSize = true, Margin = new Padding(10, 6, 3, 3), ForeColor = SystemColors.GrayText });
+            foreach (SolarCheckState ep in dataset.checkEpochs)
+            {
+                if (ep == null || string.IsNullOrEmpty(ep.utc)) continue;
+                string utc = ep.utc;
+                string label = QuickLabel(ep.label, ep.utc);
+                var b = new Button { Text = label, AutoSize = true, Margin = new Padding(1, 1, 1, 1) };
+                b.Click += (s, e) =>
+                {
+                    if (dataset == null || system == null) return;
+                    if (!GravityStandTime.TryParseUtc(utc, out double utcJd)) return;
+                    double t = clock.UtcJdToSeconds(utcJd);
+                    if (t < -0.5d || t > spanSeconds + 0.5d)
+                    {
+                        AddLog("Точка «" + label + "» (" + utc + ") вне загруженного интервала эфемерид. Сгенерируйте эфемериды до этой даты.");
+                        return;
+                    }
+
+                    JumpTo(Math.Max(0d, Math.Min(spanSeconds, t)), label);
+                };
+                quickRow.Controls.Add(b);
+            }
+        }
+
+        private static string QuickLabel(string label, string utc)
+        {
+            if (string.IsNullOrEmpty(label)) return utc;
+            if (label.StartsWith("epoch", StringComparison.OrdinalIgnoreCase)) return "Эпоха";
+            if (label == "Voyager 2 launch") return "Вояжер-2: старт";
+            if (label == "Voyager 2 Jupiter") return "Юпитер 1979";
+            if (label == "Voyager 2 Saturn") return "Сатурн 1981";
+            if (label == "Voyager 2 Uranus") return "Уран 1986";
+            if (label == "Voyager 2 Neptune") return "Нептун 1989";
+            return label;
+        }
+
+        private void StartDefaultLoad()
+        {
+            if (dataset == null) return;
+            string prebaked = DataPaths.PrebakedDirectory;
+            if (File.Exists(Path.Combine(prebaked, "manifest.txt")))
+            {
+                if (GravityStandTime.TryParseUtc(DataPaths.DefaultEndIso, out double utcJd))
+                {
+                    double endSeconds = clock.UtcJdToSeconds(utcJd);
+                    AddLog("Загрузка предвычисленной эфемериды 1976-08-20 → 1990-01-01 из StreamingAssets…");
+                    StartLoadWorker(prebaked, endSeconds, true);
+                    return;
+                }
+            }
+
+            AddLog("Предвычисленной эфемериды по умолчанию нет — выберите дату и нажмите «Сгенерировать эфемериды».");
+            progressLabel.Text = "ожидание генерации";
+            progressBar.Value = 0;
+        }
+
+        // ------------------------------------------------------------ background jobs
+
+        private void StartLoadWorker(string directory, double endSeconds, bool prebaked)
+        {
+            if (jobRunning) { AddLog("Дождитесь окончания текущей операции."); return; }
+            jobRunning = true;
+            workerDone = false;
+            workerError = null;
+            workerInfo = null;
+            workerLoaded = null;
+            workerVerify = null;
+            workerWasLoadOnly = true;
+            cancelRequested = false;
+            jobStart = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+            lock (jobLock)
+            {
+                workerProgress = 0d;
+                workerMessage = "загрузка эфемерид…";
+            }
+
+            SetJobUi(true);
+            progressBar.Value = 50;
+            progressLabel.Text = "загрузка эфемерид в память…";
+            statusMain.Text = "загрузка эфемерид…";
+            string dirCopy = directory;
+            double expected = endSeconds;
+            workerThread = new Thread(() =>
+            {
+                try
+                {
+                    GravityStandBakeInfo info = GravityStandEphemerisService.TryReadMeta(dirCopy);
+                    GravityStandEphemerisService.LoadedEphemeris loadedResult = GravityStandEphemerisService.Load(
+                        dataset, dirCopy, expected, msg => EnqueueWorkerLog(msg));
+                    if (info == null)
+                    {
+                        info = new GravityStandBakeInfo
+                        {
+                            startUtc = dataset.epochUtc,
+                            endUtc = clock.FormatIsoUtc(expected),
+                            spanSeconds = expected,
+                            spanYears = expected / (365d * 86400d),
+                            bodyCount = loadedResult.BodyCount,
+                            segmentCount = loadedResult.SegmentCount,
+                            bytes = loadedResult.Bytes,
+                            directory = dirCopy
+                        };
+                    }
+                    else
+                    {
+                        info.directory = dirCopy;
+                        info.spanSeconds = expected > 0d ? expected : info.spanSeconds;
+                        info.spanYears = info.spanSeconds / (365d * 86400d);
+                    }
+
+                    GravityStandVerificationSummary verifyResult = GravityStandEphemerisService.Verify(dataset, loadedResult.System, info.spanSeconds);
+                    lock (jobLock)
+                    {
+                        workerInfo = info;
+                        workerLoaded = loadedResult;
+                        workerVerify = verifyResult;
+                        workerMessage = prebaked ? "предвычислено" : "из кэша";
+                    }
+                }
+                catch (Exception ex)
+                {
+                    lock (jobLock) { workerError = ex.GetType().Name + ": " + ex.Message; }
+                    EnqueueWorkerLog("ОШИБКА загрузки эфемерид: " + ex.Message);
+                }
+                finally
+                {
+                    workerDone = true;
+                }
+            }) { IsBackground = true, Name = "GravityStandLoad" };
+            workerThread.Start();
+        }
+
+        private void StartBakeWorker(string directory, double endSeconds)
+        {
+            if (jobRunning) { AddLog("Операция уже выполняется."); return; }
+            jobRunning = true;
+            workerDone = false;
+            workerError = null;
+            workerInfo = null;
+            workerLoaded = null;
+            workerVerify = null;
+            workerWasLoadOnly = false;
+            cancelRequested = false;
+            jobStart = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+            lock (jobLock)
+            {
+                workerProgress = 0d;
+                workerMessage = "старт…";
+            }
+
+            SetJobUi(true);
+            progressBar.Value = 0;
+            progressLabel.Text = "старт выпечки…";
+            statusMain.Text = "генерация эфемерид…";
+            string dirCopy = directory;
+            double endCopy = endSeconds;
+            AddLog("Старт выпечки эфемерид до " + clock.FormatUtc(endCopy) + " UTC → " + dirCopy);
+            AddLog("Параметры: " + new GravityStandBakeSettings().Describe());
+            workerThread = new Thread(() =>
+            {
+                try
+                {
+                    var settings = new GravityStandBakeSettings();
+                    GravityStandBakeInfo info = GravityStandEphemerisService.Bake(
+                        dataset, endCopy, dirCopy, settings,
+                        (progress, message) =>
+                        {
+                            lock (jobLock)
+                            {
+                                workerProgress = progress;
+                                workerMessage = message;
+                            }
+                        },
+                        () => cancelRequested);
+                    lock (jobLock)
+                    {
+                        workerInfo = info;
+                        workerMessage = "загрузка в память…";
+                        workerProgress = 0.97d;
+                    }
+
+                    EnqueueWorkerLog("Выпечка завершена за " + info.bakeSeconds.ToString("F1", CultureInfo.InvariantCulture) + " с; загрузка в память…");
+                    GravityStandEphemerisService.LoadedEphemeris loadedResult = GravityStandEphemerisService.Load(
+                        dataset, dirCopy, info.spanSeconds, msg => EnqueueWorkerLog(msg));
+                    GravityStandVerificationSummary verifyResult = GravityStandEphemerisService.Verify(dataset, loadedResult.System, info.spanSeconds);
+                    lock (jobLock)
+                    {
+                        workerLoaded = loadedResult;
+                        workerVerify = verifyResult;
+                        workerProgress = 1d;
+                        workerMessage = "готово";
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    lock (jobLock) { workerError = "ОТМЕНЕНО"; }
+                    EnqueueWorkerLog("Выпечка эфемерид отменена пользователем.");
+                }
+                catch (Exception ex)
+                {
+                    lock (jobLock) { workerError = ex.GetType().Name + ": " + ex.Message; }
+                    EnqueueWorkerLog("ОШИБКА выпечки: " + ex.Message);
+                }
+                finally
+                {
+                    workerDone = true;
+                }
+            }) { IsBackground = true, Name = "GravityStandBake" };
+            workerThread.Start();
+        }
+
+        private void EnqueueWorkerLog(string message)
+        {
+            lock (pendingLogs) { pendingLogs.Add(message); }
+        }
+
+        private void SetJobUi(bool running)
+        {
+            generateButton.Enabled = !running;
+            cancelButton.Enabled = running;
+            endDateBox.Enabled = !running;
+        }
+
+        private void OnGenerateClicked()
+        {
+            if (dataset == null) { AddLog("Датасет не загружен."); return; }
+            if (jobRunning) { AddLog("Дождитесь завершения операции или нажмите «Отменить»."); return; }
+            string text = endDateBox.Text;
+            if (!GravityStandTime.TryParseUtc(text, out double utcJd))
+            {
+                AddLog("Не удалось разобрать дату «" + text + "». Формат: ДД.ММ.ГГГГ[ ЧЧ:ММ[:СС]] или ГГГГ-ММ-ДД[ ЧЧ:ММ[:СС]] (UTC).");
+                progressLabel.Text = "некорректная дата";
+                return;
+            }
+
+            double endSeconds = clock.UtcJdToSeconds(utcJd);
+            if (!(endSeconds > 60d))
+            {
+                AddLog("Дата окончания должна быть позже эпохи 20.08.1976 00:00 UTC.");
+                return;
+            }
+
+            if (endSeconds > 4000d * 365d * DaySeconds)
+            {
+                AddLog("Слишком большой интервал (>4000 лет).");
+                return;
+            }
+
+            string prebaked = DataPaths.PrebakedDirectory;
+            if (File.Exists(Path.Combine(prebaked, "manifest.txt")) && GravityStandTime.TryParseUtc(DataPaths.DefaultEndIso, out double preUtc))
+            {
+                double preEnd = clock.UtcJdToSeconds(preUtc);
+                if (Math.Abs(preEnd - endSeconds) < 1.0d)
+                {
+                    AddLog("Интервал совпадает с предвычисленной эфемеридой — загружаю без пересчёта.");
+                    StartLoadWorker(prebaked, preEnd, true);
+                    return;
+                }
+            }
+
+            string key = GravityStandEphemerisService.SpanKey(clock, endSeconds);
+            string dir = Path.Combine(DataPaths.CacheRoot, key);
+            string manifest = Path.Combine(dir, "manifest.txt");
+            string meta = Path.Combine(dir, "meta.json");
+            if (File.Exists(manifest) && File.Exists(meta))
+            {
+                GravityStandBakeInfo cached = GravityStandEphemerisService.TryReadMeta(dir);
+                if (cached != null && Math.Abs(cached.spanSeconds - endSeconds) < 5d)
+                {
+                    AddLog("Найдена готовая эфемерида в кэше: " + dir);
+                    StartLoadWorker(dir, endSeconds, false);
+                    return;
+                }
+            }
+
+            double spanYears = endSeconds / (365d * 86400d);
+            AddLog("Выпечка до " + clock.FormatUtc(endSeconds) + " UTC: " + (endSeconds / 86400d).ToString("F0", CultureInfo.InvariantCulture)
+                + " д (" + spanYears.ToString("F2", CultureInfo.InvariantCulture) + " лет). Ожидаемое время ~"
+                + Math.Max(1d, spanYears * 4.2d).ToString("F0", CultureInfo.InvariantCulture) + " с. Каталог: " + dir);
+            StartBakeWorker(dir, endSeconds);
+        }
+
+        private void OnCancelClicked()
+        {
+            if (!jobRunning) return;
+            cancelRequested = true;
+            AddLog("Запрошена отмена — интегратор остановится на следующем шаге.");
+            cancelButton.Enabled = false;
+        }
+
+        private void UiTimerTick()
+        {
+            DrainWorkerLogs();
+            if (jobRunning)
+            {
+                double progress;
+                string message;
+                lock (jobLock) { progress = workerProgress; message = workerMessage; }
+                double elapsed = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency - jobStart;
+                if (!workerWasLoadOnly)
+                {
+                    progressBar.Value = Math.Max(0, Math.Min(1000, (int)(progress * 1000d)));
+                    string eta = "";
+                    if (progress > 0.02d && elapsed > 1d)
+                    {
+                        double totalEst = elapsed / progress;
+                        eta = " · осталось ~" + Math.Max(0d, totalEst - elapsed).ToString("F0", CultureInfo.InvariantCulture) + " с";
+                    }
+
+                    progressLabel.Text = "выпечка " + (progress * 100d).ToString("F1", CultureInfo.InvariantCulture) + "% · " + message + " · " + elapsed.ToString("F1", CultureInfo.InvariantCulture) + " с" + eta;
+                }
+                else
+                {
+                    progressLabel.Text = "загрузка эфемерид в память…";
+                }
+
+                if (workerDone) FinishWorker();
+            }
+
+            if (playing && system != null && spanSeconds > 0d)
+            {
+                double now = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+                double dt = lastPlayTick > 0d ? now - lastPlayTick : 0.033d;
+                lastPlayTick = now;
+                if (dt <= 0d) dt = 0.033d;
+                if (dt > 0.2d) dt = 0.2d;
+                double next = currentSeconds + speedDaysPerSec * DaySeconds * dt;
+                if (next >= spanSeconds)
+                {
+                    next = spanSeconds;
+                    playing = false;
+                    UpdatePlayButton();
+                    AddLog("Достигнут конец эфемериды: " + clock.FormatUtc(spanSeconds) + " UTC.");
+                }
+
+                ApplyTime(next, false);
+            }
+        }
+
+        private void DrainWorkerLogs()
+        {
+            List<string> copy = null;
+            lock (pendingLogs)
+            {
+                if (pendingLogs.Count > 0)
+                {
+                    copy = new List<string>(pendingLogs);
+                    pendingLogs.Clear();
+                }
+            }
+
+            if (copy != null)
+            {
+                foreach (string s in copy) AddLog(s);
+            }
+        }
+
+        private void FinishWorker()
+        {
+            jobRunning = false;
+            SetJobUi(false);
+            string error;
+            GravityStandBakeInfo info;
+            GravityStandEphemerisService.LoadedEphemeris loadedResult;
+            GravityStandVerificationSummary verifyResult;
+            bool loadOnly = workerWasLoadOnly;
+            lock (jobLock)
+            {
+                error = workerError;
+                info = workerInfo;
+                loadedResult = workerLoaded;
+                verifyResult = workerVerify;
+            }
+
+            if (!string.IsNullOrEmpty(error))
+            {
+                if (error == "ОТМЕНЕНО")
+                {
+                    progressLabel.Text = "выпечка отменена";
+                    statusMain.Text = "отменено";
+                }
+                else
+                {
+                    progressLabel.Text = "ошибка: " + error;
+                    statusMain.Text = "ошибка";
+                    AddLog("ОШИБКА: " + error);
+                    MessageBox.Show(this, error, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+
+                return;
+            }
+
+            if (loadedResult == null || info == null)
+            {
+                AddLog("Фоновая задача завершилась без результата.");
+                return;
+            }
+
+            ApplyLoadedProduct(loadedResult, info, verifyResult, loadOnly);
+        }
+
+        private void DisposeSystem()
+        {
+            if (system == null) return;
+            foreach (OrbitingBody b in system.AllBodies)
+            {
+                try { b.Baked?.Dispose(); } catch { }
+            }
+
+            system = null;
+        }
+
+        private void ApplyLoadedProduct(
+            GravityStandEphemerisService.LoadedEphemeris loadedResult,
+            GravityStandBakeInfo info,
+            GravityStandVerificationSummary verifyResult,
+            bool loadOnly)
+        {
+            DisposeSystem();
+            loaded = loadedResult;
+            system = loadedResult.System;
+            verification = verifyResult;
+            spanSeconds = info.spanSeconds > 0d ? info.spanSeconds : loadedResult.SpanSeconds;
+            currentSeconds = 0d;
+            playing = false;
+            UpdatePlayButton();
+            lastListUpdate = -10d;
+            progressBar.Value = 1000;
+            progressLabel.Text = (loadOnly ? "загружено" : "готово") + " · " + spanSeconds.ToString("N0", CultureInfo.InvariantCulture)
+                + " TDB с · " + loadedResult.SegmentCount.ToString("N0", CultureInfo.InvariantCulture) + " сегментов · "
+                + (loadedResult.Bytes / 1048576d).ToString("F2", CultureInfo.InvariantCulture) + " МБ"
+                + (info.bakeSeconds > 0d ? " · выпечка " + info.bakeSeconds.ToString("F1", CultureInfo.InvariantCulture) + " с" : "");
+            statusMain.Text = "загружено: " + info.endUtc + " · " + loadedResult.BodyCount + " тел · "
+                + (loadedResult.InMemory ? "коэффициенты в RAM" : "файлы");
+            statusRight.Text = "DOP853 · шаг 900 с · 1PN Солнце · BE2";
+            Text = "Gravity Stand — Солнечная система · 100 тел · " + dataset.epochUtc + " → " + info.endUtc;
+
+            map.SetSystem(dataset, loadedResult.Build, system, spanSeconds);
+            map.SetSelected(selectedIndex);
+            BuildComparison();
+            ApplyTime(0d, true);
+            SelectBody(selectedIndex, false);
+            bodiesList.Enabled = true;
+
+            AddLog("Эфемериды активны: " + loadedResult.BodyCount + " тел, " + loadedResult.SegmentCount + " сегментов, "
+                + (loadedResult.Bytes / 1048576d).ToString("F2", CultureInfo.InvariantCulture) + " МБ; интервал "
+                + dataset.epochUtc + " → " + info.endUtc + " (" + info.spanYears.ToString("F3", CultureInfo.InvariantCulture) + " лет).");
+            if (verifyResult != null)
+            {
+                AddLog("Старт t=0: макс Δ = " + verifyResult.initialMaxBodyMeters.ToString("F2", CultureInfo.InvariantCulture)
+                    + " м (" + verifyResult.initialWorstBody + "). Сверка с JPL Horizons: макс. ошибка барицентра = "
+                    + verifyResult.worstBaryKm.ToString("F2", CultureInfo.InvariantCulture) + " км (" + verifyResult.worstBaryEpoch + ").");
+            }
+
+            if (comparison != null)
+            {
+                AddLog("Сравнение NASA DE441: эпох в интервале — " + comparison.Epochs.Count + " (сетка 1976–2056, шаг 1 год). Подробности на вкладке «Сравнение NASA».");
+            }
+
+            productReady.TrySetResult(true);
+        }
+
+        private void BuildComparison()
+        {
+            comparison = null;
+            comparisonNearestEpoch = -1;
+            if (dataset == null || system == null || nasaReference == null)
+            {
+                RefreshComparisonView();
+                return;
+            }
+
+            try
+            {
+                comparison = GravityStandNasaComparison.Compute(dataset, system, nasaReference, spanSeconds, clock);
+            }
+            catch (Exception ex)
+            {
+                AddLog("Ошибка сравнения NASA: " + ex.Message);
+                comparison = null;
+            }
+
+            RefreshComparisonView();
+        }
+
+        private GravityStandNasaComparisonEpoch FindNearestComparisonEpoch()
+        {
+            if (comparison == null || comparison.Epochs.Count == 0) return null;
+            GravityStandNasaComparisonEpoch best = comparison.Epochs[0];
+            double bestD = Math.Abs(best.SecondsFromEpoch - currentSeconds);
+            for (int i = 1; i < comparison.Epochs.Count; i++)
+            {
+                GravityStandNasaComparisonEpoch e = comparison.Epochs[i];
+                double d = Math.Abs(e.SecondsFromEpoch - currentSeconds);
+                if (d < bestD)
+                {
+                    bestD = d;
+                    best = e;
+                }
+            }
+
+            return best;
+        }
+
+        private static string Cell(double v)
+        {
+            if (double.IsNaN(v)) return "—";
+            if (v == 0d) return "0";
+            if (v >= 1000d) return v.ToString("E2", CultureInfo.InvariantCulture);
+            if (v >= 10d) return v.ToString("F2", CultureInfo.InvariantCulture);
+            if (v >= 1d) return v.ToString("F3", CultureInfo.InvariantCulture);
+            if (v >= 0.001d) return v.ToString("F4", CultureInfo.InvariantCulture);
+            return v.ToString("0.0E+0", CultureInfo.InvariantCulture);
+        }
+
+        private string BuildComparisonSummaryText(GravityStandNasaComparisonEpoch near)
+        {
+            if (comparison == null) return "";
+            int sel = Math.Max(0, Math.Min(comparisonCombo.Items.Count - 1, comparisonObjectIndex));
+            bool bary = sel <= 0;
+            if (bary)
+            {
+                double[] maxV = new double[5];
+                string[] maxDate = new string[5];
+                for (int k = 0; k < 5; k++) maxDate[k] = "";
+                foreach (GravityStandNasaComparisonEpoch e in comparison.Epochs)
+                {
+                    for (int k = 0; k < 5; k++)
+                    {
+                        double v = e.BaryPosKm[k];
+                        if (!double.IsNaN(v) && v > maxV[k]) { maxV[k] = v; maxDate[k] = e.UtcDate; }
+                    }
+                }
+
+                var sb = new StringBuilder();
+                sb.Append("Барицентры систем · эпох NASA: ").Append(comparison.Epochs.Count)
+                    .Append(" · макс. Δr: Земля ").Append(FmtKm(maxV[0])).Append(" (").Append(maxDate[0]).Append("), Юпитер ").Append(FmtKm(maxV[1]))
+                    .Append(", Сатурн ").Append(FmtKm(maxV[2])).Append(", Уран ").Append(FmtKm(maxV[3])).Append(", Нептун ").Append(FmtKm(maxV[4]));
+                if (near != null)
+                {
+                    sb.Append("\nБлижайшая эпоха NASA ").Append(near.UtcDate).Append(" (t=").Append(near.Years.ToString("F2", CultureInfo.InvariantCulture))
+                        .Append(" лет): Земля ").Append(Cell(near.BaryPosKm[0])).Append(" · Юп ").Append(Cell(near.BaryPosKm[1]))
+                        .Append(" · Сат ").Append(Cell(near.BaryPosKm[2])).Append(" · Ур ").Append(Cell(near.BaryPosKm[3]))
+                        .Append(" · Неп ").Append(Cell(near.BaryPosKm[4])).Append(" км");
+                }
+
+                return sb.ToString();
+            }
+
+            int bodyIdx = sel - 1;
+            if (bodyIdx < 0 || bodyIdx >= dataset.Count) return "";
+            SolarBodyRecord rec = dataset.bodies[bodyIdx];
+            double maxPos = 0d, maxVel = 0d;
+            string maxPosDate = "", maxVelDate = "";
+            foreach (GravityStandNasaComparisonEpoch e in comparison.Epochs)
+            {
+                double p = e.BodyPosKm[bodyIdx];
+                double v = e.BodyVelMps[bodyIdx];
+                if (p > maxPos) { maxPos = p; maxPosDate = e.UtcDate; }
+                if (v > maxVel) { maxVel = v; maxVelDate = e.UtcDate; }
+            }
+
+            var sb2 = new StringBuilder();
+            sb2.Append("Центр тела «").Append(rec.name).Append("» (").Append(MapPanel.KindLabel(rec.kind)).Append(") · эпох NASA: ").Append(comparison.Epochs.Count)
+                .Append(" · макс. Δr = ").Append(FmtKm(maxPos)).Append(" (").Append(maxPosDate)
+                .Append(") · макс. Δv = ").Append(maxVel >= 100d ? maxVel.ToString("F1", CultureInfo.InvariantCulture) + " км/с" : maxVel.ToString("F2", CultureInfo.InvariantCulture) + " м/с")
+                .Append(" (").Append(maxVelDate).Append(")");
+            if (near != null)
+            {
+                sb2.Append("\nБлижайшая эпоха NASA ").Append(near.UtcDate).Append(" (t=").Append(near.Years.ToString("F2", CultureInfo.InvariantCulture))
+                    .Append(" лет): Δr = ").Append(Cell(near.BodyPosKm[bodyIdx])).Append(" км · Δv = ").Append(Cell(near.BodyVelMps[bodyIdx]))
+                    .Append(" м/с");
+            }
+
+            return sb2.ToString();
+        }
+
+        private void RefreshComparisonView()
+        {
+            if (comparisonList == null || comparisonPlot == null) return;
+            comparisonList.BeginUpdate();
+            comparisonList.Items.Clear();
+            comparisonList.Columns.Clear();
+            comparisonList.EndUpdate();
+
+            if (comparison == null || nasaReference == null)
+            {
+                comparisonSummary.Text = "Сравнение с NASA/JPL DE441 недоступно (нет эталона или эфемерид).";
+                comparisonPlot.SetData(1d, 0d, new double[0], new List<ComparisonSeries>());
+                return;
+            }
+
+            if (comparison.Epochs.Count == 0)
+            {
+                comparisonSummary.Text = "В загруженном интервале нет эпох эталона NASA (сетка 1976–2056, шаг 1 год).\n"
+                    + "Сгенерируйте эфемериды, пересекающиеся с этим диапазоном.";
+                comparisonPlot.SetData(Math.Max(1d, spanSeconds), currentSeconds, new double[0], new List<ComparisonSeries>());
+                return;
+            }
+
+            int sel = Math.Max(0, Math.Min(comparisonCombo.Items.Count - 1, comparisonObjectIndex));
+            bool bary = sel <= 0;
+            int bodyIdx = sel - 1;
+            int count = comparison.Epochs.Count;
+            var times = new double[count];
+            var seriesList = new List<ComparisonSeries>();
+
+            comparisonList.BeginUpdate();
+            comparisonList.Columns.Clear();
+            if (bary)
+            {
+                string[] names = { "Земля", "Юп", "Сат", "Уран", "Неп" };
+                Color[] colors =
+                {
+                    Color.FromArgb(0, 114, 189), Color.FromArgb(217, 83, 25), Color.FromArgb(237, 177, 32),
+                    Color.FromArgb(126, 47, 142), Color.FromArgb(119, 172, 48)
+                };
+                comparisonList.Columns.Add("Дата", 80);
+                comparisonList.Columns.Add("лет", 48);
+                for (int k = 0; k < 5; k++) comparisonList.Columns.Add(names[k], 66);
+                for (int k = 0; k < 5; k++)
+                {
+                    var vals = new double[count];
+                    for (int i = 0; i < count; i++)
+                    {
+                        vals[i] = comparison.Epochs[i].BaryPosKm[k];
+                        times[i] = comparison.Epochs[i].SecondsFromEpoch;
+                    }
+
+                    seriesList.Add(new ComparisonSeries { Name = GravityStandNasaComparison.BaryNames[k], Color = colors[k], ValuesKm = vals });
+                }
+
+                for (int i = 0; i < count; i++)
+                {
+                    GravityStandNasaComparisonEpoch e = comparison.Epochs[i];
+                    var item = new ListViewItem(e.UtcDate);
+                    item.SubItems.Add(e.Years.ToString("F2", CultureInfo.InvariantCulture));
+                    for (int k = 0; k < 5; k++) item.SubItems.Add(Cell(e.BaryPosKm[k]));
+                    item.Tag = e.SecondsFromEpoch;
+                    comparisonList.Items.Add(item);
+                }
+            }
+            else if (bodyIdx >= 0 && bodyIdx < dataset.Count)
+            {
+                SolarBodyRecord rec = dataset.bodies[bodyIdx];
+                comparisonList.Columns.Add("Дата", 88);
+                comparisonList.Columns.Add("лет", 52);
+                comparisonList.Columns.Add("Δr, км", 96);
+                comparisonList.Columns.Add("Δv, м/с", 96);
+                comparisonList.Columns.Add("Δr/r", 78);
+                var vals = new double[count];
+                for (int i = 0; i < count; i++)
+                {
+                    GravityStandNasaComparisonEpoch e = comparison.Epochs[i];
+                    times[i] = e.SecondsFromEpoch;
+                    vals[i] = e.BodyPosKm[bodyIdx];
+                    nasaReference.GetHeliocentric(e.EpochIndex, bodyIdx, out Vector3d refP, out _);
+                    double refRadius = refP.Magnitude;
+                    double rel = refRadius > 0d ? e.BodyPosKm[bodyIdx] * 1000d / refRadius : 0d;
+                    var item = new ListViewItem(e.UtcDate);
+                    item.SubItems.Add(e.Years.ToString("F2", CultureInfo.InvariantCulture));
+                    item.SubItems.Add(Cell(e.BodyPosKm[bodyIdx]));
+                    item.SubItems.Add(Cell(e.BodyVelMps[bodyIdx]));
+                    item.SubItems.Add(rel.ToString("E2", CultureInfo.InvariantCulture));
+                    item.Tag = e.SecondsFromEpoch;
+                    comparisonList.Items.Add(item);
+                }
+
+                seriesList.Add(new ComparisonSeries
+                {
+                    Name = rec.name + " · Δr, км",
+                    Color = Color.FromArgb(0, 114, 189),
+                    ValuesKm = vals
+                });
+            }
+
+            comparisonList.EndUpdate();
+            comparisonPlot.SetData(Math.Max(1d, spanSeconds), currentSeconds, times, seriesList);
+            GravityStandNasaComparisonEpoch near = FindNearestComparisonEpoch();
+            comparisonSummary.Text = BuildComparisonSummaryText(near);
+            comparisonNearestEpoch = near != null ? near.EpochIndex : -1;
+        }
+
+        private void UpdateComparisonCursor()
+        {
+            if (comparison == null || comparison.Epochs.Count == 0 || comparisonPlot == null) return;
+            comparisonPlot.SetCurrent(currentSeconds);
+            GravityStandNasaComparisonEpoch near = FindNearestComparisonEpoch();
+            if (near != null)
+            {
+                comparisonSummary.Text = BuildComparisonSummaryText(near);
+                if (near.EpochIndex != comparisonNearestEpoch)
+                {
+                    comparisonNearestEpoch = near.EpochIndex;
+                    for (int i = 0; i < comparisonList.Items.Count; i++)
+                    {
+                        if (comparisonList.Items[i].Tag is double t && Math.Abs(t - near.SecondsFromEpoch) < 1e-6d)
+                        {
+                            comparisonList.SelectedIndices.Clear();
+                            comparisonList.SelectedIndices.Add(i);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        private void ExportComparisonCsv()
+        {
+            if (comparison == null || comparison.Epochs.Count == 0)
+            {
+                MessageBox.Show(this, "Нет данных сравнения (загрузите эфемериды в диапазоне 1976–2056).", "CSV", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            int sel = Math.Max(0, Math.Min(comparisonCombo.Items.Count - 1, comparisonObjectIndex));
+            bool bary = sel <= 0;
+            string defaultName = bary ? "nasa_comparison_barycentres.csv" : ("nasa_comparison_" + dataset.bodies[Math.Max(0, sel - 1)].name.Replace(' ', '_').Replace('|', '_') + ".csv");
+            string path;
+            using (var dlg = new SaveFileDialog
+            {
+                Filter = "CSV (*.csv)|*.csv",
+                FileName = defaultName,
+                InitialDirectory = DataPaths.LogDirectory,
+                Title = "Сохранить сравнение с NASA"
+            })
+            {
+                try { Directory.CreateDirectory(DataPaths.LogDirectory); } catch { }
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                path = dlg.FileName;
+            }
+
+            try
+            {
+                var sb = new StringBuilder();
+                sb.AppendLine("# Gravity Stand: сравнение модели с NASA/JPL Horizons DE441");
+                sb.AppendLine("# Эпоха: " + dataset.epochUtc + "; эфемериды: " + (loaded != null ? loaded.Directory : ""));
+                sb.AppendLine("# Создано: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
+                if (bary)
+                {
+                    sb.AppendLine("utc,years_after_epoch,earth_bary_km,jupiter_bary_km,saturn_bary_km,uranus_bary_km,neptune_bary_km,earth_bary_mps,jupiter_bary_mps,saturn_bary_mps,uranus_bary_mps,neptune_bary_mps");
+                    foreach (GravityStandNasaComparisonEpoch e in comparison.Epochs)
+                    {
+                        sb.AppendLine(string.Join(",", new[]
+                        {
+                            e.UtcDate, e.Years.ToString("R", CultureInfo.InvariantCulture),
+                            e.BaryPosKm[0].ToString("R", CultureInfo.InvariantCulture), e.BaryPosKm[1].ToString("R", CultureInfo.InvariantCulture),
+                            e.BaryPosKm[2].ToString("R", CultureInfo.InvariantCulture), e.BaryPosKm[3].ToString("R", CultureInfo.InvariantCulture),
+                            e.BaryPosKm[4].ToString("R", CultureInfo.InvariantCulture),
+                            e.BaryVelMps[0].ToString("R", CultureInfo.InvariantCulture), e.BaryVelMps[1].ToString("R", CultureInfo.InvariantCulture),
+                            e.BaryVelMps[2].ToString("R", CultureInfo.InvariantCulture), e.BaryVelMps[3].ToString("R", CultureInfo.InvariantCulture),
+                            e.BaryVelMps[4].ToString("R", CultureInfo.InvariantCulture)
+                        }));
+                    }
+                }
+                else
+                {
+                    int idx = Math.Max(0, sel - 1);
+                    sb.AppendLine("utc,years_after_epoch,pos_error_km,vel_error_mps");
+                    foreach (GravityStandNasaComparisonEpoch e in comparison.Epochs)
+                    {
+                        sb.AppendLine(e.UtcDate + "," + e.Years.ToString("R", CultureInfo.InvariantCulture) + ","
+                            + e.BodyPosKm[idx].ToString("R", CultureInfo.InvariantCulture) + ","
+                            + e.BodyVelMps[idx].ToString("R", CultureInfo.InvariantCulture));
+                    }
+                }
+
+                File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+                AddLog("CSV сравнения с NASA сохранён: " + path);
+                MessageBox.Show(this, "Сохранено:\n" + path, "CSV", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                AddLog("Не удалось сохранить CSV: " + ex.Message);
+                MessageBox.Show(this, ex.Message, "Ошибка CSV", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private static string FmtKm(double km)
+        {
+            if (double.IsNaN(km)) return "—";
+            if (Math.Abs(km) < 10d) return km.ToString("F2", CultureInfo.InvariantCulture) + " км";
+            return km.ToString("F1", CultureInfo.InvariantCulture) + " км";
+        }
+
+        // ------------------------------------------------------------ time controls
+
+        private void JumpTo(double t, string reason)
+        {
+            if (system == null) return;
+            if (playing) { playing = false; UpdatePlayButton(); }
+            ApplyTime(Math.Max(0d, Math.Min(spanSeconds, t)), true);
+            AddLog("Время: " + clock.FormatUtc(currentSeconds) + " UTC (" + reason + "), T+ " + GravityStandClock.FormatElapsed(currentSeconds));
+        }
+
+        private void OnJumpClicked()
+        {
+            if (system == null) { AddLog("Эфемериды ещё не загружены."); return; }
+            string text = jumpDateBox.Text;
+            if (!GravityStandTime.TryParseUtc(text, out double utcJd))
+            {
+                AddLog("Не удалось разобрать дату перехода «" + text + "». Пример: 25.08.1989 04:00");
+                return;
+            }
+
+            double t = clock.UtcJdToSeconds(utcJd);
+            if (t < -0.5d || t > spanSeconds + 0.5d)
+            {
+                AddLog("Дата " + clock.FormatUtc(t) + " вне загруженного интервала [" + clock.FormatUtc(0d) + "; " + clock.FormatUtc(spanSeconds) + "].");
+                return;
+            }
+
+            JumpTo(t, "ввод даты");
+        }
+
+        private void OnPlayClicked()
+        {
+            if (system == null) { AddLog("Сначала загрузите или сгенерируйте эфемериды."); return; }
+            if (!playing && currentSeconds >= spanSeconds - 1d)
+            {
+                currentSeconds = 0d;
+                ApplyTime(0d, true);
+            }
+
+            playing = !playing;
+            lastPlayTick = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+            UpdatePlayButton();
+            AddLog(playing ? "Пуск: " + speedDaysPerSec.ToString("0.#", CultureInfo.InvariantCulture) + " д/с" : "Пауза");
+        }
+
+        private void UpdatePlayButton()
+        {
+            if (playButton != null) playButton.Text = playing ? "❚❚ Пауза" : "▶ Пуск";
+        }
+
+        private void ApplyTime(double t, bool immediate)
+        {
+            if (system == null) return;
+            currentSeconds = Math.Max(0d, Math.Min(spanSeconds, t));
+            sliderUpdating = true;
+            if (spanSeconds > 0d) timeTrack.Value = Math.Max(0, Math.Min(10000, (int)Math.Round(currentSeconds / spanSeconds * 10000d)));
+            sliderUpdating = false;
+            string utc = clock.FormatUtc(currentSeconds);
+            currentDateLabel.Text = utc;
+            currentSubLabel.Text = "UTC · T+ " + GravityStandClock.FormatElapsed(currentSeconds)
+                + " · TDB " + currentSeconds.ToString("N0", CultureInfo.InvariantCulture) + " с · "
+                + (currentSeconds / (365d * 86400d)).ToString("F3", CultureInfo.InvariantCulture) + " лет";
+            map.SetTime(currentSeconds);
+            UpdateComparisonCursor();
+            UpdateSelectedDetails();
+            double now = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+            if (immediate || now - lastListUpdate > 0.2d)
+            {
+                lastListUpdate = now;
+                UpdateBodyListLive();
+            }
+        }
+
+        // ------------------------------------------------------------ selection & data
+
+        private OrbitingBody FindBody(string name)
+        {
+            if (system == null) return null;
+            foreach (OrbitingBody b in system.AllBodies)
+            {
+                if (b.Name == name) return b;
+            }
+
+            return null;
+        }
+
+        private void SelectBody(int index, bool fromList)
+        {
+            if (dataset == null || index < 0 || index >= dataset.Count) return;
+            selectedIndex = index;
+            map.SetSelected(index);
+            if (!fromList && index < bodiesList.Items.Count)
+            {
+                listSelecting = true;
+                bodiesList.SelectedIndices.Clear();
+                bodiesList.SelectedIndices.Add(index);
+                bodiesList.Items[index].Focused = true;
+                bodiesList.EnsureVisible(index);
+                listSelecting = false;
+            }
+
+            UpdateSelectedDetails();
+        }
+
+        private void UpdateSelectedDetails()
+        {
+            if (dataset == null || system == null || loaded == null) return;
+            int i = selectedIndex;
+            if (i < 0 || i >= dataset.Count) return;
+            SolarBodyRecord rec = dataset.bodies[i];
+            OrbitingBody body = FindBody(rec.name);
+            if (body == null) return;
+            BodyBlueprint bp = loaded.Build.Blueprint.Bodies[i];
+            string parentName = rec.parentIndex >= 0 ? dataset.bodies[rec.parentIndex].name : "—";
+            try
+            {
+                system.EvaluateBodyState(body, currentSeconds, out Vector3d pos, out Vector3d vel);
+                double rM = pos.Magnitude;
+                double rAu = rM / AuMeters;
+                double vKm = vel.Magnitude / 1000d;
+                double lon = Math.Atan2(pos.Y, pos.X) * 180d / Math.PI;
+                if (lon < 0d) lon += 360d;
+                double lat = rM > 0d ? Math.Asin(Math.Max(-1d, Math.Min(1d, pos.Z / rM))) * 180d / Math.PI : 0d;
+
+                double distEarthAu = double.NaN;
+                int earthIdx = dataset.FindIndex("Earth");
+                if (earthIdx >= 0 && earthIdx != i)
+                {
+                    OrbitingBody earth = FindBody("Earth");
+                    if (earth != null)
+                    {
+                        system.EvaluateBodyState(earth, currentSeconds, out Vector3d ep, out _);
+                        distEarthAu = (pos - ep).Magnitude / AuMeters;
+                    }
+                }
+
+                var sb = new StringBuilder();
+                sb.AppendLine("ТЕКУЩАЯ ЭПОХА: " + clock.FormatUtc(currentSeconds) + " UTC");
+                sb.AppendLine("T+ " + GravityStandClock.FormatElapsed(currentSeconds) + "   TDB " + currentSeconds.ToString("N0", CultureInfo.InvariantCulture) + " с");
+                sb.AppendLine();
+                sb.AppendLine("ТЕЛО №" + rec.rank + " · " + rec.name);
+                sb.AppendLine("Тип: " + MapPanel.KindLabel(rec.kind) + " (" + rec.kind + "), родитель: " + parentName);
+                sb.AppendLine("Радиус: " + rec.radiusKm.ToString("N2", CultureInfo.InvariantCulture) + " км");
+                sb.AppendLine("GM: " + rec.gmKm3S2.ToString("G8", CultureInfo.InvariantCulture) + " км³/с²");
+                sb.AppendLine("Масса: " + (rec.gmM3S2 / 6.67430e-11).ToString("E6", CultureInfo.InvariantCulture) + " кг");
+                sb.AppendLine("GM источник: " + rec.gmSource);
+                sb.AppendLine("Горизонты ID: " + rec.horizonsId + (string.IsNullOrEmpty(rec.wikiType) ? "" : " · " + rec.wikiType));
+                sb.AppendLine();
+                if (rec.parentIndex >= 0)
+                {
+                    double aAu = bp.SemiMajorAxis / AuMeters;
+                    double pDays = loaded.Build.OrbitalPeriodSeconds[i] / 86400d;
+                    string pText = pDays < 0.01d ? (pDays * 86400d).ToString("F1", CultureInfo.InvariantCulture) + " с"
+                        : pDays < 1d ? (pDays * 24d).ToString("F2", CultureInfo.InvariantCulture) + " ч"
+                        : pDays < 1000d ? pDays.ToString("F2", CultureInfo.InvariantCulture) + " д"
+                        : (pDays / 365.25d).ToString("F2", CultureInfo.InvariantCulture) + " лет";
+                    sb.AppendLine("Кеплерова рельса (на эпоху 1976-08-20):");
+                    sb.AppendLine("  a = " + aAu.ToString("G7", CultureInfo.InvariantCulture) + " а.е. (" + bp.SemiMajorAxis.ToString("N0", CultureInfo.InvariantCulture) + " м)");
+                    sb.AppendLine("  e = " + bp.Eccentricity.ToString("F6", CultureInfo.InvariantCulture) + " · i = " + bp.InclinationDegrees.ToString("F3", CultureInfo.InvariantCulture) + "°");
+                    sb.AppendLine("  Ω = " + bp.LongitudeOfAscendingNodeDegrees.ToString("F3", CultureInfo.InvariantCulture) + "° · ω = "
+                        + bp.ArgumentOfPeriapsisDegrees.ToString("F3", CultureInfo.InvariantCulture) + "° · M0 = "
+                        + bp.MeanAnomalyAtEpochDegrees.ToString("F3", CultureInfo.InvariantCulture) + "°");
+                    sb.AppendLine("  период = " + pText);
+                    sb.AppendLine();
+                }
+
+                sb.AppendLine("ТЕКУЩЕЕ СОСТОЯНИЕ (гелиоцентрически, эклиптика J2000):");
+                sb.AppendLine("  r = " + rAu.ToString("F6", CultureInfo.InvariantCulture) + " а.е. = " + (rM / 1000d).ToString("N0", CultureInfo.InvariantCulture) + " км");
+                sb.AppendLine("  v = " + vKm.ToString("F4", CultureInfo.InvariantCulture) + " км/с");
+                sb.AppendLine("  x = " + (pos.X / AuMeters).ToString("F7", CultureInfo.InvariantCulture) + " а.е.");
+                sb.AppendLine("  y = " + (pos.Y / AuMeters).ToString("F7", CultureInfo.InvariantCulture) + " а.е.");
+                sb.AppendLine("  z = " + (pos.Z / AuMeters).ToString("F7", CultureInfo.InvariantCulture) + " а.е.");
+                sb.AppendLine("  vx = " + (vel.X / 1000d).ToString("F4", CultureInfo.InvariantCulture) + " км/с");
+                sb.AppendLine("  vy = " + (vel.Y / 1000d).ToString("F4", CultureInfo.InvariantCulture) + " км/с");
+                sb.AppendLine("  vz = " + (vel.Z / 1000d).ToString("F4", CultureInfo.InvariantCulture) + " км/с");
+                sb.AppendLine("  эклиптическая долгота λ = " + lon.ToString("F4", CultureInfo.InvariantCulture) + "° · широта β = " + lat.ToString("F4", CultureInfo.InvariantCulture) + "°");
+                if (!double.IsNaN(distEarthAu))
+                {
+                    sb.AppendLine("  расстояние от Земли = " + distEarthAu.ToString("F5", CultureInfo.InvariantCulture) + " а.е. = "
+                        + (distEarthAu * AuMeters / 1000d).ToString("N0", CultureInfo.InvariantCulture) + " км");
+                }
+
+                detailsBox.Text = sb.ToString();
+            }
+            catch (Exception ex)
+            {
+                detailsBox.Text = "Ошибка вычисления состояния: " + ex.Message;
+            }
+        }
+
+        private void UpdateBodyListLive()
+        {
+            if (dataset == null || system == null) return;
+            int earthIdx = dataset.FindIndex("Earth");
+            Vector3d earthPos = Vector3d.Zero;
+            if (earthIdx >= 0)
+            {
+                OrbitingBody earth = FindBody("Earth");
+                if (earth != null) earth.EvaluateWorldState(currentSeconds, out earthPos, out _);
+            }
+
+            bodiesList.BeginUpdate();
+            for (int i = 0; i < dataset.Count && i < bodiesList.Items.Count; i++)
+            {
+                SolarBodyRecord rec = dataset.bodies[i];
+                OrbitingBody body = FindBody(rec.name);
+                if (body == null) continue;
+                try
+                {
+                    body.EvaluateWorldState(currentSeconds, out Vector3d pos, out Vector3d vel);
+                    double rAu = pos.Magnitude / AuMeters;
+                    ListViewItem item = bodiesList.Items[i];
+                    if (rec.rank == 1) item.SubItems[4].Text = "0";
+                    else item.SubItems[4].Text = rAu < 0.0001d ? (pos.Magnitude / 1000d).ToString("N0", CultureInfo.InvariantCulture) + " км" : rAu.ToString("F3", CultureInfo.InvariantCulture);
+                    item.SubItems[5].Text = (vel.Magnitude / 1000d).ToString("F2", CultureInfo.InvariantCulture);
+                }
+                catch { }
+            }
+
+            bodiesList.EndUpdate();
+        }
+
+        // ------------------------------------------------------------ logs
+
+        private void AddLog(string message)
+        {
+            string line = "[" + DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + "] " + message;
+            logLines.Add(line);
+            if (logLines.Count > 5000) logLines.RemoveAt(0);
+            if (logBox != null && !logBox.IsDisposed)
+            {
+                if (logBox.TextLength > 400000)
+                {
+                    logBox.Clear();
+                    for (int i = Math.Max(0, logLines.Count - 1000); i < logLines.Count; i++) logBox.AppendText(logLines[i] + "\r\n");
+                }
+                else
+                {
+                    logBox.AppendText(line + "\r\n");
+                }
+
+                logBox.SelectionStart = logBox.TextLength;
+                logBox.ScrollToCaret();
+            }
+        }
+
+        private void SaveLogToFile()
+        {
+            try
+            {
+                Directory.CreateDirectory(DataPaths.LogDirectory);
+                string file = Path.Combine(DataPaths.LogDirectory, "gravity_stand_" + DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture) + ".log");
+                var sb = new StringBuilder();
+                sb.AppendLine("# Gravity Stand log " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
+                sb.AppendLine("# Dataset: " + (dataset != null ? dataset.title + " | " + dataset.source : "none"));
+                sb.AppendLine("# Ephemeris: " + (loaded != null ? loaded.Directory : "none"));
+                sb.AppendLine();
+                foreach (string l in logLines) sb.AppendLine(l);
+                File.WriteAllText(file, sb.ToString(), new UTF8Encoding(false));
+                AddLog("Лог сохранён: " + file);
+                MessageBox.Show(this, "Лог сохранён:\n" + file, "Журнал", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                AddLog("Не удалось сохранить лог: " + ex.Message);
+            }
+        }
+
+        // ------------------------------------------------------------ smoke mode
+
+        public async void RunSmoke(string imagePath)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(smokeEnd))
+                {
+                    endDateBox.Text = smokeEnd;
+                    OnGenerateClicked();
+                }
+
+                Task completed = await Task.WhenAny(ProductReadyTask, Task.Delay(30000));
+                await Task.Yield();
+                if (ProductReadyTask.IsCompleted && !string.IsNullOrEmpty(smokeJump) && clock != null && system != null
+                    && GravityStandTime.TryParseUtc(smokeJump, out double utcJd))
+                {
+                    double t = clock.UtcJdToSeconds(utcJd);
+                    if (t >= 0d && t <= spanSeconds)
+                    {
+                        JumpTo(t, "smoke jump");
+                    }
+                }
+
+                if (ProductReadyTask.IsCompleted && !string.IsNullOrEmpty(smokeBody) && dataset != null)
+                {
+                    int idx = dataset.FindIndex(smokeBody);
+                    if (idx >= 0)
+                    {
+                        SelectBody(idx, false);
+                        if (smokeFit == "body") map.CenterOnBody(idx, true);
+                    }
+                }
+                else if (ProductReadyTask.IsCompleted && smokeFit == "all")
+                {
+                    map.FitAll();
+                }
+                else if (ProductReadyTask.IsCompleted && smokeFit == "inner")
+                {
+                    map.SetView(0d, 0d, 6.5d);
+                }
+
+                if (ProductReadyTask.IsCompleted && !string.IsNullOrEmpty(smokeCompare) && dataset != null && comparisonCombo != null)
+                {
+                    if (smokeCompare == "bary" || smokeCompare == "barycentres" || smokeCompare == "barycenters")
+                    {
+                        comparisonCombo.SelectedIndex = 0;
+                    }
+                    else
+                    {
+                        int ci = dataset.FindIndex(smokeCompare);
+                        if (ci >= 0 && ci + 1 < comparisonCombo.Items.Count) comparisonCombo.SelectedIndex = ci + 1;
+                    }
+                }
+
+                if (ProductReadyTask.IsCompleted && !string.IsNullOrEmpty(smokeTab) && mainTabs != null)
+                {
+                    for (int ti = 0; ti < mainTabs.TabPages.Count; ti++)
+                    {
+                        if (mainTabs.TabPages[ti].Text.IndexOf(smokeTab, StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            mainTabs.SelectedIndex = ti;
+                            break;
+                        }
+                    }
+                }
+
+                string text = "ready=" + ProductReadyTask.IsCompleted + " loaded=" + (loaded != null) + " bodies=" + (dataset != null ? dataset.Count : 0)
+                    + " span=" + spanSeconds.ToString("F0", CultureInfo.InvariantCulture) + "\r\n"
+                    + "verify=" + (verification != null ? verification.worstBaryKm.ToString("F2", CultureInfo.InvariantCulture) : "null") + "\r\n"
+                    + "jobRunning=" + jobRunning + " workerDone=" + workerDone + " workerError=" + workerError + " smEnd=" + smokeEnd + "\r\n"
+                    + "progress=" + progressLabel.Text + "\r\n"
+                    + "comparisonSummary=" + (comparisonSummary != null ? comparisonSummary.Text : "") + "\r\n"
+                    + "comparisonEpochs=" + (comparison != null ? comparison.Epochs.Count.ToString(CultureInfo.InvariantCulture) : "null") + "\r\n"
+                    + "current=" + clock.FormatUtc(currentSeconds) + "\r\n"
+                    + "selected=" + (dataset != null && selectedIndex < dataset.Count ? dataset.bodies[selectedIndex].name : "null") + "\r\n"
+                    + "details:\r\n" + detailsBox.Text + "\r\n";
+                if (smokeImagePath != null)
+                {
+                    await Task.Delay(500);
+                    using (var bmp = new Bitmap(Width, Height))
+                    {
+                        DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height));
+                        bmp.Save(smokeImagePath, System.Drawing.Imaging.ImageFormat.Png);
+                    }
+                }
+
+                try
+                {
+                    File.WriteAllText(imagePath + ".txt", text + "\r\nLOG:\r\n" + string.Join("\r\n", logLines));
+                }
+                catch { }
+            }
+            catch (Exception ex)
+            {
+                try { File.WriteAllText(imagePath + ".txt", "SMOKE ERROR: " + ex); } catch { }
+            }
+            finally
+            {
+                Close();
+            }
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            if (smokeImagePath != null)
+            {
+                RunSmoke(smokeImagePath);
+            }
+        }
+    }
+}

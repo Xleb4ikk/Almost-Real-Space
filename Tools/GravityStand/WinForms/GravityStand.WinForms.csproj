@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants>$(DefineConstants);UNITY_5_3_OR_NEWER</DefineConstants>
+    <GalilegoScripts>$(MSBuildThisFileDirectory)..\..\..\Assets\_Project\Scripts\</GalilegoScripts>
+    <RootNamespace>GravityStand.Win</RootNamespace>
+    <AssemblyName>GravityStand</AssemblyName>
+    <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="DataPaths.cs" />
+    <Compile Include="MapPanel.cs" />
+    <Compile Include="ComparisonPlot.cs" />
+    <Compile Include="MainForm.cs" />
+    <Compile Include="..\probe\Stubs.cs" Link="Stubs.cs" />
+    <Compile Include="..\..\P1bTests\UnityStubs.cs" Link="UnityStubs.cs" />
+
+    <Compile Include="$(GalilegoScripts)Core\**\*.cs" LinkBase="Game\Core" />
+    <Compile Include="$(GalilegoScripts)Trajectory\Prediction\KeplerMath.cs" Link="Game\KeplerMath.cs" />
+    <Compile Include="$(GalilegoScripts)Universe\OrbitingBody.cs" Link="Game\OrbitingBody.cs" />
+    <Compile Include="$(GalilegoScripts)Universe\StarSystem.cs" Link="Game\StarSystem.cs" />
+    <Compile Include="$(GalilegoScripts)Universe\SystemBlueprint.cs" Link="Game\SystemBlueprint.cs" />
+    <Compile Include="$(GalilegoScripts)Ephemeris\BakedEphemeris.cs" Link="Game\BakedEphemeris.cs" />
+    <Compile Include="$(GalilegoScripts)Ephemeris\EphemerisBaker.cs" Link="Game\EphemerisBaker.cs" />
+    <Compile Include="$(GalilegoScripts)Ephemeris\EphemerisRangeException.cs" Link="Game\EphemerisRangeException.cs" />
+    <Compile Include="$(GalilegoScripts)Ephemeris\Rkn1210Coefficients.cs" Link="Game\Rkn1210Coefficients.cs" />
+    <Compile Include="$(GalilegoScripts)Ephemeris\Rkn1210Stepper.cs" Link="Game\Rkn1210Stepper.cs" />
+    <Compile Include="$(GalilegoScripts)GravityStand\GravityStandTime.cs" Link="Game\GravityStandTime.cs" />
+    <Compile Include="$(GalilegoScripts)GravityStand\SolarSystem100Dataset.cs" Link="Game\SolarSystem100Dataset.cs" />
+    <Compile Include="$(GalilegoScripts)GravityStand\SolarSystem100Builder.cs" Link="Game\SolarSystem100Builder.cs" />
+    <Compile Include="$(GalilegoScripts)GravityStand\GravityStandEphemerisPlan.cs" Link="Game\GravityStandEphemerisPlan.cs" />
+    <Compile Include="$(GalilegoScripts)GravityStand\GravityStandEphemerisService.cs" Link="Game\GravityStandEphemerisService.cs" />
+    <Compile Include="$(GalilegoScripts)GravityStand\GravityStandNasaReference.cs" Link="Game\GravityStandNasaReference.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\..\Assets\StreamingAssets\GravityStand\solar100_1976.json" Link="StreamingAssets\GravityStand\solar100_1976.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\Assets\StreamingAssets\GravityStand\nasa_reference.bin" Link="StreamingAssets\GravityStand\nasa_reference.bin" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\Assets\StreamingAssets\GravityStand\nasa_reference_meta.json" Link="StreamingAssets\GravityStand\nasa_reference_meta.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\Assets\StreamingAssets\GravityStand\Ephemerides\1976-08-20_1990-01-01_000000\*" Link="StreamingAssets\GravityStand\Ephemerides\1976-08-20_1990-01-01_000000\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
