@@ -4,6 +4,13 @@ using Galilego.Core;
 
 namespace Galilego.Universe
 {
+    /// <summary>Validation profile for <see cref="StarSystem"/>: strict game rules or the Gravity Stand's real Solar System.</summary>
+    public enum StarSystemValidationMode
+    {
+        Game = 0,
+        RealSolarSystemStand = 1
+    }
+
     /// <summary>
     /// Physics core of the star system: the body tree (star → planets → moons)
     /// plus ship integration. Deliberately without camera, IMGUI telemetry and
@@ -53,7 +60,19 @@ namespace Galilego.Universe
         public long CacheMisses;
 
         public StarSystem(OrbitingBody rootBody)
+            : this(rootBody, StarSystemValidationMode.Game)
         {
+        }
+
+        /// <summary>
+        /// Stand-mode constructor: the real Solar System has real moons beyond the
+        /// game's 0.3 R_H design margin (Nereid) and rails beyond the 1e13 m fp budget
+        /// (Sedna); the Gravity Stand explicitly opts out of those two content checks.
+        /// Names/radii still fail loudly. The default Game path is unchanged.
+        /// </summary>
+        public StarSystem(OrbitingBody rootBody, StarSystemValidationMode validationMode)
+        {
+            this.validationMode = validationMode;
             root = rootBody ?? throw new ArgumentNullException(nameof(rootBody));
             FlattenTree(root);
 
@@ -78,14 +97,41 @@ namespace Galilego.Universe
             }
 
             ValidateNamesUnique();
-            ValidateHillStability();
             ValidateRadii();
-            ValidateScale();
+            if (validationMode == StarSystemValidationMode.RealSolarSystemStand)
+            {
+                ValidateFiniteStand();
+            }
+            else
+            {
+                ValidateHillStability();
+                ValidateScale();
+            }
             minimumBodyRadius = ComputeMinimumBodyRadius();
 
             foreach (OrbitingBody body in allBodies)
             {
                 body.UpdateInfluenceRadii();
+            }
+        }
+
+        private readonly StarSystemValidationMode validationMode;
+
+        private void ValidateFiniteStand()
+        {
+            foreach (OrbitingBody body in allBodies)
+            {
+                if (body.Parent == null)
+                {
+                    continue;
+                }
+
+                if (!double.IsFinite(body.SemiMajorAxis) || !double.IsFinite(body.Eccentricity)
+                    || !(body.SemiMajorAxis > 0d) || !(body.Eccentricity >= 0d) || !(body.Eccentricity < 1d))
+                {
+                    throw new InvalidOperationException(
+                        "Тело \"" + body.Name + "\": некорректная кеплерова рельса (a=" + body.SemiMajorAxis + ", e=" + body.Eccentricity + ").");
+                }
             }
         }
 
@@ -336,9 +382,16 @@ namespace Galilego.Universe
             }
 
             ValidateNamesUnique();
-            ValidateHillStability();
             ValidateRadii();
-            ValidateScale();
+            if (validationMode == StarSystemValidationMode.RealSolarSystemStand)
+            {
+                ValidateFiniteStand();
+            }
+            else
+            {
+                ValidateHillStability();
+                ValidateScale();
+            }
             minimumBodyRadius = ComputeMinimumBodyRadius();
 
             foreach (OrbitingBody body in allBodies)

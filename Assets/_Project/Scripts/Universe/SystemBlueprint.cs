@@ -80,6 +80,11 @@ namespace Galilego.Universe
 
         public StarSystem Build()
         {
+            return Build(StarSystemValidationMode.Game);
+        }
+
+        public StarSystem Build(StarSystemValidationMode validationMode)
+        {
             if (Bodies == null || Bodies.Count == 0)
             {
                 throw new InvalidOperationException("Чертёж системы пуст: добавьте хотя бы звезду.");
@@ -173,7 +178,7 @@ namespace Galilego.Universe
                 }
             }
 
-            return new StarSystem(created[rootIndex]);
+            return new StarSystem(created[rootIndex], validationMode);
         }
     }
 }
