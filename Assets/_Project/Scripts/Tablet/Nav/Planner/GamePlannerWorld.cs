@@ -9,7 +9,9 @@ namespace Galilego.Tablet
 {
     /// <summary>
     /// Мир планировщика поверх StarSystem игры. Индекс тела = позиция в StarSystem.AllBodies — тот же, что у
-    /// NavState.BodyNames и Maneuver.FrameBody. Все обращения к эфемеридам идут из главного потока.
+    /// NavState.BodyNames и Maneuver.FrameBody. TryBodyState потокобезопасен для фонового поиска маршрутов
+    /// (OrbitingBody.EvaluateWorldState → BakedEphemeris.TryEvaluate под lock); ShipBody/TryShipState и
+    /// настройки читаются только в главном потоке.
     /// </summary>
     public sealed class GamePlannerWorld : IPlannerWorld, IBodyStateSource, IPlannerShipState
     {

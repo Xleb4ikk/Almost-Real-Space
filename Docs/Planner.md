@@ -366,3 +366,65 @@ already fixed:
 
 Only the planner hunks from those files were taken; the trail semantics and the
 no-reset-on-`ИСК` behaviour stay as they are.
+
+## Audit fixes 3 (2026-12-17, gravity-assist-mga skill)
+
+An audit against the skill (`gravity-assist-mga`, Gates 0–7) and a headless run
+on the real game bodies/ephemerides (`Sol, Terra, Артемида, Aeolus, Metus`)
+found one model defect and several search/export gaps; all are fixed here:
+
+* **SOI validity gate for patched-conic legs.** `RouteSpec.StopSoiRadius` now
+  carries the SOI of every stop (start, vias, target; `TryBuildSpec` fills it).
+  `RouteSearch.LegClearsSoi` rejects a leg if either endpoint cannot leave its
+  SOI: when `v∞·dt` is small versus the SOI (suspicious leg) the ship's arc and
+  the body are propagated by two-body Kepler to mid-leg and the arc midpoint must
+  lie outside both SOIs. This removes the fictitious "ε-return" to the home
+  planet (Terra→Terra in 84 days with `v∞≈10 m/s`, whose heliocentric arc stayed
+  within 3 241 km of Terra while the SOI is 129 584 km and carried a fake
+  5 520 m/s periapsis burn), which used to rank as the best feasible route and
+  failed n-body correction. A genuine home-planet return (leaves the SOI,
+  e.g. Terra→Terra in 260.6 d with `v∞≈5.3 km/s`) still passes.
+* **Feasible-first ranking and selection.** `RouteSearch.Search` and
+  `MultiFlybyPlanner.FindRoutes` sort by `RouteSearch.CompareFeasibleFirst`
+  (feasible routes first, then total Δv); `PlannerController` auto-selects
+  index 0, so an infeasible «недобор» route no longer becomes the default
+  selection / first row while feasible routes exist.
+* **Time-limit-independent pruning.** The beam now always uses the same
+  departure-bucketed pruning (`nNext × T0Buckets`, 4 states per bucket); the
+  time limit only filters states (it used to change pruning, so a non-binding
+  limit could return a different, worse optimum: 8 343.4 vs 8 215.8 m/s).
+  With the same windows, a non-binding limit now returns the identical best
+  route (covered by `Tools/RouteCheck`).
+* **Residual gate inside `LambertLagrange.TrySolve`** (skill rule 8): after
+  reconstructing `v1, v2`, the solver re-propagates `v1` for `dt` with
+  `UniversalKepler` and requires `|r_prop − r2|/|r2| ≤ residualTol` (default
+  1e-9); an optional `residualTol` lets tests check rejection. To keep the
+  gate affordable in the hot search loop, `TrySolveX` now uses a safeguarded
+  Newton iteration with the analytic derivative `T'(x)` (bisection fallback)
+  instead of 50+ bisection steps; the `PlannerCheck` oracle suite still passes
+  (Lambert worst residual 1.2e-12).
+* **Stricter n-body draft gate.** `MakeDraftCo` accepts a leg only when the
+  shooting ladder reached its declared aim tolerances (`res.Ok`) or the final
+  miss is ≤ `MultiFlybyPlanner.AcceptMissM = 1e5 m` (100 km, declared; the old
+  acceptance was 1 000 km regardless of the 10 km ladder tolerance), and puts
+  the measured miss in the note. Any unrefined (patched-conic) draft is marked
+  `Preliminary = true` as well as `Refined = false`. The flyby deficit
+  tolerance is aligned with the skill: `2 m/s + 1e-4·total` (was `1e-3`).
+* **Background route search + cancellation.** `PlannerController.Search()` in
+  flyby mode snapshots the request and runs `MultiFlybyPlanner.FindRoutes` on
+  `Task.Run`, linked to `Application.exitCancellationToken`
+  (`CancellationToken` flows through `FindRoutes` → `RouteSearch.Search` →
+  `BuildLeg`/Nelder–Mead cost); `Tick()` polls the task and applies results on
+  the main thread; `Cancel()`/the UI «Отменить расчёт» cancels the search. The
+  worker only uses pure planner code and thread-safe ephemeris reads
+  (`BakedEphemeris.TryEvaluate` under its lock). A 4-via/6-order search takes
+  ~2.5–3.2 s off the main thread instead of freezing the tablet.
+* `Tools/RouteCheck` now also covers the SOI gate, the Lambert residual gate,
+  non-binding-limit invariance, feasible-first ordering and cancellation
+  (135 checks, 0 failures).
+
+Still open (v1 limits, not regressions): same-parent-only bodies (the moon
+Артемида is not reachable from planet routes and a ship around it has no
+targets), 0-rev Lambert only (no multi-rev resonant branches), and the local
+n-body corrector can still fail on high-speed powered home-planet flybys —
+such drafts are now always reported as `Refined = false` / `Preliminary`.

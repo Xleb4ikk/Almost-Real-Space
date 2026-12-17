@@ -168,7 +168,10 @@ namespace Galilego.Tablet
             if (wasBusy && !ctl.Busy && commitAfterDraft)
             {
                 // «В план» was pressed on a candidate without a draft: commit as soon as the n-body draft is ready.
-                bool commit = open && ctl.CanCommit && commitSelection == ctl.Selected;
+                // An unrefined patched-conic fallback (Refined=false) is never committed automatically — the
+                // player sees the warning and commits it explicitly, if at all.
+                bool commit = open && ctl.CanCommit && ctl.Draft != null && ctl.Draft.Refined
+                    && commitSelection == ctl.Selected;
                 commitAfterDraft = false;
                 commitSelection = -1;
                 if (commit) { CommitAction(); }

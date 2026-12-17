@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using Galilego.Core;
 
 namespace Galilego.Planning
@@ -24,6 +25,15 @@ namespace Galilego.Planning
     /// <summary>Движок маршрутов с несколькими пролётами: сборка спецификации, перебор порядков и черновик плана.</summary>
     public static class MultiFlybyPlanner
     {
+        /// <summary>
+        /// Принятый допуск промаха n-body-уточнения (м): жёсткий предел вместо прежних 1e6 м.
+        /// Стрельба всё ещё целится с допусками лестницы (1e4 м у периапсиса); если итерации
+        /// остановились чуть выше них, но промах ≤ 100 км (≪ радиуса планет игры), план
+        /// принимается с примечанием; выше — уточнение считается несошедшимся (Preliminary,
+        /// патч-коники). 100 км — объявленный гейт (<= 12 % радиуса Metus, <= 9 % Terra).
+        /// </summary>
+        public const double AcceptMissM = 1e5d;
+
         public static bool TryBuildSpec(IPlannerWorld w, RouteRequest rq, int[] bodies, double now, double shipRadius,
             out RouteSpec spec, out string why)
         {
@@ -64,11 +74,17 @@ namespace Galilego.Planning
                 MuFrom = w.Mu(from), ParkRadiusFrom = shipRadius,
                 MuVia = new double[stops], ViaMinPeriapsis = new double[stops],
                 ViaSoiRadius = new double[stops], ViaRadius = new double[stops],
+                StopSoiRadius = new double[stops],
                 MuTo = w.Mu(to), ParkRadiusTo = w.Radius(to) + rq.ArrivalAltitudeM,
                 Capture = rq.Capture, CaptureEccentricity = rq.CaptureEccentricity,
                 SearchSpanS = rq.SearchSpanS, LeadTimeS = rq.LeadTimeS,
                 MaxFlightS = rq.MaxFlightDays > 0d ? rq.MaxFlightDays * 86400d : 0d,
             };
+
+            for (int i = 0; i < stops; i++)
+            {
+                spec.StopSoiRadius[i] = w.SoiRadius(bodies[i]);
+            }
 
             for (int i = 1; i < stops - 1; i++)
             {
@@ -83,7 +99,8 @@ namespace Galilego.Planning
         }
 
         /// <summary>Поиск лучших маршрутов по набору промежуточных тел (с перебором порядков, если OptimizeOrder).</summary>
-        public static List<RouteSolution> FindRoutes(IPlannerWorld w, RouteRequest rq, double now, double shipRadius, out string why)
+        public static List<RouteSolution> FindRoutes(IPlannerWorld w, RouteRequest rq, double now, double shipRadius, out string why,
+            CancellationToken ct = default)
         {
             why = "";
             var all = new List<RouteSolution>();
@@ -109,6 +126,7 @@ namespace Galilego.Planning
             string lastWhy = "";
             foreach (int[] order in orders)
             {
+                ct.ThrowIfCancellationRequested();
                 var bodies = new int[order.Length + 2];
                 bodies[0] = rq.From;
                 Array.Copy(order, 0, bodies, 1, order.Length);
@@ -125,11 +143,13 @@ namespace Galilego.Planning
                     continue;
                 }
 
-                List<RouteSolution> found = RouteSearch.Search(spec, win, perOrder);
+                List<RouteSolution> found = RouteSearch.Search(spec, win, perOrder, ct);
                 all.AddRange(found);
             }
 
-            all.Sort((a, b) => a.Total.CompareTo(b.Total));
+            // Сначала выполнимые маршруты (внутри — по ΔV): невыполнимый «недобор» не должен
+            // занимать первую строку и автоматически выбираться для построения плана.
+            all.Sort(RouteSearch.CompareFeasibleFirst);
             var result = new List<RouteSolution>();
             foreach (RouteSolution sol in all)
             {
@@ -291,7 +311,7 @@ namespace Galilego.Planning
             // Допуск недобора поворота: у первого пролёта фактическая дуга отлёта с текущей орбиты
             // отличается от идеальной круговой парковочной (миллиметры-метры в секунду на границе rp = rpMin);
             // реальный недобор в сотни м/с по-прежнему отменяет план.
-            double deficitTol = FlybyPlanner.FlybyDeficitToleranceM + (1e-3d * win.Total);
+            double deficitTol = FlybyPlanner.FlybyDeficitToleranceM + (1e-4d * win.Total);
             for (int i = 0; i < viaCount; i++)
             {
                 RouteFlyby rf = win.Flybys[i];
@@ -455,8 +475,14 @@ namespace Galilego.Planning
 
                 corrDv[0] = res1.Dv;
                 lastMiss = res1.Miss;
-                if (res1.Miss < 1e6d)
+                if (res1.Ok || (double.IsFinite(res1.Miss) && res1.Miss <= AcceptMissM))
                 {
+                    if (!res1.Ok)
+                    {
+                        d.Note = "Первый участок: промах " + (res1.Miss / 1e3).ToString("F0")
+                            + " км (допуск лестницы не достигнут, но ≤ " + (AcceptMissM / 1e3).ToString("F0") + " км).";
+                    }
+
                     dvDep = dvDepFixed;
                     prop.TryPropagate(dep.BurnTime, p0, v0 + dvDep, tTcm0, out Vector3d wp0, out Vector3d wv0);
                     corrPos[0] = wp0; corrVel[0] = wv0;
@@ -503,16 +529,22 @@ namespace Galilego.Planning
 
                             corrDv[i + 1] = res.Dv;
                             lastMiss = res.Miss;
-                            if (res.Miss < 1e6d)
+                            if (res.Ok || (double.IsFinite(res.Miss) && res.Miss <= AcceptMissM))
                             {
+                                if (!res.Ok)
+                                {
+                                    d.Note = "Последний участок: промах " + (res.Miss / 1e3).ToString("F0")
+                                        + " км (допуск лестницы не достигнут, но ≤ " + (AcceptMissM / 1e3).ToString("F0") + " км).";
+                                }
+
                                 prop.TryPropagate(ti, postPos, postVel, tC, out Vector3d wpC, out Vector3d wvC);
                                 corrPos[i + 1] = wpC; corrVel[i + 1] = wvC;
                                 prop.TryPropagate(tC, wpC, wvC + corrDv[i + 1], tNext, out capPos, out capVel);
-                                if (!res.Ok) { d.Note = "Последний участок: промах " + res.Miss.ToString("F0") + " м (допуск не достигнут, но ≪ радиуса планеты)."; }
                             }
                             else
                             {
-                                d.Note = "n-body уточнение последнего участка не сошлось (промах " + (res.Miss / 1e3).ToString("F0") + " км).";
+                                d.Note = "n-body уточнение последнего участка не сошлось (промах "
+                                    + (double.IsFinite(res.Miss) ? (res.Miss / 1e3).ToString("F0") + " км" : "нет сходимости") + ").";
                                 ok = false;
                             }
                         }
@@ -542,17 +574,23 @@ namespace Galilego.Planning
 
                             corrDv[i + 1] = res.Dv;
                             lastMiss = res.Miss;
-                            if (res.Miss < 1e6d)
+                            if (res.Ok || (double.IsFinite(res.Miss) && res.Miss <= AcceptMissM))
                             {
+                                if (!res.Ok)
+                                {
+                                    d.Note = "Участок " + (stop + 1) + ": промах " + (res.Miss / 1e3).ToString("F0")
+                                        + " км (допуск лестницы не достигнут, но ≤ " + (AcceptMissM / 1e3).ToString("F0") + " км).";
+                                }
+
                                 prop.TryPropagate(ti, postPos, postVel, tC, out Vector3d wpC, out Vector3d wvC);
                                 corrPos[i + 1] = wpC; corrVel[i + 1] = wvC;
                                 prop.TryPropagate(tC, wpC, wvC + corrDv[i + 1], tNext, out Vector3d wpNext, out Vector3d wvNext);
                                 flyPos[i + 1] = wpNext; flyVel[i + 1] = wvNext;
-                                if (!res.Ok) { d.Note = "Участок " + (stop + 1) + ": промах " + res.Miss.ToString("F0") + " м (допуск не достигнут, но ≪ радиуса планеты)."; }
                             }
                             else
                             {
-                                d.Note = "n-body уточнение участка " + (stop + 1) + " не сошлось (промах " + (res.Miss / 1e3).ToString("F0") + " км).";
+                                d.Note = "n-body уточнение участка " + (stop + 1) + " не сошлось (промах "
+                                    + (double.IsFinite(res.Miss) ? (res.Miss / 1e3).ToString("F0") + " км" : "нет сходимости") + ").";
                                 ok = false;
                             }
                         }
@@ -560,7 +598,8 @@ namespace Galilego.Planning
                 }
                 else
                 {
-                    d.Note = "n-body уточнение участка 1 не сошлось (промах " + (res1.Miss / 1e3).ToString("F0") + " км).";
+                    d.Note = "n-body уточнение участка 1 не сошлось (промах "
+                        + (double.IsFinite(res1.Miss) ? (res1.Miss / 1e3).ToString("F0") + " км" : "нет сходимости") + ").";
                     ok = false;
                 }
 
@@ -574,6 +613,9 @@ namespace Galilego.Planning
             // 4) сборка списка импульсов (n-body или полностью патч-коники)
             if (!refined)
             {
+                // Неуточнённый (патч-кониковый) план всегда помечается Preliminary: корректор
+                // не подтвердил его в n-body, и это не должно скрываться.
+                d.Preliminary = true;
                 for (int i = 0; i < corrCount; i++) { corrDv[i] = Vector3d.Zero; }
                 dvDep = dep.Burn.DvWorld;
                 for (int i = 0; i < viaCount; i++) { flyDv[i] = dvFlyPatched[i]; }

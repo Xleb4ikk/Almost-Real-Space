@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Threading;
 using Galilego.Core;
 using Galilego.Planning;
 
@@ -315,6 +316,86 @@ internal static class Program
             }
         }
         Check(sawBothOrders, "at least one valid order evaluated");
+
+        // --- SOI validity gate: same-body legs with v∞ in metres per second must be rejected.
+        {
+            Vector3d r0 = new Vector3d(AU, 0d, 0d);
+            double vc = Math.Sqrt(MuSun / AU);
+            Vector3d vb = new Vector3d(0d, vc, 0d);
+            double soi = 9.0e8;
+            double dt = 84d * 86400d;
+            // Tiny v∞ (10 m/s): the heliocentric arc is an epicycle that stays deep inside the SOI.
+            Vector3d small = vb + new Vector3d(10d, 0d, 0d);
+            Check(!RouteSearch.LegClearsSoi(MuSun, r0, small, dt, r0, vb, soi, r0, vb, soi, 10d, 10d),
+                "SOI gate rejects same-body leg with 10 m/s v_inf");
+            // 1000 m/s: the arc actually leaves the 9e8 m SOI (and is checked geometrically).
+            Vector3d fast = vb + new Vector3d(1000d, 0d, 0d);
+            Check(RouteSearch.LegClearsSoi(MuSun, r0, fast, dt, r0, vb, soi, r0, vb, soi, 1000d, 1000d),
+                "SOI gate passes same-body leg that leaves the SOI");
+            Check(spec.StopSoiRadius != null && spec.StopSoiRadius.Length == 3
+                && spec.StopSoiRadius[0] == world.SoiRadius(1) && spec.StopSoiRadius[2] == world.SoiRadius(3)
+                && spec.StopSoiRadius[1] == world.SoiRadius(2),
+                "spec carries per-stop SOI radii (start, via, target)");
+        }
+
+        // --- Residual gate inside LambertLagrange: re-propagation must enforce residualTol.
+        {
+            Vector3d r1 = new Vector3d(AU, 0d, 0d);
+            double eps = 1e-4d;
+            double r2n = 1.524d * AU;
+            Vector3d r2h = new Vector3d(-r2n * Math.Cos(eps), r2n * Math.Sin(eps), 0d);
+            double aH = 0.5d * (AU + r2n);
+            double dtH = Math.PI * Math.Sqrt(aH * aH * aH / MuSun);
+            bool okStrict = LambertLagrange.TrySolve(MuSun, r1, r2h, dtH, new Vector3d(0d, 0d, 1d), out _, out _, 1e-20d);
+            Check(!okStrict, "Lambert residual gate rejects an impossible residualTol");
+            bool okDef = LambertLagrange.TrySolve(MuSun, r1, r2h, dtH, new Vector3d(0d, 0d, 1d), out Vector3d vv1, out _);
+            Vector3d rCheck = Vector3d.Zero;
+            bool prop = okDef && UniversalKepler.TryPropagate(MuSun, r1, vv1, dtH, out rCheck, out _);
+            double res = prop ? (rCheck - r2h).Magnitude / r2h.Magnitude : double.PositiveInfinity;
+            Check(prop && res <= 1e-9d, "Lambert residual gate accepts accurate arc: residual=" + F(res));
+        }
+
+        // --- Non-binding time limit must not change pruning or the optimum.
+        {
+            RouteRequest rqHuge = OneViaRequest(false, 100000d);
+            Check(MultiFlybyPlanner.TryBuildSpec(world, rqHuge, new[] { 1, 2, 3 }, now, shipR, out RouteSpec specHuge, out why), "build huge-limit spec");
+            Check(RouteSearch.DefaultWindows(specHuge, now, out RouteWindows winHuge), "huge-limit windows");
+            List<RouteSolution> huge = RouteSearch.Search(specHuge, winHuge, 6);
+            Check(huge.Count > 0, "huge-limit routes found");
+            if (huge.Count > 0)
+            {
+                Near(huge[0].Total, sol.Total, 1e-9, "non-binding limit keeps the same best route");
+            }
+        }
+
+        // --- Feasible-first ordering contract for the returned route list.
+        {
+            bool okOrder = two.Count > 0;
+            for (int i = 1; i < two.Count; i++)
+            {
+                if (two[i].Feasible && !two[i - 1].Feasible) { okOrder = false; break; }
+            }
+
+            Check(okOrder, "routes sorted feasible-first");
+        }
+
+        // --- Cancellation: a pre-cancelled token must abort the route search (background worker contract).
+        {
+            bool canceled = false;
+            var cts = new CancellationTokenSource();
+            cts.Cancel();
+            try
+            {
+                MultiFlybyPlanner.FindRoutes(world, rq2, now, shipR, out _, cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                canceled = true;
+            }
+
+            Check(canceled, "cancelled route search throws OperationCanceledException");
+            cts.Dispose();
+        }
 
         // Error handling.
         var rqEmpty = new RouteRequest { From = 1, To = 3, Via = new int[0] };

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using Galilego.Core;
 
@@ -22,6 +23,8 @@ namespace Galilego.Planning
         public double MuFrom, ParkRadiusFrom;
         /// <summary>Для каждой остановки: μ пролётного тела, минимальный периапсис, радиус SOI и радиус тела (у концов — 0).</summary>
         public double[] MuVia, ViaMinPeriapsis, ViaSoiRadius, ViaRadius;
+        /// <summary>Радиус сферы действия КАЖДОЙ остановки (включая старт и цель). 0/∞/null — проверка выхода из SOI не применяется.</summary>
+        public double[] StopSoiRadius;
         public double MuTo, ParkRadiusTo;
         public CaptureKind Capture = CaptureKind.Circular;
         public double CaptureEccentricity;
@@ -92,7 +95,6 @@ namespace Galilego.Planning
         private const int NStop = 56;
         private const int NFinal = 80;
         private const int BeamPerNode = 4;
-        private const int BeamPerNodeLimited = 2;
         private const int T0Buckets = 4;
 
         public static bool Evaluate(RouteSpec s, double[] times, out RouteSolution sol)
@@ -128,6 +130,13 @@ namespace Galilego.Planning
                 }
 
                 if (!(TransferScanner.ArcMinRadius(s.MuCentral, r[k], v1, r[k + 1]) >= s.MinCentralRadius)) { return false; }
+                double soiA = StopSoi(s, k), soiB = StopSoi(s, k + 1);
+                if (!LegClearsSoi(s.MuCentral, r[k], v1, dt, r[k], v[k], soiA, r[k + 1], v[k + 1], soiB,
+                    (v1 - v[k]).Magnitude, (v2 - v[k + 1]).Magnitude))
+                {
+                    return false;
+                }
+
                 legs[k] = new RouteLeg
                 {
                     T0 = times[k], T1 = times[k + 1],
@@ -173,7 +182,7 @@ namespace Galilego.Planning
             // Микроскопический недобор на границе rp = rpMin закрывается коррекцией и не должен
             // помечать маршрут «недобором» в списке (тот же допуск проверяет сборка плана).
             bool feasible = true;
-            double deficitTol = FlybyPlanner.FlybyDeficitToleranceM + (1e-3d * total);
+            double deficitTol = FlybyPlanner.FlybyDeficitToleranceM + (1e-4d * total);
             for (int i = 0; i < flybys.Length; i++)
             {
                 FlybyResult f = flybys[i].Flyby;
@@ -310,6 +319,52 @@ namespace Galilego.Planning
             return 0d;
         }
 
+        private static double StopSoi(RouteSpec s, int stop)
+        {
+            if (stop < 0 || stop >= s.Bodies.Length) { return 0d; }
+            if (s.StopSoiRadius != null && stop < s.StopSoiRadius.Length) { return s.StopSoiRadius[stop]; }
+            if (stop >= 1 && stop <= s.Bodies.Length - 2 && s.ViaSoiRadius != null && stop < s.ViaSoiRadius.Length)
+            {
+                return s.ViaSoiRadius[stop];
+            }
+
+            return 0d;
+        }
+
+        /// <summary>
+        /// Валидность патч-коники для участка: если один из концов не успевает выйти из своей сферы
+        /// действия (v∞·dt мало по сравнению с SOI — типичный случай «возврата» к тому же телу с v∞
+        /// в метры в секунду), проверяем геометрически: середина гелиоцентрической дуги должна лежать
+        /// вне SOI обоих концов. Иначе это фиктивный участок, целиком лежащий внутри SOI (ε-возврат
+        /// к родной планете), который ломает и смысл патч-коник, и n-body-коррекцию.
+        /// </summary>
+        internal static bool LegClearsSoi(double muCentral, Vector3d r0, Vector3d arcV1, double dt,
+            Vector3d rA0, Vector3d vA0, double soiA, Vector3d rB1, Vector3d vB1, double soiB,
+            double vInfDep, double vInfArr)
+        {
+            const double suspectFactor = 16d;
+            bool suspectA = soiA > 0d && double.IsFinite(soiA) && !(vInfDep * dt >= suspectFactor * soiA);
+            bool suspectB = soiB > 0d && double.IsFinite(soiB) && !(vInfArr * dt >= suspectFactor * soiB);
+            if (!suspectA && !suspectB) { return true; }
+            if (!(dt > 0d)) { return false; }
+
+            double half = 0.5d * dt;
+            if (!UniversalKepler.TryPropagate(muCentral, r0, arcV1, half, out Vector3d arcMid, out _)) { return false; }
+            if (suspectA)
+            {
+                if (!UniversalKepler.TryPropagate(muCentral, rA0, vA0, half, out Vector3d bodyMid, out _)) { return false; }
+                if ((arcMid - bodyMid).Magnitude <= soiA) { return false; }
+            }
+
+            if (suspectB)
+            {
+                if (!UniversalKepler.TryPropagate(muCentral, rB1, vB1, -half, out Vector3d bodyMid, out _)) { return false; }
+                if ((arcMid - bodyMid).Magnitude <= soiB) { return false; }
+            }
+
+            return true;
+        }
+
         private static double[] Times(RouteWindows w, int k)
         {
             var t = new double[w.N[k]];
@@ -317,9 +372,10 @@ namespace Galilego.Planning
             return t;
         }
 
-        private static LegTable BuildLeg(RouteSpec s, Vector3d[] rA, Vector3d[] vA, bool[] okA, Vector3d[] rB, Vector3d[] vB, bool[] okB, double[] tA, double[] tB)
+        private static LegTable BuildLeg(RouteSpec s, int legIndex, Vector3d[] rA, Vector3d[] vA, bool[] okA, Vector3d[] rB, Vector3d[] vB, bool[] okB, double[] tA, double[] tB, CancellationToken ct)
         {
             int na = rA.Length, nb = rB.Length;
+            double soiA = StopSoi(s, legIndex), soiB = StopSoi(s, legIndex + 1);
             var table = new LegTable
             {
                 NA = na, NB = nb,
@@ -327,6 +383,7 @@ namespace Galilego.Planning
             };
             Parallel.For(0, na, i =>
             {
+                ct.ThrowIfCancellationRequested();
                 if (!okA[i]) { return; }
                 int row = i * nb;
                 for (int j = 0; j < nb; j++)
@@ -336,6 +393,12 @@ namespace Galilego.Planning
                     if (!(dt >= s.MinLegS)) { continue; }
                     if (!LambertPrograde.TrySolve(s.MuCentral, rA[i], rB[j], dt, s.Normal, s.Prograde, out Vector3d v1, out Vector3d v2)) { continue; }
                     if (!(TransferScanner.ArcMinRadius(s.MuCentral, rA[i], v1, rB[j]) >= s.MinCentralRadius)) { continue; }
+                    if (!LegClearsSoi(s.MuCentral, rA[i], v1, dt, rA[i], vA[i], soiA, rB[j], vB[j], soiB,
+                        (v1 - vA[i]).Magnitude, (v2 - vB[j]).Magnitude))
+                    {
+                        continue;
+                    }
+
                     table.Ok[row + j] = true;
                     table.V1[row + j] = v1;
                     table.V2[row + j] = v2;
@@ -380,12 +443,12 @@ namespace Galilego.Planning
         }
 
         /// <summary>Поиск для одного фиксированного порядка тел (окна по умолчанию от now).</summary>
-        public static List<RouteSolution> Search(RouteSpec s, double now, int topK = 8)
+        public static List<RouteSolution> Search(RouteSpec s, double now, int topK = 8, CancellationToken ct = default)
         {
             var results = new List<RouteSolution>();
             int stops = s == null ? 0 : s.Bodies.Length;
             if (s == null || stops < 2 || !DefaultWindows(s, now, out RouteWindows w)) { return results; }
-            return Search(s, w, topK);
+            return Search(s, w, topK, ct);
         }
 
         private sealed class HermiteTrack : IOrbitTrack
@@ -437,6 +500,7 @@ namespace Galilego.Planning
                 MuCentral = s.MuCentral, MinCentralRadius = s.MinCentralRadius, Bodies = s.Bodies, Tracks = tracks,
                 Normal = s.Normal, Prograde = s.Prograde, MuFrom = s.MuFrom, ParkRadiusFrom = s.ParkRadiusFrom,
                 MuVia = s.MuVia, ViaMinPeriapsis = s.ViaMinPeriapsis, ViaSoiRadius = s.ViaSoiRadius, ViaRadius = s.ViaRadius,
+                StopSoiRadius = s.StopSoiRadius,
                 MuTo = s.MuTo, ParkRadiusTo = s.ParkRadiusTo, Capture = s.Capture, CaptureEccentricity = s.CaptureEccentricity,
                 MinLegS = s.MinLegS, MaxFlightS = s.MaxFlightS, SearchSpanS = s.SearchSpanS, LeadTimeS = s.LeadTimeS,
             };
@@ -489,10 +553,11 @@ namespace Galilego.Planning
             return any ? CopySpec(s, optTracks) : s;
         }
 
-        public static List<RouteSolution> Search(RouteSpec s, RouteWindows w, int topK)
+        public static List<RouteSolution> Search(RouteSpec s, RouteWindows w, int topK, CancellationToken ct = default)
         {
             var results = new List<RouteSolution>();
             if (s == null || w == null) { return results; }
+            ct.ThrowIfCancellationRequested();
             int stops = s.Bodies.Length;
             int legsCount = stops - 1;
             if (legsCount < 1) { return results; }
@@ -521,7 +586,8 @@ namespace Galilego.Planning
             var legTables = new LegTable[legsCount];
             for (int k = 0; k < legsCount; k++)
             {
-                legTables[k] = BuildLeg(s, rs[k], vs[k], oks[k], rs[k + 1], vs[k + 1], oks[k + 1], times[k], times[k + 1]);
+                ct.ThrowIfCancellationRequested();
+                legTables[k] = BuildLeg(s, k, rs[k], vs[k], oks[k], rs[k + 1], vs[k + 1], oks[k + 1], times[k], times[k + 1], ct);
             }
 
             bool limited = s.MaxFlightS > 0d;
@@ -564,9 +630,10 @@ namespace Galilego.Planning
                     }
                 }
 
-                int buckets = limited ? n1 * T0Buckets : n1;
-                int per = limited ? BeamPerNodeLimited : BeamPerNode;
-                layers[1] = PruneBuckets(cand, buckets, st => limited ? (st.TimeIdx * T0Buckets) + T0Bucket(st.T0Idx, n0) : st.TimeIdx, per);
+                // Прунинг одинаков для режима с лимитом времени и без него: лимит только отсекает
+                // недопустимые по времени состояния. Иначе необязывающий лимит менял бы результат поиска.
+                int buckets = n1 * T0Buckets;
+                layers[1] = PruneBuckets(cand, buckets, st => (st.TimeIdx * T0Buckets) + T0Bucket(st.T0Idx, n0), BeamPerNode);
                 if (layers[1].Count == 0) { return results; }
             }
 
@@ -609,10 +676,10 @@ namespace Galilego.Planning
                     }
                 }
 
-                int bucketsCount = last ? nNext : (limited ? nNext * T0Buckets : nNext);
-                int per = last ? BeamPerNode : (limited ? BeamPerNodeLimited : BeamPerNode);
+                ct.ThrowIfCancellationRequested();
+                int bucketsCount = last ? nNext : nNext * T0Buckets;
                 layers[k + 1] = PruneBuckets(cand, bucketsCount,
-                    st => last ? st.TimeIdx : (limited ? (st.TimeIdx * T0Buckets) + T0Bucket(st.T0Idx, w.N[0]) : st.TimeIdx), per);
+                    st => last ? st.TimeIdx : (st.TimeIdx * T0Buckets) + T0Bucket(st.T0Idx, w.N[0]), BeamPerNode);
                 if (layers[k + 1].Count == 0) { return results; }
             }
 
@@ -645,6 +712,7 @@ namespace Galilego.Planning
             var refined = new List<RouteSolution>();
             foreach (int[] idx in pickedIdx)
             {
+                ct.ThrowIfCancellationRequested();
                 var x0 = new double[stops];
                 var scale = new double[stops];
                 for (int k = 0; k < stops; k++)
@@ -655,9 +723,15 @@ namespace Galilego.Planning
 
                 double Cost(double[] x)
                 {
+                    if (ct.IsCancellationRequested) { throw new OperationCanceledException(ct); }
                     for (int k = 0; k < stops; k++)
                     {
-                        if (x[k] < w.Lo[k] - w.Step[k] || x[k] > w.Hi[k] + w.Step[k]) { return 1e15d; }
+                        // Промежуточным остановкам разрешён выход на ±шаг сетки (оптимум часто лежит
+                        // на границе окна), но отлёт не может быть раньше now + LeadTimeS: иначе
+                        // дата отлёта уезжала в прошлое (отрицательный depDay).
+                        double loK = k == 0 ? w.Lo[k] : w.Lo[k] - w.Step[k];
+                        double hiK = w.Hi[k] + w.Step[k];
+                        if (x[k] < loK || x[k] > hiK) { return 1e15d; }
                     }
 
                     if (limited && (x[stops - 1] - x[0]) > maxFlight + flightEps) { return 1e15d; }
@@ -670,7 +744,9 @@ namespace Galilego.Planning
                     bool within = true;
                     for (int k = 0; k < stops; k++)
                     {
-                        if (xb[k] < w.Lo[k] - w.Step[k] || xb[k] > w.Hi[k] + w.Step[k]) { within = false; break; }
+                        double loK = k == 0 ? w.Lo[k] : w.Lo[k] - w.Step[k];
+                        double hiK = w.Hi[k] + w.Step[k];
+                        if (xb[k] < loK || xb[k] > hiK) { within = false; break; }
                     }
 
                     if (limited && (xb[stops - 1] - xb[0]) > maxFlight + flightEps) { within = false; }
@@ -678,7 +754,7 @@ namespace Galilego.Planning
                 }
             }
 
-            refined.Sort((a, b) => a.Total.CompareTo(b.Total));
+            refined.Sort(CompareFeasibleFirst);
             foreach (RouteSolution sol in refined)
             {
                 bool same = false;
@@ -691,6 +767,15 @@ namespace Galilego.Planning
             }
 
             return results;
+        }
+
+        /// <summary>Ранжирование: выполнимые маршруты всегда выше невыполнимых, внутри группы — по суммарному ΔV.</summary>
+        public static int CompareFeasibleFirst(RouteSolution a, RouteSolution b)
+        {
+            if (a == null) { return b == null ? 0 : 1; }
+            if (b == null) { return -1; }
+            if (a.Feasible != b.Feasible) { return a.Feasible ? -1 : 1; }
+            return a.Total.CompareTo(b.Total);
         }
 
         /// <summary>Один и тот же бассейн дат: все остановки сдвинуты не больше чем на 0.6 % полёта (и ≥ 3 сут).</summary>

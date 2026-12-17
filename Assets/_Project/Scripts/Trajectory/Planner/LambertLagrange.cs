@@ -19,7 +19,7 @@ namespace Galilego.Planning
         private const double CoplanarSine = 1e-9d;
 
         public static bool TrySolve(double mu, Vector3d r1, Vector3d r2, double dt, Vector3d hPrefer,
-            out Vector3d v1, out Vector3d v2)
+            out Vector3d v1, out Vector3d v2, double residualTol = 1e-9d)
         {
             v1 = v2 = Vector3d.Zero;
             double n1 = r1.Magnitude, n2 = r2.Magnitude;
@@ -79,9 +79,20 @@ namespace Galilego.Planning
             double vr2 = -gamma * ((lamS * y - xr) + (rho * ((lamS * y) + xr))) / n2;
             double vt = gamma * sigma * (y + (lamS * xr));
             Vector3d u1 = r1 / n1, u2 = r2 / n2;
-            v1 = (u1 * vr1) + (Vector3d.Cross(hMotion, u1) * (vt / n1));
-            v2 = (u2 * vr2) + (Vector3d.Cross(hMotion, u2) * (vt / n2));
-            return v1.IsFinite && v2.IsFinite;
+            Vector3d sol1 = (u1 * vr1) + (Vector3d.Cross(hMotion, u1) * (vt / n1));
+            Vector3d sol2 = (u2 * vr2) + (Vector3d.Cross(hMotion, u2) * (vt / n2));
+            if (!sol1.IsFinite || !sol2.IsFinite) { return false; }
+
+            // Residual gate (навык gravity-assist-mga, правило 8): перепроверяем дугу прямым
+            // распространением v1 на dt и требуем |r_prop − r2| / |r2| ≤ residualTol (по умолчанию 1e-9).
+            // Без этого оптимизатор мог бы «удешевить» дугу, эксплуатируя потерю точности у 180°/краёв.
+            if (!UniversalKepler.TryPropagate(mu, r1, sol1, dt, out Vector3d rCheck, out _)) { return false; }
+            double relResidual = (rCheck - r2).Magnitude / n2;
+            if (!(relResidual <= residualTol)) { return false; }
+
+            v1 = sol1;
+            v2 = sol2;
+            return true;
         }
 
         /// <summary>Безразмерное время T(x, λ) (уравнение Лагранжа, F-MAN-09). x ∈ (−1, ∞).</summary>
@@ -136,17 +147,84 @@ namespace Galilego.Planning
                 }
             }
 
-            // Tof убывает по x: Tof(lo) ≥ target ≥ Tof(hi)
-            for (int i = 0; i < 300; i++)
+            // Tof убывает по x: Tof(lo) ≥ target ≥ Tof(hi). Защищённый Ньютон с производной
+            // T'(x) (аналитическая для эллипса/гиперболы) и откатом на середину отрезка, если
+            // шаг выходит из скобки. В 5–8 раз быстрее чистой бисекции (нужно для оценки
+            // тысяч маршрутных кандидатов); итоговая дуга всё равно проходит residual-gate.
+            double fLo = Tof(lo, lam) - target;
+            double xCur = lo - (fLo * (hi - lo) / Math.Max(1e-300d, Tof(hi, lam) - Tof(lo, lam)));
+            if (!(xCur > lo && xCur < hi)) { xCur = 0.5d * (lo + hi); }
+            for (int i = 0; i < 80; i++)
             {
-                x = 0.5d * (lo + hi);
+                x = xCur;
                 double f = Tof(x, lam) - target;
                 if (f > 0d) { lo = x; } else { hi = x; }
-                if (hi - lo <= 2e-16d * Math.Max(1d, Math.Abs(x))) { break; }
+                if (Math.Abs(f) <= 1e-15d * Math.Max(1d, target))
+                {
+                    // |f| мало в самой точке x — возвращаем её, а не середину ещё широкой скобки.
+                    x = xCur;
+                    return double.IsFinite(x);
+                }
+
+                if (hi - lo <= 2e-16d * Math.Max(1d, Math.Abs(x)))
+                {
+                    x = 0.5d * (lo + hi);
+                    return double.IsFinite(x);
+                }
+
+                double df = Deriv(x, lam);
+                double next = df < 0d ? x - (f / df) : 0.5d * (lo + hi);
+                if (!(next > lo && next < hi)) { next = 0.5d * (lo + hi); }
+                if (Math.Abs(next - x) <= 1e-15d * Math.Max(1d, Math.Abs(x)))
+                {
+                    x = next;
+                    return double.IsFinite(x);
+                }
+
+                xCur = next;
             }
 
             x = 0.5d * (lo + hi);
             return double.IsFinite(x);
+        }
+
+        /// <summary>Аналитическая производная T'(x, λ) (убывает по x) для защищённого Ньютона.</summary>
+        private static double Deriv(double x, double lam)
+        {
+            double om = 1d - x * x;
+            if (Math.Abs(om) < 1e-10d)
+            {
+                // около параболы (x=1) производная конечна, но формула с √om вырождается — численная.
+                const double h = 1e-7d;
+                return (Tof(x + h, lam) - Tof(x - h, lam)) / (2d * h);
+            }
+
+            if (om > 0d)
+            {
+                double a = 1d / om;
+                double sq = Math.Sqrt(om);
+                double alpha = 2d * Math.Acos(x);
+                double lamOm = lam * sq;
+                double beta = 2d * Math.Asin(Math.Min(1d, Math.Max(-1d, lamOm)));
+                double y2 = 1d - (lam * lam * om);
+                double y = Math.Sqrt(Math.Max(1e-300d, y2));
+                double t = a * Math.Sqrt(a) * (Dif(alpha) - Dif(beta)) / 2d;
+                double bracket = -(1d - Math.Cos(alpha)) + (lam * x * (1d - Math.Cos(beta)) / y);
+                return (3d * x * t / om) + (a * Math.Sqrt(a) / sq * bracket);
+            }
+            else
+            {
+                double w2 = -om;
+                double w = Math.Sqrt(w2);
+                double alpha = 2d * Acosh(x);
+                double beta = 2d * Asinh(lam * w);
+                double d = DifH(beta) - DifH(alpha);
+                double t = d / (2d * w2 * w);
+                // d(1-coshα) = -2w², d(1-coshβ) = -2λ²w²
+                double dPrime = (-2d * lam * lam * w2) * (2d * lam * x / (w * Math.Sqrt(1d + (lam * lam * w2))))
+                              - (-2d * w2) * (2d / w);
+                return (dPrime / (2d * w2 * w)) - (3d * x * t / w2);
+            }
         }
 
         /// <summary>t − sin t без потери разрядов при малых t.</summary>

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
 using Galilego.Core;
 using Galilego.Planning;
 
@@ -47,9 +49,30 @@ namespace Galilego.Tablet
         public IPlannerPropagator Propagator;
 
         public string Status = "";
-        public bool Busy { get; private set; }
+        /// <summary>Занят n-body черновиком или фоновым поиском маршрутов.</summary>
+        public bool Busy { get { return draftBusy || Searching; } }
+        public bool Searching { get; private set; }
         public int Shots { get; private set; }
         public int Version { get; private set; }
+        private bool draftBusy;
+        private Task<List<RouteSolution>> searchTask;
+        private CancellationTokenSource searchCts;
+        private string searchWhy = "";
+        private string searchNote = "";
+        private bool searchCancelled;
+
+        /// <summary>Токен выхода из Play (Unity Application.exitCancellationToken, если он доступен сборке).</summary>
+        private static CancellationToken ExitToken
+        {
+            get
+            {
+#if UNITY_5_3_OR_NEWER
+                return UnityEngine.Application.exitCancellationToken;
+#else
+                return CancellationToken.None;
+#endif
+            }
+        }
 
         /// <summary>Bumped whenever the window list itself changes (new search, selection, clear).</summary>
         public int WindowsVersion { get; private set; }
@@ -97,6 +120,14 @@ namespace Galilego.Tablet
         public bool Search()
         {
             Cancel();
+            if (Searching)
+            {
+                // Фоновый поиск ещё завершает отмену: не затираем его состояние и не запускаем второй.
+                Status = "Идёт отмена предыдущего поиска…";
+                Version++;
+                return false;
+            }
+
             Windows.Clear(); Routes.Clear(); Grid = null; Draft = null; Selected = -1; Version++; WindowsVersion++;
             if (World == null) { Status = "Нет мира."; return false; }
             if (World is IPlannerShipState shipState && !shipState.ShipIsFreeFlying)
@@ -166,23 +197,96 @@ namespace Galilego.Tablet
                     Capture = capture, ArrivalAltitudeM = arrKm * 1e3, CaptureEccentricity = captureE,
                     MaxFlightDays = Settings.LimitFlightTime ? Settings.MaxFlightDays : 0d,
                 };
-                Routes.AddRange(MultiFlybyPlanner.FindRoutes(World, rRq, now, shipRadius, out string routeWhy));
-                if (Routes.Count == 0)
-                {
-                    Status = altNote + routeWhy;
-                    Version++;
-                    WindowsVersion++;
-                    return false;
-                }
 
-                branchStatus = "Найдено маршрутов: " + Routes.Count
-                    + (Settings.LimitFlightTime ? " · лимит " + Settings.MaxFlightDays.ToString("0.##") + " сут" : " · без лимита времени");
+                // Поиск маршрутов — в фоновый поток (правило Unity из навыка gravity-assist-mga:
+                // тяжёлый поиск не блокирует кадр, отмена через CancellationToken, прогресс/результат
+                // забираются на главном потоке в Tick). Воркер трогает только чистый RouteSearch/
+                // MultiFlybyPlanner и потокобезопасные чтения эфемерид (BakedEphemeris.TryEvaluate под lock).
+                IPlannerWorld world = World;
+                RouteRequest request = rRq;
+                double nowSnapshot = now;
+                double shipRadiusSnapshot = shipRadius;
+                searchNote = altNote;
+                searchCancelled = false;
+                searchWhy = "";
+                Searching = true;
+                CancellationToken exit = ExitToken;
+                searchCts = CancellationTokenSource.CreateLinkedTokenSource(exit);
+                CancellationToken token = searchCts.Token;
+                Status = "Поиск маршрутов…";
+                searchTask = Task.Run(() =>
+                {
+                    List<RouteSolution> found = MultiFlybyPlanner.FindRoutes(world, request, nowSnapshot, shipRadiusSnapshot, out string routeWhy, token);
+                    searchWhy = routeWhy;
+                    return found;
+                }, token);
+                Version++;
+                WindowsVersion++;
+                return true;
             }
 
             Status = altNote + branchStatus;
             if (WindowCount > 0) { Selected = 0; }
             Version++;
             return WindowCount > 0;
+        }
+
+        private void PollSearch()
+        {
+            if (!Searching) { return; }
+            Task<List<RouteSolution>> task = searchTask;
+            if (task == null) { Searching = false; searchTask = null; return; }
+            if (!task.IsCompleted) { return; }
+            searchTask = null;
+            Searching = false;
+            CancellationTokenSource cts = searchCts;
+            searchCts = null;
+            bool wasCancelled = searchCancelled || task.IsCanceled || (cts != null && cts.IsCancellationRequested);
+            if (cts != null) { cts.Dispose(); }
+            if (wasCancelled)
+            {
+                searchCancelled = false;
+                Status = "Отменено.";
+                Version++;
+                WindowsVersion++;
+                return;
+            }
+
+            if (task.IsFaulted)
+            {
+                Exception e = task.Exception != null && task.Exception.InnerException != null ? task.Exception.InnerException : task.Exception;
+                Status = "Ошибка поиска: " + (e != null ? e.Message : "неизвестно");
+                Version++;
+                WindowsVersion++;
+                return;
+            }
+
+            try
+            {
+                Routes.Clear();
+                Routes.AddRange(task.Result);
+            }
+            catch (Exception e)
+            {
+                Status = "Ошибка поиска: " + e.Message;
+                Version++;
+                WindowsVersion++;
+                return;
+            }
+
+            if (Routes.Count == 0)
+            {
+                Status = searchNote + (string.IsNullOrEmpty(searchWhy) ? "Маршруты не найдены." : searchWhy);
+                Version++;
+                WindowsVersion++;
+                return;
+            }
+
+            Status = searchNote + "Найдено маршрутов: " + Routes.Count
+                + (Settings.LimitFlightTime ? " · лимит " + Settings.MaxFlightDays.ToString("0.##") + " сут" : " · без лимита времени");
+            Selected = 0;
+            Version++;
+            WindowsVersion++;
         }
 
         /// <summary>
@@ -205,6 +309,7 @@ namespace Galilego.Tablet
         public bool BeginDraft()
         {
             Cancel();
+            if (Searching) { Status = "Идёт отмена поиска…"; return false; }
             if (Selected < 0 || Selected >= WindowCount) { Status = "Сначала выберите окно."; return false; }
             Draft = new PlanDraft();
             Shots = 0;
@@ -221,16 +326,22 @@ namespace Galilego.Tablet
             }
 
             routine = co.GetEnumerator();
-            Busy = true;
+            draftBusy = true;
             Status = "Уточнение в n-теле…";
             Version++;
             return true;
         }
 
-        /// <summary>Выполняет запросы корутины, пока не выйдет бюджет кадра (мс). Вызывать каждый кадр, пока Busy.</summary>
+        /// <summary>Выполняет запросы корутины (или забирает результат фонового поиска), пока не выйдет бюджет кадра (мс).</summary>
         public void Tick(double budgetMs)
         {
-            if (!Busy) { return; }
+            if (Searching)
+            {
+                PollSearch();
+                return;
+            }
+
+            if (!draftBusy) { return; }
             var sw = Stopwatch.StartNew();
             try
             {
@@ -245,7 +356,7 @@ namespace Galilego.Tablet
             }
             catch (Exception e)
             {
-                Busy = false; routine = null;
+                draftBusy = false; routine = null;
                 if (Draft != null) { Draft.Valid = false; }
                 Status = "Ошибка расчёта: " + e.Message;
             }
@@ -255,7 +366,7 @@ namespace Galilego.Tablet
 
         private void Finish()
         {
-            Busy = false; routine = null;
+            draftBusy = false; routine = null;
             if (Draft.Valid)
             {
                 Status = Draft.Preliminary ? "План готов (ОРИЕНТИРОВОЧНО: окно далеко)." : "План готов.";
@@ -268,8 +379,23 @@ namespace Galilego.Tablet
 
         public void Cancel()
         {
-            if (!Busy) { return; }
-            Busy = false; routine = null; Status = "Отменено."; Version++;
+            bool changed = false;
+            if (Searching)
+            {
+                searchCancelled = true;
+                CancellationTokenSource cts = searchCts;
+                if (cts != null) { try { cts.Cancel(); } catch (ObjectDisposedException) { } }
+                Status = "Отменено.";
+                changed = true;
+            }
+
+            if (draftBusy)
+            {
+                draftBusy = false; routine = null; Status = "Отменено.";
+                changed = true;
+            }
+
+            if (changed) { Version++; }
         }
 
         // -------------------------------------------------------------------------------------------- перенос в план
