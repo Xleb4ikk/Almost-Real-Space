@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading;
 using Galilego.Core;
 
 namespace Galilego.Universe
@@ -61,9 +62,33 @@ namespace Galilego.Universe
         /// </summary>
         public BakeIntegrator Integrator = BakeIntegrator.Dop853Fixed;
 
+        /// <summary>
+        /// Gravity Stand opt-in: add the Sun-only 1PN (EIH test-particle) acceleration
+        /// of the JPL validation dossier (JplAcc1Pn): a1PN = μ☉/(c²r³)·[(4μ☉/r − v²)r + 4(r·v)v]
+        /// on every non-root body, relative to the root. Default false keeps the game's
+        /// Newtonian bake byte-for-byte; without it the real Solar System drifts from
+        /// DE441 by ~50-150 km after one year (measured against REBOUND/Horizons).
+        /// </summary>
+        public bool Solar1Pn;
+
+        /// <summary>
+        /// Gravity Stand opt-in fast bake (DOP853 fixed only): integrate on a uniform
+        /// fixed step h = min(MaxStepSeconds, phase budget) without stopping at every
+        /// Chebyshev node, and sample each body's Lobatto nodes by quintic Hermite
+        /// interpolation of (r, v, a) across the step. Same force model, same DOP853
+        /// tableau, same sinks/format; the old path is unchanged (default false).
+        /// </summary>
+        public bool UseUniformSteps;
+
         /// <summary>Validates the ranges; throws loudly on garbage.</summary>
         public void Validate()
         {
+            if ((Solar1Pn || UseUniformSteps) && Integrator != BakeIntegrator.Dop853Fixed)
+            {
+                throw new InvalidOperationException(
+                    "Solar1Pn / UseUniformSteps require BakeIntegrator.Dop853Fixed (RKN12 handles y''=f(y) only).");
+            }
+
             if (Integrator != BakeIntegrator.Dop853Fixed && Integrator != BakeIntegrator.Rkn1210Adaptive)
             {
                 throw new ArgumentOutOfRangeException(nameof(Integrator), Integrator,
@@ -784,6 +809,12 @@ namespace Galilego.Universe
             double span = spanYears * YearSeconds;
             ValidateBakeable(sys, span, config, segmentLengthFor);
 
+            if (config.UseUniformSteps)
+            {
+                RunBakeUniform(sys, span, config, segmentLengthFor, sink, progress, cancelled);
+                return;
+            }
+
             var bodies = sys.AllBodies;
             int n = bodies.Count;
             double g = PhysicsSolver.GravitationalConstant;
@@ -988,18 +1019,13 @@ namespace Galilego.Universe
 
         // Parallel Accel pays off only for large n: scheduler overhead exceeds the
         // work for small systems, hence the threshold of 64 (small systems stay
-        // strictly sequential, with the same summation order). Buffers — one allocation.
-        double[][] accelPartials = null;
-        if (n >= ParallelAccelBodies)
-        {
-            int workers = Math.Min(Environment.ProcessorCount, n);
-            accelPartials = new double[workers][];
-            for (int w = 0; w < workers; w++)
-            {
-                accelPartials[w] = new double[3 * n];
-            }
-        }
+        // strictly sequential, with the same summation order). For large n a
+        // persistent spin-worker pool replaces a per-stage Parallel.For: the
+        // arithmetic per row is identical (same j order, same expression), only
+        // the dispatch overhead disappears (Gravity Stand: 100 bodies).
+        AccelPool accelPool = n >= ParallelAccelBodies ? new AccelPool(n) : null;
 
+        bool solar1Pn = config.Solar1Pn;
         // RKN12(10) branch: the stepper is created once per bake; its callback calls
         // the SAME Accel (same physics, same summation order), and its buffers are
         // allocated once. The DOP853 branch never touches any of this.
@@ -1018,7 +1044,7 @@ namespace Galilego.Universe
                 Rkn12AbsoluteVelocityTolerance,
                 delegate (double attemptTime, double[] attemptPositions, double[] attemptAccelerations)
                 {
-                    Accel(attemptPositions, attemptAccelerations, m, g, n, accelPartials);
+                    Accel(attemptPositions, null, attemptAccelerations, m, g, n, accelPool, false);
                 });
             rknPNew = new double[3 * n];
             rknVNew = new double[3 * n];
@@ -1027,6 +1053,8 @@ namespace Galilego.Universe
 
             double t = 0d;
             double nextProgress = 0d;
+            try
+            {
             while (t < maxEnd - 1e-9d)
             {
                 if (cancelled != null && cancelled())
@@ -1071,7 +1099,7 @@ namespace Galilego.Universe
                     {
                         double h = Math.Min(dtMax, nextT - t);
                         Array.Copy(v, stageP[0], 3 * n);
-                        Accel(p, stageV[0], m, g, n, accelPartials);
+                        Accel(p, v, stageV[0], m, g, n, accelPool, solar1Pn);
                         for (int s = 1; s < 12; s++)
                         {
                             Array.Copy(p, tp, 3 * n);
@@ -1093,7 +1121,7 @@ namespace Galilego.Universe
                                     tv[i] += ha * kv[i];
                                 }
                             }
-                            Accel(tp, stageV[s], m, g, n, accelPartials);
+                            Accel(tp, tv, stageV[s], m, g, n, accelPool, solar1Pn);
                             Array.Copy(tv, stageP[s], 3 * n);
                         }
                         for (int i = 0; i < 3 * n; i++)
@@ -1237,6 +1265,14 @@ namespace Galilego.Universe
                     nextProgress = t + maxEnd * 0.01d;
                 }
             }
+            }
+            finally
+            {
+                if (accelPool != null)
+                {
+                    accelPool.Dispose();
+                }
+            }
 
             // Keplerian continuation: final integration states (each body reached its
             // EndSeconds within fp) are captured as elements relative to the parent —
@@ -1271,6 +1307,408 @@ namespace Galilego.Universe
                 cont[5] = el.MeanAnomalyDegrees;
                 sink.WriteContinuation(bodySlot[i], cont);
             }
+        }
+
+        /// <summary>
+        /// Gravity Stand fast bake: uniform DOP853 steps (no node clipping) and
+        /// quintic Hermite sampling of every Lobatto node from (r, v, a) across the
+        /// step. Same force model, DOP853 tableau and ISegmentSink output as RunBake.
+        /// </summary>
+        private static void RunBakeUniform(
+            StarSystem sys,
+            double span,
+            BakeConfig config,
+            Func<OrbitingBody, double> segmentLengthFor,
+            ISegmentSink sink,
+            Action<double> progress,
+            Func<bool> cancelled)
+        {
+            var bodies = sys.AllBodies;
+            int n = bodies.Count;
+            double g = PhysicsSolver.GravitationalConstant;
+            double[] m = new double[n];
+            double[] p = new double[3 * n];
+            double[] v = new double[3 * n];
+            for (int i = 0; i < n; i++)
+            {
+                bodies[i].EvaluateWorldState(0d, out Vector3d bp, out Vector3d bv);
+                m[i] = bodies[i].ResolveStandardGravitationalParameter() / g;
+                p[3 * i] = bp.X;
+                p[3 * i + 1] = bp.Y;
+                p[3 * i + 2] = bp.Z;
+                v[3 * i] = bv.X;
+                v[3 * i + 1] = bv.Y;
+                v[3 * i + 2] = bv.Z;
+            }
+
+            // Same leaf-first rigid subtree barycentric correction as RunBake.
+            double[] railP = (double[])p.Clone();
+            double[] railV = (double[])v.Clone();
+            for (int i = n - 1; i >= 0; i--)
+            {
+                var b = bodies[i];
+                if (b.Children.Count == 0 || m[i] <= 0d)
+                {
+                    continue;
+                }
+
+                double mSub = m[i];
+                double sx = 0d, sy = 0d, sz = 0d, svx = 0d, svy = 0d, svz = 0d;
+                for (int j = 0; j < b.Children.Count; j++)
+                {
+                    int c = IndexOf(bodies, n, b.Children[j]);
+                    if (c < 0)
+                    {
+                        continue;
+                    }
+
+                    double mc = SubtreeMass(bodies, m, n, c);
+                    mSub += mc;
+                    sx += mc * (railP[3 * c] - railP[3 * i]);
+                    sy += mc * (railP[3 * c + 1] - railP[3 * i + 1]);
+                    sz += mc * (railP[3 * c + 2] - railP[3 * i + 2]);
+                    svx += mc * (railV[3 * c] - railV[3 * i]);
+                    svy += mc * (railV[3 * c + 1] - railV[3 * i + 1]);
+                    svz += mc * (railV[3 * c + 2] - railV[3 * i + 2]);
+                }
+
+                ShiftSubtree(bodies, n, i, p, v, -sx / mSub, -sy / mSub, -sz / mSub, -svx / mSub, -svy / mSub, -svz / mSub);
+            }
+
+            int[] parentIdx = new int[n];
+            for (int i = 0; i < n; i++)
+            {
+                parentIdx[i] = bodies[i].Parent == null ? -1 : IndexOf(bodies, n, bodies[i].Parent);
+            }
+
+            double dtMax = config.MaxStepSeconds;
+            for (int i = 0; i < n; i++)
+            {
+                if (parentIdx[i] < 0)
+                {
+                    continue;
+                }
+
+                double a = bodies[i].SemiMajorAxis;
+                if (a <= 0d)
+                {
+                    continue;
+                }
+
+                double muLocal = bodies[parentIdx[i]].ResolveStandardGravitationalParameter()
+                    + bodies[i].ResolveSubtreeStandardGravitationalParameter();
+                if (muLocal <= 0d)
+                {
+                    continue;
+                }
+
+                double period = 2d * Math.PI * Math.Sqrt(a * a * a / muLocal);
+                if (period > 0d)
+                {
+                    double phaseStep = period * config.PhasePerStep / (2d * Math.PI);
+                    if (phaseStep < dtMax)
+                    {
+                        dtMax = phaseStep;
+                    }
+                }
+            }
+
+            int bakedCount = 0;
+            int[] bodySlot = new int[n];
+            var bakedBodies = new List<OrbitingBody>();
+            var segLen = new List<double>();
+            var segCount = new List<int>();
+            var nodeOffsets = new List<double[]>();
+            var sampleBuf = new List<double[]>();
+            var curSeg = new List<int>();
+            var nextNode = new List<int>();
+            int degree = config.Degree;
+            for (int i = 0; i < n; i++)
+            {
+                if (parentIdx[i] < 0)
+                {
+                    continue;
+                }
+
+                double requested = segmentLengthFor(bodies[i]);
+                double len = AdjustedSegmentLength(span, requested);
+                int count = (int)Math.Ceiling(span / len);
+                var offs = new double[degree + 1];
+                for (int k = 0; k <= degree; k++)
+                {
+                    offs[k] = len * (1d - Math.Cos(k * Math.PI / degree)) * 0.5d;
+                }
+
+                bodySlot[i] = bakedCount;
+                bakedBodies.Add(bodies[i]);
+                segLen.Add(len);
+                segCount.Add(count);
+                nodeOffsets.Add(offs);
+                sampleBuf.Add(new double[3 * (degree + 1)]);
+                curSeg.Add(0);
+                nextNode.Add(0);
+                bakedCount++;
+            }
+
+            for (int s = 0; s < bakedCount; s++)
+            {
+                sink.RegisterLayout(s, bakedBodies[s], segLen[s], segCount[s], degree);
+            }
+
+            double maxEnd = 0d;
+            for (int s = 0; s < bakedCount; s++)
+            {
+                double end = segCount[s] * segLen[s];
+                if (end > maxEnd)
+                {
+                    maxEnd = end;
+                }
+            }
+
+            var cosTable = new double[degree + 1, degree + 1];
+            for (int j = 0; j <= degree; j++)
+            {
+                for (int k = 0; k <= degree; k++)
+                {
+                    cosTable[j, k] = Math.Cos(j * k * Math.PI / degree);
+                }
+            }
+
+            var stageP = new double[12][];
+            var stageV = new double[12][];
+            for (int s = 0; s < 12; s++)
+            {
+                stageP[s] = new double[3 * n];
+                stageV[s] = new double[3 * n];
+            }
+
+            var tp = new double[3 * n];
+            var tv = new double[3 * n];
+            var pNew = new double[3 * n];
+            var vNew = new double[3 * n];
+            var accStart = new double[3 * n];
+            var accEnd = new double[3 * n];
+            var prevP = new double[3 * n];
+            var prevV = new double[3 * n];
+            var coeffs = new double[BakedEphemeris.AxisStride(degree)];
+
+            AccelPool accelPool = n >= ParallelAccelBodies ? new AccelPool(n) : null;
+            bool solar1Pn = config.Solar1Pn;
+            try
+            {
+                Accel(p, v, accStart, m, g, n, accelPool, solar1Pn);
+                double t = 0d;
+                double nextProgress = 0d;
+                const double nodeTolerance = 1e-6d;
+                while (t < maxEnd - 1e-9d)
+                {
+                    if (cancelled != null && cancelled())
+                    {
+                        throw new OperationCanceledException("Выпечка эфемерид отменена.");
+                    }
+
+                    double h = Math.Min(dtMax, maxEnd - t);
+                    Array.Copy(p, prevP, 3 * n);
+                    Array.Copy(v, prevV, 3 * n);
+                    Array.Copy(v, stageP[0], 3 * n);
+                    Array.Copy(accStart, stageV[0], 3 * n);
+                    for (int s = 1; s < 12; s++)
+                    {
+                        Array.Copy(prevP, tp, 3 * n);
+                        Array.Copy(prevV, tv, 3 * n);
+                        double[] row = DOP853Coefficients.A[s];
+                        for (int j = 0; j < s; j++)
+                        {
+                            double a = row[j];
+                            if (a == 0d)
+                            {
+                                continue;
+                            }
+
+                            double ha = h * a;
+                            double[] kp = stageP[j];
+                            double[] kv = stageV[j];
+                            for (int i = 0; i < 3 * n; i++)
+                            {
+                                tp[i] += ha * kp[i];
+                                tv[i] += ha * kv[i];
+                            }
+                        }
+
+                        Accel(tp, tv, stageV[s], m, g, n, accelPool, solar1Pn);
+                        Array.Copy(tv, stageP[s], 3 * n);
+                    }
+
+                    for (int i = 0; i < 3 * n; i++)
+                    {
+                        double dp = 0d;
+                        double dv = 0d;
+                        for (int s = 0; s < 12; s++)
+                        {
+                            dp += DOP853Coefficients.B[s] * stageP[s][i];
+                            dv += DOP853Coefficients.B[s] * stageV[s][i];
+                        }
+
+                        pNew[i] = prevP[i] + h * dp;
+                        vNew[i] = prevV[i] + h * dv;
+                    }
+
+                    double t1 = t + h;
+                    Accel(pNew, vNew, accEnd, m, g, n, accelPool, solar1Pn);
+
+                    // Sample every Lobatto node that falls in [t, t1] via quintic Hermite.
+                    for (int bi = 0; bi < n; bi++)
+                    {
+                        if (parentIdx[bi] < 0)
+                        {
+                            continue;
+                        }
+
+                        int slot = bodySlot[bi];
+                        while (curSeg[slot] < segCount[slot])
+                        {
+                            double nodeT = (curSeg[slot] * segLen[slot]) + nodeOffsets[slot][nextNode[slot]];
+                            if (nodeT > t1 + nodeTolerance)
+                            {
+                                break;
+                            }
+
+                            double s = (nodeT - t) / h;
+                            if (s < 0d) s = 0d;
+                            else if (s > 1d) s = 1d;
+
+                            HermitePos(prevP, prevV, accStart, pNew, vNew, accEnd, bi, h, s, out double px, out double py, out double pz);
+                            int parent = parentIdx[bi];
+                            if (parent >= 0)
+                            {
+                                HermitePos(prevP, prevV, accStart, pNew, vNew, accEnd, parent, h, s, out double qx, out double qy, out double qz);
+                                px -= qx;
+                                py -= qy;
+                                pz -= qz;
+                            }
+
+                            double[] buf = sampleBuf[slot];
+                            int o = 3 * nextNode[slot];
+                            buf[o] = px;
+                            buf[o + 1] = py;
+                            buf[o + 2] = pz;
+                            nextNode[slot]++;
+                            if (nextNode[slot] > degree)
+                            {
+                                FitSegmentChebyshev(buf, degree, cosTable, coeffs);
+                                sink.WriteSegment(slot, curSeg[slot], coeffs);
+                                curSeg[slot]++;
+                                nextNode[slot] = 0;
+                            }
+                        }
+                    }
+
+                    Array.Copy(pNew, p, 3 * n);
+                    Array.Copy(vNew, v, 3 * n);
+                    Array.Copy(accEnd, accStart, 3 * n);
+                    t = t1;
+
+                    if (progress != null && t >= nextProgress)
+                    {
+                        progress(Math.Min(1d, t / maxEnd));
+                        nextProgress = t + maxEnd * 0.01d;
+                    }
+                }
+
+                // Flush any node sitting within rounding of the final time.
+                for (int bi = 0; bi < n; bi++)
+                {
+                    if (parentIdx[bi] < 0)
+                    {
+                        continue;
+                    }
+
+                    int slot = bodySlot[bi];
+                    while (curSeg[slot] < segCount[slot])
+                    {
+                        int parent = parentIdx[bi];
+                        double[] buf = sampleBuf[slot];
+                        int o = 3 * nextNode[slot];
+                        buf[o] = p[3 * bi] - (parent >= 0 ? p[3 * parent] : 0d);
+                        buf[o + 1] = p[3 * bi + 1] - (parent >= 0 ? p[3 * parent + 1] : 0d);
+                        buf[o + 2] = p[3 * bi + 2] - (parent >= 0 ? p[3 * parent + 2] : 0d);
+                        nextNode[slot]++;
+                        if (nextNode[slot] > degree)
+                        {
+                            FitSegmentChebyshev(buf, degree, cosTable, coeffs);
+                            sink.WriteSegment(slot, curSeg[slot], coeffs);
+                            curSeg[slot]++;
+                            nextNode[slot] = 0;
+                        }
+                    }
+                }
+
+                var finalRel = new double[6];
+                for (int i = 0; i < n; i++)
+                {
+                    int parent = parentIdx[i];
+                    if (parent < 0)
+                    {
+                        continue;
+                    }
+
+                    double muLocal = g * (m[parent] + SubtreeMass(bodies, m, n, i));
+                    finalRel[0] = p[3 * i] - p[3 * parent];
+                    finalRel[1] = p[(3 * i) + 1] - p[(3 * parent) + 1];
+                    finalRel[2] = p[(3 * i) + 2] - p[(3 * parent) + 2];
+                    finalRel[3] = v[3 * i] - v[3 * parent];
+                    finalRel[4] = v[(3 * i) + 1] - v[(3 * parent) + 1];
+                    finalRel[5] = v[(3 * i) + 2] - v[(3 * parent) + 2];
+                    OrbitalElements el = OrbitalElements.FromState(
+                        new Vector3d(finalRel[0], finalRel[1], finalRel[2]),
+                        new Vector3d(finalRel[3], finalRel[4], finalRel[5]),
+                        muLocal);
+                    var cont = new double[6];
+                    cont[0] = el.SemiMajorAxis;
+                    cont[1] = el.Eccentricity;
+                    cont[2] = el.InclinationDegrees;
+                    cont[3] = el.LongitudeOfAscendingNodeDegrees;
+                    cont[4] = el.ArgumentOfPeriapsisDegrees;
+                    cont[5] = el.MeanAnomalyDegrees;
+                    sink.WriteContinuation(bodySlot[i], cont);
+                }
+            }
+            finally
+            {
+                if (accelPool != null)
+                {
+                    accelPool.Dispose();
+                }
+            }
+        }
+
+        private static void HermitePos(
+            double[] p0, double[] v0, double[] a0,
+            double[] p1, double[] v1, double[] a1,
+            int body, double h, double s,
+            out double x, out double y, out double z)
+        {
+            double s2 = s * s;
+            double s3 = s2 * s;
+            double s4 = s3 * s;
+            double s5 = s4 * s;
+            double h00 = 1d - (10d * s3) + (15d * s4) - (6d * s5);
+            double h10 = s - (6d * s3) + (8d * s4) - (3d * s5);
+            double h20 = (0.5 * s2) - (1.5 * s3) + (1.5 * s4) - (0.5 * s5);
+            double h01 = (10d * s3) - (15d * s4) + (6d * s5);
+            double h11 = (-4d * s3) + (7d * s4) - (3d * s5);
+            double h21 = (0.5 * s3) - s4 + (0.5 * s5);
+            double h2 = h * h;
+            double c0 = h00;
+            double c1 = h10 * h;
+            double c2 = h20 * h2;
+            double c3 = h01;
+            double c4 = h11 * h;
+            double c5 = h21 * h2;
+            int i = 3 * body;
+            x = (c0 * p0[i]) + (c1 * v0[i]) + (c2 * a0[i]) + (c3 * p1[i]) + (c4 * v1[i]) + (c5 * a1[i]);
+            y = (c0 * p0[i + 1]) + (c1 * v0[i + 1]) + (c2 * a0[i + 1]) + (c3 * p1[i + 1]) + (c4 * v1[i + 1]) + (c5 * a1[i + 1]);
+            z = (c0 * p0[i + 2]) + (c1 * v0[i + 2]) + (c2 * a0[i + 2]) + (c3 * p1[i + 2]) + (c4 * v1[i + 2]) + (c5 * a1[i + 2]);
         }
 
         /// <summary>
@@ -1375,11 +1813,14 @@ namespace Galilego.Universe
 
         private const int Rkn12MaxConsecutiveRejects = 50;
 
-        private static void Accel(double[] p, double[] a, double[] m, double g, int n, double[][] partials = null)
+        private const double SpeedOfLightSquared = 8.9875517873681764e16d;
+
+        private static void Accel(
+            double[] p, double[] v, double[] a, double[] m, double g, int n, AccelPool pool = null, bool solar1Pn = false)
         {
-            if (partials != null)
+            if (pool != null)
             {
-                AccelParallel(p, a, m, g, n, partials);
+                pool.Compute(p, v, a, m, g, solar1Pn);
                 return;
             }
 
@@ -1408,60 +1849,264 @@ namespace Galilego.Universe
                     a[3 * j + 2] -= fj * dz;
                 }
             }
+
+            if (solar1Pn && v != null)
+            {
+                double muSun = g * m[0];
+                for (int i = 1; i < n; i++)
+                {
+                    AddSolar1Pn(p, v, a, muSun, i);
+                }
+            }
         }
 
         /// <summary>
-        /// Parallel full rows: each worker computes its bodies i against ALL j≠i
-        /// (pairs are computed twice — the cost of a vectorizable decomposition)
-        /// into its own lock-free buffer; merge after the barrier. Workers are
-        /// strided (i = w, w+W, …); buffers are preallocated, zero allocations per step.
+        /// Sun-only 1PN acceleration on body i relative to the root (index 0):
+        /// μ☉/(c²r³)·[(4μ☉/r − v²)r + 4(r·v)v]. Same formula as JplAcc1Pn in the JPL dossier.
         /// </summary>
-        private static void AccelParallel(double[] p, double[] a, double[] m, double g, int n, double[][] partials)
+        private static void AddSolar1Pn(double[] p, double[] v, double[] a, double muSun, int i)
         {
-            int workers = partials.Length;
-            System.Threading.Tasks.Parallel.For(0, workers, w =>
+            double dx = p[3 * i] - p[0];
+            double dy = p[3 * i + 1] - p[1];
+            double dz = p[3 * i + 2] - p[2];
+            double r2 = (dx * dx) + (dy * dy) + (dz * dz);
+            double r = Math.Sqrt(r2);
+            if (!(r2 > 0d))
             {
-                double[] buf = partials[w];
-                for (int i = w; i < n; i += workers)
+                return;
+            }
+
+            double dvx = v[3 * i] - v[0];
+            double dvy = v[3 * i + 1] - v[1];
+            double dvz = v[3 * i + 2] - v[2];
+            double rv = (dx * dvx) + (dy * dvy) + (dz * dvz);
+            double v2 = (dvx * dvx) + (dvy * dvy) + (dvz * dvz);
+            double f = muSun / (SpeedOfLightSquared * r2 * r);
+            double k = (4d * muSun / r) - v2;
+            a[3 * i] += f * ((k * dx) + (4d * rv * dvx));
+            a[3 * i + 1] += f * ((k * dy) + (4d * rv * dvy));
+            a[3 * i + 2] += f * ((k * dz) + (4d * rv * dvz));
+        }
+
+        /// <summary>
+        /// Persistent spin-worker pool for large n. Each worker computes a contiguous
+        /// chunk of rows i against ALL j≠i with the exact per-row arithmetic of the old
+        /// AccelParallel (same j order, same expression), writing into its own buffer;
+        /// the main thread computes chunk 0 and merges after the barrier. Zero
+        /// allocations per call; dispatch cost is a generation bump instead of a
+        /// ThreadPool/Parallel.For launch (~28 us -> a few us per stage on 100 bodies).
+        /// </summary>
+        private sealed class AccelPool : IDisposable
+        {
+            private readonly int n;
+            private readonly int count;
+            private readonly Thread[] threads;
+            private readonly double[][] buffers;
+            private readonly int[] starts;
+            private readonly int[] ends;
+            private readonly int[] acks; // padded cache lines: acks[w * AckStride]
+            private const int AckStride = 16;
+            private double[] p;
+            private double[] v;
+            private double[] a;
+            private double[] m;
+            private double g;
+            private bool solar1Pn;
+            private int generation;
+            private volatile bool stopping;
+
+            public AccelPool(int bodyCount)
+            {
+                n = bodyCount;
+                int logical = Environment.ProcessorCount;
+                int overrideWorkers = 0;
+                string env = Environment.GetEnvironmentVariable("GRAVITY_STAND_ACCEL_WORKERS");
+                if (!string.IsNullOrEmpty(env))
                 {
-                    double pxi = p[3 * i];
-                    double pyi = p[3 * i + 1];
-                    double pzi = p[3 * i + 2];
+                    int.TryParse(env, out overrideWorkers);
+                }
+
+                count = overrideWorkers > 0 ? Math.Min(overrideWorkers, logical) : Math.Min(logical, n);
+                if (count < 1)
+                {
+                    count = 1;
+                }
+
+                if (count > n)
+                {
+                    count = n;
+                }
+
+                buffers = new double[count][];
+                starts = new int[count];
+                ends = new int[count];
+                acks = new int[count * AckStride];
+                for (int w = 0; w < count; w++)
+                {
+                    buffers[w] = new double[3 * n];
+                    starts[w] = (int)((long)n * w / count);
+                    ends[w] = (int)((long)n * (w + 1) / count);
+                }
+
+                threads = new Thread[Math.Max(0, count - 1)];
+                for (int w = 1; w < count; w++)
+                {
+                    int worker = w;
+                    var thread = new Thread(() => WorkerLoop(worker))
+                    {
+                        IsBackground = true,
+                        Name = "EphemerisAccel-" + w
+                    };
+                    threads[w - 1] = thread;
+                    thread.Start();
+                }
+            }
+
+            public void Compute(double[] positions, double[] velocities, double[] accelerations, double[] mass, double gravity, bool useSolar1Pn)
+            {
+                p = positions;
+                v = velocities;
+                a = accelerations;
+                m = mass;
+                g = gravity;
+                solar1Pn = useSolar1Pn;
+                int next = Volatile.Read(ref generation) + 1;
+                Volatile.Write(ref generation, next);
+
+                ComputeChunk(0);
+
+                for (int w = 1; w < count; w++)
+                {
+                    int spin = 0;
+                    int slot = w * AckStride;
+                    while (Volatile.Read(ref acks[slot]) != next)
+                    {
+                        if (spin < 64)
+                        {
+                            Thread.SpinWait(8);
+                            spin++;
+                        }
+                        else
+                        {
+                            Thread.Yield();
+                            spin = 0;
+                        }
+                    }
+                }
+
+                for (int w = 1; w < count; w++)
+                {
+                    double[] buf = buffers[w];
+                    int i0 = starts[w] * 3;
+                    int i1 = ends[w] * 3;
+                    Array.Copy(buf, i0, a, i0, i1 - i0);
+                }
+            }
+
+            private void WorkerLoop(int w)
+            {
+                int seen = 0;
+                int slot = w * AckStride;
+                while (true)
+                {
+                    int gen;
+                    while ((gen = Volatile.Read(ref generation)) == seen)
+                    {
+                        if (stopping)
+                        {
+                            return;
+                        }
+
+                        Thread.SpinWait(32);
+                    }
+
+                    if (stopping)
+                    {
+                        return;
+                    }
+
+                    seen = gen;
+                    ComputeChunk(w);
+                    Volatile.Write(ref acks[slot], gen);
+                }
+            }
+
+            private void ComputeChunk(int w)
+            {
+                double[] pos = p;
+                double[] vel = v;
+                double[] mass = m;
+                double grav = g;
+                bool pn = solar1Pn && vel != null;
+                double muSun = grav * mass[0];
+                int bodyCount = n;
+                double[] dest = w == 0 ? a : buffers[w];
+                int start = starts[w];
+                int end = ends[w];
+                for (int i = start; i < end; i++)
+                {
+                    double pxi = pos[3 * i];
+                    double pyi = pos[3 * i + 1];
+                    double pzi = pos[3 * i + 2];
                     double ax = 0d;
                     double ay = 0d;
                     double az = 0d;
-                    for (int j = 0; j < n; j++)
+                    for (int j = 0; j < bodyCount; j++)
                     {
                         if (j == i)
                         {
                             continue;
                         }
 
-                        double dx = p[3 * j] - pxi;
-                        double dy = p[3 * j + 1] - pyi;
-                        double dz = p[3 * j + 2] - pzi;
+                        double dx = pos[3 * j] - pxi;
+                        double dy = pos[3 * j + 1] - pyi;
+                        double dz = pos[3 * j + 2] - pzi;
                         double r2 = (dx * dx) + (dy * dy) + (dz * dz);
                         double r = Math.Sqrt(r2);
-                        double f = (g / (r2 * r)) * m[j];
+                        double f = (grav / (r2 * r)) * mass[j];
                         ax += f * dx;
                         ay += f * dy;
                         az += f * dz;
                     }
 
-                    buf[3 * i] = ax;
-                    buf[3 * i + 1] = ay;
-                    buf[3 * i + 2] = az;
-                }
-            });
+                    if (pn && i > 0)
+                    {
+                        double dx = pxi - pos[0];
+                        double dy = pyi - pos[1];
+                        double dz = pzi - pos[2];
+                        double r2 = (dx * dx) + (dy * dy) + (dz * dz);
+                        double r = Math.Sqrt(r2);
+                        if (r2 > 0d)
+                        {
+                            double dvx = vel[3 * i] - vel[0];
+                            double dvy = vel[3 * i + 1] - vel[1];
+                            double dvz = vel[3 * i + 2] - vel[2];
+                            double rv = (dx * dvx) + (dy * dvy) + (dz * dvz);
+                            double v2 = (dvx * dvx) + (dvy * dvy) + (dvz * dvz);
+                            double f = muSun / (SpeedOfLightSquared * r2 * r);
+                            double k = (4d * muSun / r) - v2;
+                            ax += f * ((k * dx) + (4d * rv * dvx));
+                            ay += f * ((k * dy) + (4d * rv * dvy));
+                            az += f * ((k * dz) + (4d * rv * dvz));
+                        }
+                    }
 
-            for (int w = 0; w < workers; w++)
+                    dest[3 * i] = ax;
+                    dest[3 * i + 1] = ay;
+                    dest[3 * i + 2] = az;
+                }
+            }
+
+            public void Dispose()
             {
-                double[] buf = partials[w];
-                for (int i = w; i < n; i += workers)
+                stopping = true;
+                Volatile.Write(ref generation, Volatile.Read(ref generation) + 1);
+                for (int i = 0; i < threads.Length; i++)
                 {
-                    a[3 * i] += buf[3 * i];
-                    a[3 * i + 1] += buf[3 * i + 1];
-                    a[3 * i + 2] += buf[3 * i + 2];
+                    if (threads[i] != null)
+                    {
+                        threads[i].Join(2000);
+                    }
                 }
             }
         }
