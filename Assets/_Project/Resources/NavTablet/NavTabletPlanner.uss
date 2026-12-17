@@ -876,6 +876,27 @@
     margin-left: 0;
 }
 
+/* ---------------------------------------------------------------- checkbox hover help */
+
+.planner-tip {
+    position: absolute;
+    display: none;
+    width: 228px;
+    padding: 6px 8px;
+    background-color: rgb(12, 16, 22);
+    border-width: 1px;
+    border-color: rgb(50, 60, 73);
+    border-radius: 4px;
+    color: rgb(236, 239, 243);
+    white-space: normal;
+    font-size: 9.5px;
+    -unity-text-align: upper-left;
+}
+
+.planner-tip--on {
+    display: flex;
+}
+
 .planner-limit {
     flex-direction: row;
     align-items: center;

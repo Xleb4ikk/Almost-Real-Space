@@ -47,7 +47,9 @@ namespace Galilego.Tablet
 
         // parameters
         private Button bTransfer, bFlyby, bOrbitCur, bOrbitSet, bSearch, bDraft, bCommit, bRemove, bViaAdd;
-        private Label lFrom, lStatus, lOrbitHint, lTimeUnit;
+        private Label lFrom, lStatus, lOrbitHint, lTimeUnit, plannerTip;
+        private VisualElement tipAnchor;
+        private IVisualElementScheduledItem tipHideTask;
         private TextField fPark, fApo, fArr, fTimeLimit;
         private DropdownField ddTo;
         private VisualElement transferHost, routeFlow, rowTo, rowPark, rowApo, rowOrbit, rowArr, rowStay, swStay, rowOrder, swOrder, rowTimeLimit, swTimeLimit;
@@ -132,6 +134,7 @@ namespace Galilego.Tablet
         public void Close()
         {
             if (!open) { return; }
+            HideCheckTip();
 
             // A calculation in progress is NOT cancelled: the window can be closed while it runs,
             // and reopening it must not throw away a long n-body refinement. Tick() keeps feeding it.
@@ -196,8 +199,109 @@ namespace Galilego.Tablet
             Add(stackScroll);
             BuildFooter(this);
 
+            // Tablet-owned hover help for the checkbox labels: the runtime tooltip is a theme popup
+            // outside the tablet tree, so this plate lives inside the planner and paints above it.
+            plannerTip = new Label("");
+            plannerTip.AddToClassList("planner-tip");
+            plannerTip.pickingMode = PickingMode.Ignore;
+            Add(plannerTip);
+
             RegisterCallback<GeometryChangedEvent>(OnGeometry);
             ArrangeSections(true);
+        }
+
+        private const string StayAtBodyTip =
+            "Остаться у тела (мин. ΔV)\n" +
+            "Включено: у цели аппарат тормозит и остаётся на эллиптической орбите — перицентр на заданной конечной высоте, апоцентр на границе сферы действия тела. Это минимальный ΔV, чтобы не пролететь мимо цели; позже орбиту можно сузить.\n" +
+            "Выключено: только пролёт мимо цели без торможения.";
+
+        private const string BestOrderTip =
+            "Лучший порядок обхода\n" +
+            "Включено: планировщик перебирает все порядки выбранных пролётов и выбирает маршрут с минимальным суммарным ΔV; даты пролётов тоже подбираются.\n" +
+            "Выключено: порядок берётся сверху вниз, как в цепочке маршрута.";
+
+        private const string TimeLimitTip =
+            "Ограничить время\n" +
+            "Включено: поиск рассматривает только маршруты, у которых полное время от отлёта до прилёта не больше значения в поле «сут».\n" +
+            "Выключено: лимита времени нет — ищется самый выгодный по ΔV маршрут.";
+
+        /// <summary>Hover help for a checkbox row/label: the whole row is the hover zone (text and switch).</summary>
+        private void AttachCheckTip(VisualElement host, string text)
+        {
+            if (host == null) { return; }
+            host.tooltip = null;
+            host.RegisterCallback<PointerOverEvent>(_ =>
+            {
+                CancelTipHide();
+                ShowCheckTip(text, host);
+            });
+            host.RegisterCallback<PointerOutEvent>(_ => ScheduleTipHide(host));
+            host.RegisterCallback<PointerLeaveEvent>(_ => HideCheckTip(host));
+        }
+
+        private void CancelTipHide()
+        {
+            if (tipHideTask != null)
+            {
+                tipHideTask.Pause();
+                tipHideTask = null;
+            }
+        }
+
+        private void ScheduleTipHide(VisualElement owner)
+        {
+            CancelTipHide();
+            if (plannerTip == null) { return; }
+            float hideDelay = 60f;
+            tipHideTask = plannerTip.schedule.Execute(() =>
+            {
+                tipHideTask = null;
+                HideCheckTip(owner);
+            });
+            tipHideTask.ExecuteLater((long)hideDelay);
+        }
+
+        private void ShowCheckTip(string text, VisualElement anchor)
+        {
+            if (plannerTip == null || anchor == null || string.IsNullOrEmpty(text)) { return; }
+            CancelTipHide();
+            tipAnchor = anchor;
+            plannerTip.text = text;
+            plannerTip.AddToClassList("planner-tip--on");
+            PositionCheckTip(anchor);
+        }
+
+        private void HideCheckTip(VisualElement owner = null)
+        {
+            CancelTipHide();
+            if (plannerTip == null || tipAnchor == null) { return; }
+            if (owner != null && owner != tipAnchor) { return; }
+            tipAnchor = null;
+            plannerTip.RemoveFromClassList("planner-tip--on");
+        }
+
+        private void PositionCheckTip(VisualElement anchor)
+        {
+            if (plannerTip == null || anchor == null) { return; }
+            Rect a = anchor.worldBound;
+            Rect r = worldBound;
+            const float width = 228f;
+            string t = plannerTip.text ?? string.Empty;
+            int lines = 0;
+            foreach (string part in t.Split('\n'))
+            {
+                lines += Math.Max(1, (int)Math.Ceiling(part.Length / 32d));
+            }
+
+            float height = 12f + (lines * 13f);
+            float x = a.xMin - r.xMin;
+            if (x + width > r.width - 4f) { x = r.width - width - 4f; }
+            if (x < 4f) { x = 4f; }
+            float y = a.yMax - r.yMin + 5f;
+            if (y + height > r.height - 4f) { y = a.yMin - r.yMin - height - 5f; }
+            if (y < 4f) { y = 4f; }
+            plannerTip.style.left = x;
+            plannerTip.style.top = y;
         }
 
         /// <summary>Wide: three zones side by side. Narrow: the same sections in one scrolling column. Sections are moved, never rebuilt.</summary>
@@ -334,8 +438,8 @@ namespace Galilego.Tablet
                 ctl.Clear("Порядок обхода изменён: найдите маршруты заново.");
                 Touch();
             }));
+            AttachCheckTip(orderToggle, BestOrderTip);
             rowOrder.Add(orderToggle);
-            rowOrder.tooltip = "Подобрать оптимальный порядок пролётов промежуточных тел. Без галочки — порядок добавления.";
             secRoute.Add(rowOrder);
 
             // ---- departure orbit
@@ -396,12 +500,12 @@ namespace Galilego.Tablet
             stayLabel.AddToClassList("planner-stay-label");
             stayLabel.pickingMode = PickingMode.Ignore;
             rowStay.Add(stayLabel);
-            rowStay.tooltip = "Захват в эллипс с минимальным ΔV: перицентр на конечной высоте, апоцентр у сферы действия тела. Без галочки — просто пролёт.";
             rowStay.AddManipulator(new Clickable(() =>
             {
                 ctl.Settings.StayAtBody = !ctl.Settings.StayAtBody;
                 Touch();
             }));
+            AttachCheckTip(rowStay, StayAtBodyTip);
             secArrival.Add(rowStay);
 
             BuildSearchBar();
@@ -435,7 +539,6 @@ namespace Galilego.Tablet
             limitLabel.AddToClassList("planner-stay-label");
             limitLabel.pickingMode = PickingMode.Ignore;
             limitToggle.Add(limitLabel);
-            limitToggle.tooltip = "Включить лимит полного времени перелёта. Без лимита ищется самый выгодный по ΔV маршрут без учёта времени.";
             limitToggle.AddManipulator(new Clickable(() =>
             {
                 ctl.Settings.LimitFlightTime = !ctl.Settings.LimitFlightTime;
@@ -450,6 +553,7 @@ namespace Galilego.Tablet
                     : "Лимит времени снят: найдите маршруты заново.");
                 Touch();
             }));
+            AttachCheckTip(limitToggle, TimeLimitTip);
             rowTimeLimit.Add(limitToggle);
             fTimeLimit = Field(ctl.Settings.MaxFlightDays, v =>
             {
@@ -780,6 +884,7 @@ namespace Galilego.Tablet
         private void SetMode(PlannerMode mode)
         {
             if (ctl.Settings.Mode == mode) { return; }
+            HideCheckTip();
             ctl.Settings.Mode = mode;
             choicesDirty = true;
             EnsureChoices();
@@ -952,6 +1057,7 @@ namespace Galilego.Tablet
             transferHost.style.display = flyby ? DisplayStyle.None : DisplayStyle.Flex;
             routeFlow.style.display = flyby ? DisplayStyle.Flex : DisplayStyle.None;
             lFrom.style.display = flyby ? DisplayStyle.None : DisplayStyle.Flex;
+            if (!flyby && tipAnchor != null && tipAnchor.ClassListContains("planner-limit-toggle")) { HideCheckTip(); }
             rowOrbit.style.display = flyby ? DisplayStyle.None : DisplayStyle.Flex;
             lOrbitHint.style.display = flyby ? DisplayStyle.Flex : DisplayStyle.None;
             bool customOrbit = !flyby && !st.UseCurrentOrbit;

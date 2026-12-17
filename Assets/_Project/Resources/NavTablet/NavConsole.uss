@@ -562,3 +562,4 @@
 .nav-console .planner-route-arrow { color: var(--nc-dim); }
 .nav-console .planner-field--time { background-color: var(--nc-bg); border-color: var(--nc-line); }
 .nav-console .planner-field--time:disabled { color: var(--nc-dim); background-color: var(--nc-panel); border-color: var(--nc-line); opacity: 0.55; }
+.nav-console .planner-tip { background-color: var(--nc-panel); border-color: var(--nc-main); border-radius: 0; color: var(--nc-text); }

@@ -94,6 +94,13 @@ turn needed/available, v∞ in/out, periapsis impulse, pass side) plus the fligh
 flyby node with its own periapsis altitude (`NavRouteModel.ViaBodies`,
 `PlanDraft.FlybyPeriapsisRadii`).
 
+**Checkbox hover help.** Hovering the text or switch of any planner checkbox
+(«Остаться у тела (мин. ΔV)», «Лучший порядок обхода», «Ограничить время») shows a
+tablet-owned tip plate (`.planner-tip`) explaining what the option does when on and off.
+It is a Label inside `PlannerView` positioned next to the hovered row (above it near the
+bottom edge), not the runtime tooltip popup: the runtime tooltip is outside the tablet
+tree, cannot be styled from the console sheet and is not attached to the ignored label.
+
 What the design is based on (master–detail, as in mission-planning tools and the KSP
 community's porkchop-plot tools):
 
