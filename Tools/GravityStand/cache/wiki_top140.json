@@ -1,0 +1,1122 @@
+[
+ {
+  "table": 0,
+  "raw": "Sun",
+  "radius": 695700.0,
+  "radius_raw": "695700 ± ?[13]",
+  "type": "",
+  "mass": "1988475000±92000[15]"
+ },
+ {
+  "table": 0,
+  "raw": "Jupiter",
+  "radius": 69886.0,
+  "radius_raw": "69886±0.4[16]",
+  "type": "",
+  "mass": "1898125±88[17]"
+ },
+ {
+  "table": 0,
+  "raw": "Saturn",
+  "radius": 58232.0,
+  "radius_raw": "58232±6[17] (136775 for A Ring)",
+  "type": "",
+  "mass": "568317±26[17]"
+ },
+ {
+  "table": 0,
+  "raw": "Uranus",
+  "radius": 25362.0,
+  "radius_raw": "25362±7[17]",
+  "type": "",
+  "mass": "86809.9±4.0[17]"
+ },
+ {
+  "table": 0,
+  "raw": "Neptune",
+  "radius": 24622.0,
+  "radius_raw": "24622±19[17]",
+  "type": "",
+  "mass": "102409.2±4.8[17]"
+ },
+ {
+  "table": 0,
+  "raw": "Earth",
+  "radius": 6371.0084,
+  "radius_raw": "6371.0084±0.0001[17]",
+  "type": "",
+  "mass": "5972.17±0.28[17]"
+ },
+ {
+  "table": 0,
+  "raw": "Venus",
+  "radius": 6051.8,
+  "radius_raw": "6051.8±1.0[17]",
+  "type": "",
+  "mass": "4867.31±0.23[17]"
+ },
+ {
+  "table": 0,
+  "raw": "Mars",
+  "radius": 3389.5,
+  "radius_raw": "3389.5±0.2[17]",
+  "type": "",
+  "mass": "641.691±0.030[17]"
+ },
+ {
+  "table": 0,
+  "raw": "Ganymede Jupiter III",
+  "radius": 2632.27,
+  "radius_raw": "2632.27±0.1[25]",
+  "type": "",
+  "mass": "148.148±0.003[a]"
+ },
+ {
+  "table": 0,
+  "raw": "Titan Saturn VI",
+  "radius": 2574.765,
+  "radius_raw": "2574.765±0.018[28]",
+  "type": "",
+  "mass": "134.5180354±0.0030232[29]"
+ },
+ {
+  "table": 0,
+  "raw": "Mercury",
+  "radius": 2439.4,
+  "radius_raw": "2439.4±0.1[17]",
+  "type": "",
+  "mass": "330.103±0.021[17]"
+ },
+ {
+  "table": 0,
+  "raw": "Callisto Jupiter IV",
+  "radius": 2410.3,
+  "radius_raw": "2410.3±1.5[32]",
+  "type": "",
+  "mass": "107.594"
+ },
+ {
+  "table": 0,
+  "raw": "Io Jupiter I",
+  "radius": 1824.2,
+  "radius_raw": "1824.2±0.2[34]",
+  "type": "",
+  "mass": "89.296[35]"
+ },
+ {
+  "table": 0,
+  "raw": "Moon Earth I",
+  "radius": 1737.4,
+  "radius_raw": "1737.4±0.1[37]",
+  "type": "",
+  "mass": "73.46[38]"
+ },
+ {
+  "table": 0,
+  "raw": "Europa Jupiter II",
+  "radius": 1560.8,
+  "radius_raw": "1560.8±0.3[40]",
+  "type": "",
+  "mass": "48.00"
+ },
+ {
+  "table": 0,
+  "raw": "Triton Neptune I",
+  "radius": 1353.4,
+  "radius_raw": "1353.4±0.9[b][42]",
+  "type": "",
+  "mass": "21.39±0.03"
+ },
+ {
+  "table": 0,
+  "raw": "Pluto 134340",
+  "radius": 1188.3,
+  "radius_raw": "1188.3±0.8[44]",
+  "type": "",
+  "mass": "13.03±0.03"
+ },
+ {
+  "table": 0,
+  "raw": "Eris 136199",
+  "radius": 1163.0,
+  "radius_raw": "1163±6[c][46]",
+  "type": "",
+  "mass": "16.38±0.2[d]"
+ },
+ {
+  "table": 0,
+  "raw": "Titania Uranus III",
+  "radius": 788.4,
+  "radius_raw": "788.4±0.6[49]",
+  "type": "",
+  "mass": "3.338±0.022[f]"
+ },
+ {
+  "table": 0,
+  "raw": "Haumea 136108",
+  "radius": 772.0,
+  "radius_raw": "772+20 −19[52]",
+  "type": "",
+  "mass": "3.95244+0.01109 −0.01103[54]"
+ },
+ {
+  "table": 0,
+  "raw": "Rhea Saturn V",
+  "radius": 764.045,
+  "radius_raw": "764.045±0.13[i]",
+  "type": "",
+  "mass": "2.3064854±0.0000522[29]"
+ },
+ {
+  "table": 0,
+  "raw": "Oberon Uranus IV",
+  "radius": 761.4,
+  "radius_raw": "761.4±2.6[b][42]",
+  "type": "",
+  "mass": "3.209±0.032[j]"
+ },
+ {
+  "table": 0,
+  "raw": "Iapetus Saturn VIII",
+  "radius": 734.4,
+  "radius_raw": "734.4±2.8 [58][29]",
+  "type": "",
+  "mass": "1.806"
+ },
+ {
+  "table": 0,
+  "raw": "Makemake 136472",
+  "radius": 715.0,
+  "radius_raw": "715±7[59]",
+  "type": "",
+  "mass": "2.69±0.20[60][k]"
+ },
+ {
+  "table": 0,
+  "raw": "Gonggong 225088",
+  "radius": 615.0,
+  "radius_raw": "615±25[61][k]",
+  "type": "",
+  "mass": "1.75±0.07[61]"
+ },
+ {
+  "table": 0,
+  "raw": "Charon Pluto I",
+  "radius": 606.0,
+  "radius_raw": "606.0±0.5[44]",
+  "type": "",
+  "mass": "1.5897±0.0045[45]"
+ },
+ {
+  "table": 0,
+  "raw": "Umbriel Uranus II",
+  "radius": 582.4,
+  "radius_raw": "582.4±0.8[63]",
+  "type": "",
+  "mass": "1.280±0.010[l]"
+ },
+ {
+  "table": 0,
+  "raw": "Ariel Uranus I",
+  "radius": 578.9,
+  "radius_raw": "578.9±0.6[42]",
+  "type": "",
+  "mass": "1.2500±0.0084[m]"
+ },
+ {
+  "table": 0,
+  "raw": "Dione Saturn IV",
+  "radius": 561.4,
+  "radius_raw": "561.4±0.4[58][29]",
+  "type": "",
+  "mass": "1.0954868±0.0000246[29]"
+ },
+ {
+  "table": 0,
+  "raw": "Quaoar 50000",
+  "radius": 557.85,
+  "radius_raw": "557.85±4.7[67]",
+  "type": "",
+  "mass": "1.212±0.005[68]"
+ },
+ {
+  "table": 0,
+  "raw": "Tethys Saturn III",
+  "radius": 531.0,
+  "radius_raw": "531.0±0.6[70][71]",
+  "type": "",
+  "mass": "0.6174959±0.0000146[72]"
+ },
+ {
+  "table": 0,
+  "raw": "Ceres 1",
+  "radius": 469.72,
+  "radius_raw": "469.72±0.0075[74]",
+  "type": "",
+  "mass": "0.938392±0.000005[74]"
+ },
+ {
+  "table": 0,
+  "raw": "Orcus 90482",
+  "radius": 455.0,
+  "radius_raw": "455+25 −20[77]",
+  "type": "",
+  "mass": "0.548±0.010[48]"
+ },
+ {
+  "table": 0,
+  "raw": "Sedna 90377",
+  "radius": 450.0,
+  "radius_raw": "450+160 −130[78]",
+  "type": "",
+  "mass": "nan"
+ },
+ {
+  "table": 0,
+  "raw": "Salacia 120347",
+  "radius": 419.0,
+  "radius_raw": "419±22[79]",
+  "type": "",
+  "mass": "0.4861+0.0076 −0.0074[80][k]"
+ },
+ {
+  "table": 0,
+  "raw": "Aya 55565",
+  "radius": 401.0,
+  "radius_raw": "401+28 −40[82]",
+  "type": "",
+  "mass": "0.362[83][o]"
+ },
+ {
+  "table": 1,
+  "raw": "Máni 307261",
+  "radius": 398.0,
+  "radius_raw": "398±12",
+  "type": "cubewano",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "Achlys 208996",
+  "radius": 386.0,
+  "radius_raw": "386±6 (area equivalent)",
+  "type": "plutino; binary",
+  "mass": "≈ 200[p]"
+ },
+ {
+  "table": 1,
+  "raw": "2010 JO179 574372",
+  "radius": 375.0,
+  "radius_raw": "≈ 375±75[q]",
+  "type": "SDO",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "Chiminigagua 532037",
+  "radius": 371.0,
+  "radius_raw": "371+39 −42",
+  "type": "SDO; binary",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "Varda 174567",
+  "radius": 370.0,
+  "radius_raw": "370±7",
+  "type": "cubewano; binary",
+  "mass": "244±6[r]"
+ },
+ {
+  "table": 1,
+  "raw": "2021 DR15",
+  "radius": 358.0,
+  "radius_raw": "≈358[95][q]",
+  "type": "SDO",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "2017 OF201",
+  "radius": 350.0,
+  "radius_raw": "≈ 350[q]",
+  "type": "eTNO",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "Ixion 28978",
+  "radius": 348.4,
+  "radius_raw": "348.4+5.4 −4.4 (area equivalent)",
+  "type": "plutino",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "Goibniu 90568",
+  "radius": 340.0,
+  "radius_raw": "340±17",
+  "type": "cubewano",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "Ritona 145452",
+  "radius": 340.0,
+  "radius_raw": "340+28 −36",
+  "type": "cubewano",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "2015 RR245 523794",
+  "radius": 335.0,
+  "radius_raw": "≈ 335[q]",
+  "type": "resonant KBO (2:9)",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "Uni 55637",
+  "radius": 330.0,
+  "radius_raw": "330±19",
+  "type": "cubewano; binary",
+  "mass": "125±3[k]"
+ },
+ {
+  "table": 1,
+  "raw": "Varuna 20000",
+  "radius": 327.0,
+  "radius_raw": "327+77 −51",
+  "type": "cubewano",
+  "mass": "≈ 160"
+ },
+ {
+  "table": 1,
+  "raw": "2003 UZ413 455502",
+  "radius": 325.0,
+  "radius_raw": "325+0.5 −88",
+  "type": "plutino",
+  "mass": "≈ 300[s]"
+ },
+ {
+  "table": 1,
+  "raw": "Rumina 145451",
+  "radius": 322.0,
+  "radius_raw": "≈ 322",
+  "type": "SDO",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "2014 UZ224 (DeeDee)",
+  "radius": 318.0,
+  "radius_raw": "318+28 −30",
+  "type": "SDO",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "2026 ED138",
+  "radius": 317.5,
+  "radius_raw": "317.5–795",
+  "type": "cubewano[109]",
+  "mass": "nan"
+ },
+ {
+  "table": 1,
+  "raw": "Gǃkúnǁʼhòmdímà 229762",
+  "radius": 317.0,
+  "radius_raw": "317+5 −4",
+  "type": "SDO; binary",
+  "mass": "136.1±3.3"
+ },
+ {
+  "table": 1,
+  "raw": "2008 OG19 470599",
+  "radius": 310.0,
+  "radius_raw": "310+28 −56[q]",
+  "type": "SDO",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "Dysnomia Eris I",
+  "radius": 307.5,
+  "radius_raw": "307.5+60 −50",
+  "type": "moon of Eris",
+  "mass": "82±57"
+ },
+ {
+  "table": 1,
+  "raw": "2007 JJ43 278361",
+  "radius": 305.0,
+  "radius_raw": "305+85 −70[q]",
+  "type": "cubewano",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "2004 XR190 (Buffy) 612911",
+  "radius": 300.0,
+  "radius_raw": "300±85",
+  "type": "SDO",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "2005 QU182 303775",
+  "radius": 292.0,
+  "radius_raw": "292+78 −72",
+  "type": "SDO",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "2014 EZ51 523692",
+  "radius": 288.0,
+  "radius_raw": "> 288",
+  "type": "SDO",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "Xewioso 78799",
+  "radius": 283.0,
+  "radius_raw": "283+36 −37",
+  "type": "cubewano",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "2010 RE64 523639",
+  "radius": 280.5,
+  "radius_raw": "~280.5",
+  "type": "SDO",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "2014 AN55",
+  "radius": 280.5,
+  "radius_raw": "~280.5",
+  "type": "SDO",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "2005 UQ513 202421",
+  "radius": 275.0,
+  "radius_raw": "~275",
+  "type": "cubewano",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "Geyagugv 768325",
+  "radius": 275.0,
+  "radius_raw": "275±75[q]",
+  "type": "eTNO",
+  "mass": "nan"
+ },
+ {
+  "table": 1,
+  "raw": "Vesta 4",
+  "radius": 262.7,
+  "radius_raw": "262.7±0.1",
+  "type": "belt asteroid type V",
+  "mass": "259.0271±0.0058"
+ },
+ {
+  "table": 1,
+  "raw": "2003 VS2 84922",
+  "radius": 262.0,
+  "radius_raw": "262±4",
+  "type": "plutino",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "Pallas 2",
+  "radius": 256.0,
+  "radius_raw": "256±2",
+  "type": "belt asteroid type B",
+  "mass": "204±3"
+ },
+ {
+  "table": 1,
+  "raw": "2004 TY364 120348",
+  "radius": 256.0,
+  "radius_raw": "256+19 −20",
+  "type": "cubewano",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "2005 TB190 145480",
+  "radius": 254.0,
+  "radius_raw": "254+64 −58",
+  "type": "detached object",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "Enceladus Saturn II",
+  "radius": 252.1,
+  "radius_raw": "252.1±0.2",
+  "type": "moon of Saturn",
+  "mass": "108.0±0.1"
+ },
+ {
+  "table": 1,
+  "raw": "2002 TC302 84522",
+  "radius": 250.0,
+  "radius_raw": "250±7",
+  "type": "resonant SDO (2:5)",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "2018 VG18 (Farout)",
+  "radius": 250.0,
+  "radius_raw": "≈ 250[q]",
+  "type": "resonant SDO (2:9)",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "Miranda Uranus V",
+  "radius": 235.8,
+  "radius_raw": "235.8±0.7",
+  "type": "moon of Uranus",
+  "mass": "62.93±3.00"
+ },
+ {
+  "table": 1,
+  "raw": "Dziewanna 471143",
+  "radius": 235.0,
+  "radius_raw": "235+18 −5",
+  "type": "SDO",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "2002 XV93 612533",
+  "radius": 235.0,
+  "radius_raw": "235+22 −15",
+  "type": "plutino",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "1999 DE9 26375",
+  "radius": 231.0,
+  "radius_raw": "231±23",
+  "type": "resonant SDO (2:5)",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "2003 FY128 120132",
+  "radius": 230.0,
+  "radius_raw": "230±11",
+  "type": "SDO",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "2012 VP113 (Biden)",
+  "radius": 225.0,
+  "radius_raw": "≈ 225[q]",
+  "type": "sednoid",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "2002 VR128 84719",
+  "radius": 224.0,
+  "radius_raw": "224+24 −22",
+  "type": "plutino",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "Vanth Orcus I",
+  "radius": 221.0,
+  "radius_raw": "221±5",
+  "type": "moon of 90482 Orcus",
+  "mass": "87±8"
+ },
+ {
+  "table": 1,
+  "raw": "Hygiea 10",
+  "radius": 216.0,
+  "radius_raw": "216±4",
+  "type": "belt asteroid type C",
+  "mass": "87.4±6.9"
+ },
+ {
+  "table": 1,
+  "raw": "2004 NT33 444030",
+  "radius": 212.0,
+  "radius_raw": "212+44 −40",
+  "type": "cubewano",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "Proteus Neptune VIII",
+  "radius": 210.0,
+  "radius_raw": "210±7",
+  "type": "moon of Neptune",
+  "mass": "15.5–31[t]"
+ },
+ {
+  "table": 1,
+  "raw": "Chaos 19521",
+  "radius": 208.0,
+  "radius_raw": "208+42 −15 equivalent",
+  "type": "cubewano",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "2001 QF298 469372",
+  "radius": 204.0,
+  "radius_raw": "204+20 −22",
+  "type": "plutino",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "Huya 38628",
+  "radius": 203.0,
+  "radius_raw": "203±8",
+  "type": "plutino; binary",
+  "mass": "40.1"
+ },
+ {
+  "table": 1,
+  "raw": "2004 PF115 175113",
+  "radius": 203.0,
+  "radius_raw": "203+49 −38",
+  "type": "plutino",
+  "mass": "–"
+ },
+ {
+  "table": 1,
+  "raw": "Ilmarë Varda I",
+  "radius": 202.0,
+  "radius_raw": "202±20",
+  "type": "moon of 174567 Varda",
+  "mass": "22"
+ },
+ {
+  "table": 2,
+  "raw": "2004 UX10 144897",
+  "radius": 199.0,
+  "radius_raw": "199+16 −20",
+  "type": "plutino",
+  "mass": "≳ 30"
+ },
+ {
+  "table": 2,
+  "raw": "1993 SC 15789",
+  "radius": 199.0,
+  "radius_raw": "199+55 −86",
+  "type": "plutino",
+  "mass": "≈ 47"
+ },
+ {
+  "table": 2,
+  "raw": "Mimas Saturn I",
+  "radius": 197.49,
+  "radius_raw": "197.49±0.07",
+  "type": "moon of Saturn",
+  "mass": "37.5094±0.0023"
+ },
+ {
+  "table": 2,
+  "raw": "Actaea Salacia I",
+  "radius": 196.0,
+  "radius_raw": "196±16",
+  "type": "moon of 120347 Salacia",
+  "mass": "20"
+ },
+ {
+  "table": 2,
+  "raw": "1998 SN165 35671",
+  "radius": 196.0,
+  "radius_raw": "196±20",
+  "type": "cubewano",
+  "mass": "nan"
+ },
+ {
+  "table": 2,
+  "raw": "2002 KX14 119951",
+  "radius": 194.6,
+  "radius_raw": "194.6±4.4",
+  "type": "cubewano",
+  "mass": "nan"
+ },
+ {
+  "table": 2,
+  "raw": "Hiʻiaka Haumea I",
+  "radius": 185.0,
+  "radius_raw": "185±10",
+  "type": "moon of Haumea",
+  "mass": "16±2"
+ },
+ {
+  "table": 2,
+  "raw": "2001 UR163 42301",
+  "radius": 176.0,
+  "radius_raw": "176±42",
+  "type": "resonant KBO (4:9)",
+  "mass": "nan"
+ },
+ {
+  "table": 2,
+  "raw": "Nereid Neptune II",
+  "radius": 170.0,
+  "radius_raw": "170±25",
+  "type": "moon of Neptune",
+  "mass": "35.7"
+ },
+ {
+  "table": 2,
+  "raw": "1996 TL66 15874",
+  "radius": 170.0,
+  "radius_raw": "170±10",
+  "type": "SDO",
+  "mass": "nan"
+ },
+ {
+  "table": 2,
+  "raw": "2004 XA192 230965",
+  "radius": 170.0,
+  "radius_raw": "170+60 −48",
+  "type": "SDO",
+  "mass": "nan"
+ },
+ {
+  "table": 2,
+  "raw": "Interamnia 704",
+  "radius": 166.0,
+  "radius_raw": "166±3",
+  "type": "belt asteroid type F",
+  "mass": "35.2±5.1"
+ },
+ {
+  "table": 2,
+  "raw": "2007 OC10 470316",
+  "radius": 165.0,
+  "radius_raw": "165±28",
+  "type": "SDO",
+  "mass": "nan"
+ },
+ {
+  "table": 2,
+  "raw": "Europa 52",
+  "radius": 160.0,
+  "radius_raw": "160±2",
+  "type": "belt asteroid type C",
+  "mass": "23.9±3.8"
+ },
+ {
+  "table": 2,
+  "raw": "1999 CD158 469306",
+  "radius": 155.0,
+  "radius_raw": "< 155",
+  "type": "resonant KBO (4:7)",
+  "mass": "≈ 48"
+ },
+ {
+  "table": 2,
+  "raw": "2023 KQ14 (Ammonite)",
+  "radius": 150.0,
+  "radius_raw": "150±40[q]",
+  "type": "sednoid",
+  "mass": "nan"
+ },
+ {
+  "table": 2,
+  "raw": "Davida 511",
+  "radius": 149.0,
+  "radius_raw": "149±2",
+  "type": "belt asteroid type C",
+  "mass": "26.6±7.3"
+ },
+ {
+  "table": 2,
+  "raw": "2002 TX300 55636",
+  "radius": 143.0,
+  "radius_raw": "143±5",
+  "type": "cubewano, Haumea family",
+  "mass": "≈ 11"
+ },
+ {
+  "table": 2,
+  "raw": "2003 OP32 120178",
+  "radius": 137.0,
+  "radius_raw": "137+24 −12.",
+  "type": "cubewano, Haumea family",
+  "mass": "≈ 45"
+ },
+ {
+  "table": 2,
+  "raw": "Sylvia 87",
+  "radius": 137.0,
+  "radius_raw": "137±2",
+  "type": "outer belt asteroid type X; trinary",
+  "mass": "14.3±0.5"
+ },
+ {
+  "table": 2,
+  "raw": "Lempo 47171",
+  "radius": 136.0,
+  "radius_raw": "136±9",
+  "type": "plutino; trinary",
+  "mass": "6.71"
+ },
+ {
+  "table": 2,
+  "raw": "Eunomia 15",
+  "radius": 135.0,
+  "radius_raw": "135±2",
+  "type": "belt asteroid type S",
+  "mass": "30.5±1.9"
+ },
+ {
+  "table": 2,
+  "raw": "Hyperion Saturn VII",
+  "radius": 135.0,
+  "radius_raw": "135±4",
+  "type": "moon of Saturn",
+  "mass": "5.62±0.05"
+ },
+ {
+  "table": 2,
+  "raw": "Euphrosyne 31",
+  "radius": 134.0,
+  "radius_raw": "134±2",
+  "type": "belt asteroid type C; binary",
+  "mass": "16.5±2.6"
+ },
+ {
+  "table": 2,
+  "raw": "1998 SM165 26308",
+  "radius": 134.0,
+  "radius_raw": "134±14",
+  "type": "resonant KBO (1:2)",
+  "mass": "6.87±1.8"
+ },
+ {
+  "table": 2,
+  "raw": "2013 KY18",
+  "radius": 133.1,
+  "radius_raw": "133.1±2.0",
+  "type": "Neptune trojan",
+  "mass": "nan"
+ },
+ {
+  "table": 2,
+  "raw": "Cybele 65",
+  "radius": 131.5,
+  "radius_raw": "131.5±1.5",
+  "type": "outer belt asteroid type C",
+  "mass": "14.8±1.8"
+ },
+ {
+  "table": 2,
+  "raw": "Juno 3",
+  "radius": 127.0,
+  "radius_raw": "127±1",
+  "type": "belt asteroid type S",
+  "mass": "27.0±2.4"
+ },
+ {
+  "table": 2,
+  "raw": "Mbabamwanawaresa 184314",
+  "radius": 126.0,
+  "radius_raw": "126+32 −10[q]",
+  "type": "TNO",
+  "mass": "nan"
+ },
+ {
+  "table": 2,
+  "raw": "Hiisi Lempo II",
+  "radius": 126.0,
+  "radius_raw": "126±8",
+  "type": "secondary of 47171 Lempo",
+  "mass": "5.273"
+ },
+ {
+  "table": 2,
+  "raw": "Hektor 624",
+  "radius": 125.0,
+  "radius_raw": "125±13",
+  "type": "Jupiter trojan (L4) type D; binary",
+  "mass": "7.9±1.4"
+ },
+ {
+  "table": 2,
+  "raw": "Chariklo 10199",
+  "radius": 124.8,
+  "radius_raw": "124.8+3.0 −2.3",
+  "type": "centaur; has rings",
+  "mass": "6.4±0.5"
+ },
+ {
+  "table": 2,
+  "raw": "Sila 79360",
+  "radius": 124.0,
+  "radius_raw": "124±15",
+  "type": "cubewano; binary",
+  "mass": "5.89"
+ },
+ {
+  "table": 2,
+  "raw": "2007 RW10 309239",
+  "radius": 124.0,
+  "radius_raw": "124±15",
+  "type": "quasi-satellite of Neptune",
+  "mass": "nan"
+ },
+ {
+  "table": 2,
+  "raw": "Altjira 148780",
+  "radius": 123.0,
+  "radius_raw": "123+19 −70",
+  "type": "cubewano; binary",
+  "mass": "2.388"
+ },
+ {
+  "table": 2,
+  "raw": "Nunam 79360",
+  "radius": 118.0,
+  "radius_raw": "118±15",
+  "type": "secondary of 79360 Sila",
+  "mass": "4.892"
+ },
+ {
+  "table": 2,
+  "raw": "Bamberga 324",
+  "radius": 114.0,
+  "radius_raw": "114±2",
+  "type": "belt asteroid type C",
+  "mass": "10.2±0.9"
+ },
+ {
+  "table": 2,
+  "raw": "Patientia 451",
+  "radius": 112.9,
+  "radius_raw": "112.9±2.3",
+  "type": "belt asteroid type C",
+  "mass": "10.9±5.3"
+ },
+ {
+  "table": 2,
+  "raw": "Psyche 16",
+  "radius": 112.0,
+  "radius_raw": "112±2",
+  "type": "belt asteroid type M",
+  "mass": "26.2±2.9"
+ },
+ {
+  "table": 2,
+  "raw": "Ceto 65489",
+  "radius": 112.0,
+  "radius_raw": "112±5",
+  "type": "extended centaur; binary",
+  "mass": "5.4±0.4"
+ },
+ {
+  "table": 2,
+  "raw": "Herculina 532",
+  "radius": 111.2,
+  "radius_raw": "111.2±2.4",
+  "type": "belt asteroid type S",
+  "mass": "10"
+ },
+ {
+  "table": 2,
+  "raw": "Moon of 148780 Altjira",
+  "radius": 110.0,
+  "radius_raw": "110+17 −62",
+  "type": "secondary of 148780 Altjira",
+  "mass": "1.695"
+ },
+ {
+  "table": 2,
+  "raw": "Leleākūhonua 541132",
+  "radius": 110.0,
+  "radius_raw": "110+14 −10",
+  "type": "sednoid",
+  "mass": "nan"
+ },
+ {
+  "table": 2,
+  "raw": "Thisbe 88",
+  "radius": 109.0,
+  "radius_raw": "109±2",
+  "type": "belt asteroid type B",
+  "mass": "11.6±2.2"
+ },
+ {
+  "table": 2,
+  "raw": "Doris 48",
+  "radius": 108.0,
+  "radius_raw": "108±2",
+  "type": "belt asteroid type C",
+  "mass": "6.9±2.9"
+ },
+ {
+  "table": 2,
+  "raw": "Phoebe Saturn IX",
+  "radius": 106.5,
+  "radius_raw": "106.5±0.7",
+  "type": "moon of Saturn",
+  "mass": "8.29±0.01"
+ },
+ {
+  "table": 2,
+  "raw": "Moon of 38628 Huya",
+  "radius": 106.0,
+  "radius_raw": "106±15",
+  "type": "moon of 38628 Huya",
+  "mass": "5.1"
+ },
+ {
+  "table": 2,
+  "raw": "Fortuna 19",
+  "radius": 105.5,
+  "radius_raw": "105.5±1.0",
+  "type": "belt asteroid type G",
+  "mass": "8.8±1.4"
+ },
+ {
+  "table": 2,
+  "raw": "Camilla 107",
+  "radius": 105.0,
+  "radius_raw": "105±4",
+  "type": "outer belt asteroid type C; trinary",
+  "mass": "11.2±0.3"
+ },
+ {
+  "table": 2,
+  "raw": "Themis 24",
+  "radius": 104.0,
+  "radius_raw": "104±2",
+  "type": "belt asteroid type C",
+  "mass": "6.2±2.9"
+ },
+ {
+  "table": 2,
+  "raw": "Amphitrite 29",
+  "radius": 102.0,
+  "radius_raw": "102±1",
+  "type": "belt asteroid type S",
+  "mass": "12.7±2.0"
+ }
+]

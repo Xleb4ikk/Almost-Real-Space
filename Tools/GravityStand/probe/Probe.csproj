@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants>$(DefineConstants);UNITY_5_3_OR_NEWER</DefineConstants>
+    <GalilegoScripts>$(MSBuildThisFileDirectory)..\..\..\Assets\_Project\Scripts\</GalilegoScripts>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\P1bTests\UnityStubs.cs" />
+    <Compile Include="Stubs.cs" />
+    <Compile Include="Program.cs" />
+
+    <Compile Include="$(GalilegoScripts)Core\**\*.cs" LinkBase="Core" />
+    <Compile Include="$(GalilegoScripts)Trajectory\Prediction\KeplerMath.cs" Link="KeplerMath.cs" />
+    <Compile Include="$(GalilegoScripts)Universe\OrbitingBody.cs" />
+    <Compile Include="$(GalilegoScripts)Universe\StarSystem.cs" />
+    <Compile Include="$(GalilegoScripts)Universe\SystemBlueprint.cs" />
+    <Compile Include="$(GalilegoScripts)Ephemeris\BakedEphemeris.cs" />
+    <Compile Include="$(GalilegoScripts)Ephemeris\EphemerisBaker.cs" />
+    <Compile Include="$(GalilegoScripts)Ephemeris\EphemerisRangeException.cs" />
+    <Compile Include="$(GalilegoScripts)Ephemeris\Rkn1210Coefficients.cs" />
+    <Compile Include="$(GalilegoScripts)Ephemeris\Rkn1210Stepper.cs" />
+    <Compile Include="$(GalilegoScripts)GravityStand\GravityStandTime.cs" />
+    <Compile Include="$(GalilegoScripts)GravityStand\SolarSystem100Dataset.cs" />
+    <Compile Include="$(GalilegoScripts)GravityStand\SolarSystem100Builder.cs" />
+    <Compile Include="$(GalilegoScripts)GravityStand\GravityStandEphemerisPlan.cs" />
+    <Compile Include="$(GalilegoScripts)GravityStand\GravityStandEphemerisService.cs" />
+  </ItemGroup>
+</Project>

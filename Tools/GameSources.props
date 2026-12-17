@@ -70,6 +70,14 @@
     <!-- Trajectory\Display -->
     <Compile Include="$(GalilegoScripts)Trajectory\Display\TrajectoryRenderer.cs" />
 
+    <!-- GravityStand (pure C# dataset, time base, 100-body builder, ephemeris service) -->
+    <Compile Include="$(GalilegoScripts)GravityStand\GravityStandTime.cs" />
+    <Compile Include="$(GalilegoScripts)GravityStand\SolarSystem100Dataset.cs" />
+    <Compile Include="$(GalilegoScripts)GravityStand\SolarSystem100Builder.cs" />
+    <Compile Include="$(GalilegoScripts)GravityStand\GravityStandEphemerisPlan.cs" />
+    <Compile Include="$(GalilegoScripts)GravityStand\GravityStandEphemerisService.cs" />
+    <Compile Include="$(GalilegoScripts)GravityStand\GravityStandNasaReference.cs" />
+
     <!-- Universe -->
     <Compile Include="$(GalilegoScripts)Universe\OrbitingBody.cs" />
     <Compile Include="$(GalilegoScripts)Universe\StarSystem.cs" />
