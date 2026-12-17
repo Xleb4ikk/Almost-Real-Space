@@ -527,14 +527,30 @@ namespace Galilego.Tablet
 
             rowPark = Row();
             rowPark.Add(FieldLabel("Перицентр, км"));
-            fPark = Field(ctl.Settings.ParkAltitudeKm, v => ctl.Settings.ParkAltitudeKm = v);
+            fPark = Field(ctl.Settings.ParkAltitudeKm, v =>
+            {
+                if (Math.Abs(v - ctl.Settings.ParkAltitudeKm) < 1e-9d) { return; }
+                ctl.Settings.ParkAltitudeKm = v;
+                if (ctl.Settings.Mode == PlannerMode.Transfer && !ctl.Settings.UseCurrentOrbit)
+                {
+                    ctl.Clear("Орбита отлёта изменена: найдите окна заново.");
+                }
+            });
             fPark.tooltip = "Высота перицентра орбиты отлёта (режим «Задать»).";
             rowPark.Add(fPark);
             secOrbit.Add(rowPark);
 
             rowApo = Row();
             rowApo.Add(FieldLabel("Апоцентр, км"));
-            fApo = Field(ctl.Settings.ParkApoapsisKm, v => ctl.Settings.ParkApoapsisKm = v);
+            fApo = Field(ctl.Settings.ParkApoapsisKm, v =>
+            {
+                if (Math.Abs(v - ctl.Settings.ParkApoapsisKm) < 1e-9d) { return; }
+                ctl.Settings.ParkApoapsisKm = v;
+                if (ctl.Settings.Mode == PlannerMode.Transfer && !ctl.Settings.UseCurrentOrbit)
+                {
+                    ctl.Clear("Орбита отлёта изменена: найдите окна заново.");
+                }
+            });
             fApo.tooltip = "Высота апоцентра орбиты отлёта; равна перицентру — круговая.";
             rowApo.Add(fApo);
             secOrbit.Add(rowApo);
@@ -546,7 +562,14 @@ namespace Galilego.Tablet
 
             rowArr = Row();
             rowArr.Add(FieldLabel("Высота, км"));
-            fArr = Field(ctl.Settings.ArrivalAltitudeKm, v => ctl.Settings.ArrivalAltitudeKm = v);
+            fArr = Field(ctl.Settings.ArrivalAltitudeKm, v =>
+            {
+                if (Math.Abs(v - ctl.Settings.ArrivalAltitudeKm) < 1e-9d) { return; }
+                ctl.Settings.ArrivalAltitudeKm = v;
+                ctl.Clear(ctl.Settings.Mode == PlannerMode.Flyby
+                    ? "Высота прибытия изменена: найдите маршруты заново."
+                    : "Высота прибытия изменена: найдите окна заново.");
+            });
             fArr.tooltip = "Конечная высота (перицентр) у цели.";
             rowArr.Add(fArr);
             secArrival.Add(rowArr);
@@ -567,6 +590,9 @@ namespace Galilego.Tablet
             rowStay.AddManipulator(new Clickable(() =>
             {
                 ctl.Settings.StayAtBody = !ctl.Settings.StayAtBody;
+                ctl.Clear(ctl.Settings.StayAtBody
+                    ? "Прибытие с захватом: найдите окна или маршруты заново."
+                    : "Прибытие пролётом: найдите окна или маршруты заново.");
                 Touch();
             }));
             AttachCheckTip(rowStay, StayAtBodyTip);

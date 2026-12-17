@@ -428,3 +428,65 @@ Still open (v1 limits, not regressions): same-parent-only bodies (the moon
 targets), 0-rev Lambert only (no multi-rev resonant branches), and the local
 n-body corrector can still fail on high-speed powered home-planet flybys —
 such drafts are now always reported as `Refined = false` / `Preliminary`.
+
+## Audit fixes 4 (2026-12-18, real game bodies and n-body draft gates)
+
+Audit against the skill on the real game bodies/ephemerides (`Sol, Terra,
+Артемида, Aeolus, Metus`) with a standalone n-body replay found four defects;
+all are fixed here:
+
+* **Route search now validates the real departure orbit.** After
+  `RouteSearch.Search`, `MultiFlybyPlanner.FindRoutes` runs the same
+  `ShipDeparture` + first-flyby recomputation as `MakeDraftCo`
+  (`ApplyActualDeparture`) from the current ship orbit and updates the
+  candidate's `DepDv`, first `Flyby`, `FlybyDv`, `DeficitDv`, `Total` and
+  feasibility before sorting. Candidates that would fail at draft time are
+  dropped instead of being listed as feasible. Measured before the fix:
+  `Terra→Terra→Aeolus` best candidate was listed as `feasible=True` at
+  6 710.7 m/s but `MakeDraft` rejected it with a 907 m/s flyby-turn deficit;
+  after the fix the returned top candidate is the buildable 6 839.9 m/s route
+  (all 12 one-via pairs × both vias = 72 returned routes build a patched
+  draft; before: 5 feasible candidates failed). For the background worker,
+  `PlannerController` puts a ship-state snapshot into `RouteRequest`
+  (`HasShipSnapshot/ShipRelPosAtNow/ShipRelVelAtNow`) so the worker never
+  calls the main-thread-only `TryShipState`/`ShipBody`. Per-order candidate
+  cap was raised from 6 to 8 to leave replacements after rejection; 4-via
+  six-order search stays at ~1.6–3.0 s headless.
+* **Achieved n-body periapsis is checked, not just the aim tolerance.** The
+  periapsis rung of every shooting ladder now targets
+  `FlybyPeriToleranceM = 100 m` (was 10 km) and `MakeDraftCo` checks the
+  osculating periapsis of the actual n-body state before and after every
+  flyby impulse against `Rp,min = R + SafeAltitude`, and the arrival target
+  against the safe target radius. Measured before: `Terra→Terra→Aeolus`
+  refined draft put the Terra periapsis node at 1 237.1 km (94.1 km altitude,
+  below the 102 km safe altitude and inside the 100 km atmosphere) because a
+  7.9 km miss was accepted under the 10 km rung; after the fix the same route
+  gives 1 246.0 km (103.0 km altitude). `TryOsculatingPeriapsis` computes
+  `rp = p/(1+e)` from the planet-relative state; any failed gate keeps the
+  patched plan and marks it `Preliminary`.
+* **N-body ΔV growth gate.** After a converged n-body chain, the draft
+  compares the actual impulse sum with `PatchedDv`:
+  `allowed = max(100 m/s, 5 % · PatchedDv)`. If exceeded, the draft is rolled
+  back to patched-conic impulses with `Refined=false`, `Preliminary=true` and
+  an explicit note instead of being exported as a refined plan. Measured
+  before: `Terra→Aeolus→Metus` (weak flyby at Aeolus at 1 617 000 km altitude)
+  showed `Ideal 8 014 → n-body 10 540 m/s` (+2 526 m/s, +31.5%) with
+  `Refined=True` and an empty note; after the fix the gate catches the
+  2 510 m/s growth (allowed 401 m/s), returns the 8 029 m/s patched sketch and
+  marks it `Preliminary`. The 100 m aim tolerance also forces the shooting
+  ladder to actually converge instead of stopping at its old 10 km rung.
+* **UI invalidation on arrival/settings changes.** `PlannerView` now calls
+  `PlannerController.Clear` when the arrival altitude, the «Остаться у тела»
+  capture/probe toggle, or either departure-orbit altitude field changes, so
+  the next draft cannot be built from a stale `RouteRequest`/`RouteSpec`.
+  (`fPark`/`fApo` clear only in direct-transfer mode with «Задать».)
+* `Tools/RouteCheck` adds regression checks for
+  `FindRoutes.Total == PatchedDv` and the background ship-state snapshot path:
+  **137 checks, 0 failures**; `Tools/PlannerCheck` + Python oracles and the
+  skill oracle stay green.
+
+Remaining limits (not fixed here): same-parent-only bodies (Артемида and
+planet↔moon chains), one-rev Lambert only, weak very-far flybys that fail the
+n-body ΔV gate now fall back to `Preliminary` rather than being exported as
+refined, and the ΔV tank budget passed to the planner is still `NaN` in
+`NavTabletStation.AttachPlannerOnce` (no fuel-budget filtering).

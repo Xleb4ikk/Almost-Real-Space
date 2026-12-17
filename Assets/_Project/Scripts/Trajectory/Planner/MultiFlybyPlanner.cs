@@ -20,6 +20,9 @@ namespace Galilego.Planning
         public double ShortHorizonS = 3d * 86400d;
         public int MaxVias = 4;
         public int TopK = 12;
+        /// <summary>Снимок состояния корабля относительно тела старта на момент now (для фонового поиска: TryShipState/ShipBody только главный поток).</summary>
+        public bool HasShipSnapshot;
+        public Vector3d ShipRelPosAtNow, ShipRelVelAtNow;
     }
 
     /// <summary>Движок маршрутов с несколькими пролётами: сборка спецификации, перебор порядков и черновик плана.</summary>
@@ -27,12 +30,25 @@ namespace Galilego.Planning
     {
         /// <summary>
         /// Принятый допуск промаха n-body-уточнения (м): жёсткий предел вместо прежних 1e6 м.
-        /// Стрельба всё ещё целится с допусками лестницы (1e4 м у периапсиса); если итерации
-        /// остановились чуть выше них, но промах ≤ 100 км (≪ радиуса планет игры), план
-        /// принимается с примечанием; выше — уточнение считается несошедшимся (Preliminary,
-        /// патч-коники). 100 км — объявленный гейт (<= 12 % радиуса Metus, <= 9 % Terra).
+        /// Финальная цель лестницы у периапсиса — 100 м (как у прямого захвата); если итерации
+        /// остановились выше неё, но промах ≤ 100 км, план принимается с примечанием только
+        /// после проверки фактического периапсиса и роста ΔV; выше — уточнение не сошлось
+        /// (Preliminary, патч-коники).
         /// </summary>
         public const double AcceptMissM = 1e5d;
+
+        /// <summary>Допуск финального наведения на периапсис пролёта/захвата (м).</summary>
+        internal const double FlybyPeriToleranceM = 100d;
+
+        /// <summary>
+        /// Допустимый рост ΔV после n-body-коррекции относительно патч-конической оценки:
+        /// max(100 м/с, 5 % от PatchedDv). Превышение означает, что локальный корректор
+        /// «дотянул» план ценой другого манёвра (типично для слабого дальнего пролёта, где
+        /// патч-коника считает встречу мгновенной) — план откатывается к патч-коникам и
+        /// помечается Preliminary, а не экспортируется молча дороже найденного маршрута.
+        /// </summary>
+        internal const double MaxNBodyDvGrowthFraction = 0.05d;
+        internal const double MaxNBodyDvGrowthFloorM = 100d;
 
         public static bool TryBuildSpec(IPlannerWorld w, RouteRequest rq, int[] bodies, double now, double shipRadius,
             out RouteSpec spec, out string why)
@@ -121,9 +137,27 @@ namespace Galilego.Planning
                 if (w.ParentOf(b) != parent) { why = "Тело " + w.BodyName(b) + " обращается вокруг другого тела."; return all; }
             }
 
+            // Снимок орбиты корабля: основной поток (PlannerController) кладёт его в RouteRequest,
+            // чтобы фоновый поиск не трогал TryShipState/ShipBody (они не потокобезопасны).
+            bool haveShip = false;
+            Vector3d shipRel = Vector3d.Zero, shipVel = Vector3d.Zero;
+            if (rq.HasShipSnapshot)
+            {
+                shipRel = rq.ShipRelPosAtNow; shipVel = rq.ShipRelVelAtNow;
+                haveShip = shipRel.IsFinite && shipVel.IsFinite;
+            }
+            else if (w.ShipBody() == rq.From && w.TryShipState(out Vector3d sp0, out Vector3d sv0)
+                && w.TryBodyState(rq.From, now, out Vector3d bp0, out Vector3d bv0))
+            {
+                shipRel = sp0 - bp0; shipVel = sv0 - bv0;
+                haveShip = shipRel.IsFinite && shipVel.IsFinite;
+            }
+            if (!haveShip) { why = "Нет состояния корабля."; return all; }
+
             List<int[]> orders = UniqueOrders(via, rq.OptimizeOrder);
-            int perOrder = orders.Count > 1 ? Math.Min(6, rq.TopK) : rq.TopK;
+            int perOrder = orders.Count > 1 ? Math.Min(8, rq.TopK) : rq.TopK;
             string lastWhy = "";
+            string firstRejectWhy = "";
             foreach (int[] order in orders)
             {
                 ct.ThrowIfCancellationRequested();
@@ -144,7 +178,18 @@ namespace Galilego.Planning
                 }
 
                 List<RouteSolution> found = RouteSearch.Search(spec, win, perOrder, ct);
-                all.AddRange(found);
+                foreach (RouteSolution sol in found)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (ApplyActualDeparture(w, rq, spec, sol, now, shipRel, shipVel, out string rejectWhy))
+                    {
+                        all.Add(sol);
+                    }
+                    else if (string.IsNullOrEmpty(firstRejectWhy))
+                    {
+                        firstRejectWhy = rejectWhy;
+                    }
+                }
             }
 
             // Сначала выполнимые маршруты (внутри — по ΔV): невыполнимый «недобор» не должен
@@ -165,11 +210,119 @@ namespace Galilego.Planning
             if (result.Count == 0)
             {
                 if (!string.IsNullOrEmpty(lastWhy)) { why = lastWhy; }
+                else if (!string.IsNullOrEmpty(firstRejectWhy)) { why = firstRejectWhy; }
                 else if (rq.MaxFlightDays > 0d) { why = "За " + rq.MaxFlightDays.ToString("0.##") + " сут маршрут не найден: увеличьте лимит или измените тела."; }
                 else { why = "Маршруты не найдены: измените набор тел или цель."; }
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// Пересчитывает кандидата маршрута по РЕАЛЬНОЙ текущей орбите корабля: ShipDeparture и
+        /// геометрия первого пролёта те же, что в MakeDraftCo. Кандидаты, которые нельзя построить
+        /// из текущей орбиты (отлёт не найден, недобор поворота у первого/любого via, выход за
+        /// лимит времени), отбрасываются; стоимость и Feasible обновляются до сортировки.
+        /// </summary>
+        private static bool ApplyActualDeparture(IPlannerWorld w, RouteRequest rq, RouteSpec spec, RouteSolution sol,
+            double now, Vector3d shipRel, Vector3d shipVel, out string why)
+        {
+            why = "";
+            if (sol == null || !sol.Valid || sol.Flybys == null || sol.Flybys.Length == 0
+                || sol.Legs == null || sol.Legs.Length < 2 || sol.Times == null || sol.Times.Length < 3)
+            {
+                why = "Некорректный кандидат маршрута.";
+                return false;
+            }
+
+            double muA = w.Mu(rq.From), minPer = w.Radius(rq.From) + w.SafeAltitude(rq.From);
+            var leg1 = new TransferSpec
+            {
+                MuCentral = spec.MuCentral, MinCentralRadius = spec.MinCentralRadius,
+                From = spec.Tracks[0], To = spec.Tracks[1], Normal = spec.Normal, Prograde = true,
+                MuFrom = spec.MuFrom, ParkRadiusFrom = spec.ParkRadiusFrom, ParkEccentricityFrom = 0d,
+                MuTo = spec.MuVia[1] > 0d ? spec.MuVia[1] : spec.MuTo,
+                ParkRadiusTo = spec.ViaMinPeriapsis[1] > 0d ? spec.ViaMinPeriapsis[1] : spec.ParkRadiusTo,
+                Capture = CaptureKind.None,
+            };
+            double period = 2d * Math.PI * Math.Sqrt(Math.Pow(1d / Math.Abs((2d / shipRel.Magnitude) - (shipVel.SqrMagnitude / muA)), 3d) / muA);
+            double phaseSearch = 3d * 86400d;
+            if (!double.IsFinite(period) || period > phaseSearch) { period = phaseSearch; }
+            IShipTrack ship = new KeplerShipTrack(muA, now, shipRel, shipVel);
+            double from = Math.Max(now + rq.LeadTimeS, sol.Times[0] - period);
+            if (!ShipDeparture.Find(leg1, muA, minPer, ship, sol.Times[1], from, Math.Max(from + period, sol.Times[0] + period), 600, out DeparturePlan dep))
+            {
+                why = "Не удалось построить отлёт с текущей орбиты.";
+                return false;
+            }
+
+            if (spec.MaxFlightS > 0d && (sol.Times[sol.Times.Length - 1] - dep.BurnTime) > spec.MaxFlightS + 1e-3d)
+            {
+                why = "Отлёт с текущей орбиты выходит за заданный лимит времени перелёта.";
+                return false;
+            }
+
+            if (!spec.Tracks[1].TryEvaluate(sol.Times[1], out _, out Vector3d vG))
+            {
+                why = "Нет эфемерид первого пролётного тела.";
+                return false;
+            }
+
+            Vector3d vInfIn = dep.Transfer.VTransferArr - vG;
+            Vector3d vInfOut = sol.Legs[1].VDep - vG;
+            FlybyResult fl = FlybyGeometry.Evaluate(spec.MuVia[1], spec.ViaMinPeriapsis[1], spec.ViaSoiRadius[1], vInfIn, vInfOut);
+            if (!(fl.PeriapsisRadius > 0d) || !double.IsFinite(fl.PoweredDv + fl.DeficitDv))
+            {
+                why = "Нет геометрии первого пролёта с текущей орбиты.";
+                return false;
+            }
+
+            double flybyDv = fl.PoweredDv, deficit = fl.DeficitDv;
+            for (int i = 1; i < sol.Flybys.Length; i++)
+            {
+                flybyDv += sol.Flybys[i].Flyby.PoweredDv;
+                deficit += sol.Flybys[i].Flyby.DeficitDv;
+            }
+            double total = dep.Burn.Dv + flybyDv + deficit + sol.ArrDv;
+            if (!double.IsFinite(total))
+            {
+                why = "Стоимость маршрута с текущей орбиты не конечна.";
+                return false;
+            }
+
+            double deficitTol = FlybyPlanner.FlybyDeficitToleranceM + (1e-4d * total);
+            if (!fl.Feasible && fl.DeficitDv > deficitTol)
+            {
+                why = "С текущей орбиты пролёт у " + w.BodyName(spec.Bodies[1]) + " не стыкуется (недобор "
+                    + fl.DeficitDv.ToString("F0") + " м/с).";
+                return false;
+            }
+            for (int i = 1; i < sol.Flybys.Length; i++)
+            {
+                FlybyResult other = sol.Flybys[i].Flyby;
+                if (!(other.PeriapsisRadius > 0d)) { why = "Нет геометрии пролёта у " + w.BodyName(sol.Flybys[i].Body) + "."; return false; }
+                if (!other.Feasible && other.DeficitDv > deficitTol)
+                {
+                    why = "Пролёт у " + w.BodyName(sol.Flybys[i].Body) + " не стыкуется (недобор "
+                        + other.DeficitDv.ToString("F0") + " м/с).";
+                    return false;
+                }
+            }
+
+            RouteFlyby rf = sol.Flybys[0];
+            rf.BodyVelocity = vG;
+            rf.VInfIn = vInfIn;
+            rf.VInfOut = vInfOut;
+            rf.Flyby = fl;
+            rf.Time = sol.Times[1];
+            sol.Flybys[0] = rf;
+            sol.DepDv = dep.Burn.Dv;
+            sol.VInfDep = dep.Transfer.VInfDep;
+            sol.FlybyDv = flybyDv;
+            sol.DeficitDv = deficit;
+            sol.Total = total;
+            sol.Feasible = true;
+            return true;
         }
 
         private static List<int[]> UniqueOrders(int[] via, bool optimize)
@@ -212,6 +365,22 @@ namespace Galilego.Planning
         /// уравнение Кеплера e·sinh H − H = n·t (F-KEP: гиперболическая аномалия). Не зависит от универсального
         /// решателя, который на далёких точках почти параболической/сильно гиперболической дуги теряет сходимость.
         /// </summary>
+        /// <summary>Оскулирующий периапсис коники относительно тела по состоянию (r, v) в СК тела.</summary>
+        private static bool TryOsculatingPeriapsis(double mu, Vector3d relPos, Vector3d relVel, out double rp)
+        {
+            rp = 0d;
+            if (!(mu > 0d) || !relPos.IsFinite || !relVel.IsFinite) { return false; }
+            double r = relPos.Magnitude;
+            if (!(r > 0d)) { return false; }
+            Vector3d h = Vector3d.Cross(relPos, relVel);
+            double h2 = h.SqrMagnitude;
+            if (!(h2 > 0d)) { return false; }
+            Vector3d eVec = ((relPos * (relVel.SqrMagnitude - (mu / r))) - (relVel * Vector3d.Dot(relPos, relVel))) / mu;
+            double e = eVec.Magnitude;
+            rp = h2 / mu / (1d + e);
+            return rp > 0d && double.IsFinite(rp);
+        }
+
         public static bool TryHyperbolaBefore(double mu, HyperbolaAtPeriapsis h, double secondsBefore, out Vector3d position)
         {
             position = Vector3d.Zero;
@@ -346,6 +515,8 @@ namespace Galilego.Planning
             if (!double.IsFinite(period) || period > phaseSearch) { period = phaseSearch; }
             IShipTrack ship = exact ? (IShipTrack)new NBodyShipTrack(w, prop, rq.From, now, sp, sv) : new KeplerShipTrack(muA, now, rRel, vRel);
             d.Preliminary = !exact && win.Times[0] - now > rq.ShortHorizonS;
+            // Тот же расчёт отлёта, что в ApplyActualDeparture (снимок текущей орбиты), чтобы
+            // отобранный маршрут и черновик не расходились.
             double from = Math.Max(now + rq.LeadTimeS, win.Times[0] - period);
             if (!ShipDeparture.Find(leg1, muA, minPer, ship, win.Times[1], from, Math.Max(from + period, win.Times[0] + period), 600, out DeparturePlan dep))
             {
@@ -465,7 +636,7 @@ namespace Galilego.Planning
                 {
                     new ShootingCorrector.Aim { Time = win.Times[1] - (5d * dayS), Position = farG, ToleranceM = 1e6d },
                     new ShootingCorrector.Aim { Time = win.Times[1] - (0.5d * dayS), Position = midG, ToleranceM = 5e4d },
-                    new ShootingCorrector.Aim { Time = win.Times[1], Position = hyp[0].PeriapsisPosition, ToleranceM = 1e4d },
+                    new ShootingCorrector.Aim { Time = win.Times[1], Position = hyp[0].PeriapsisPosition, ToleranceM = FlybyPeriToleranceM },
                 };
                 var res1 = new ShootingCorrector.Result();
                 foreach (ShootingCorrector.Shot sh in ShootingCorrector.SolveLadderCo(m1b, Vector3d.Zero, ladder1, 12, 0.01d, res1))
@@ -484,19 +655,54 @@ namespace Galilego.Planning
                     }
 
                     dvDep = dvDepFixed;
-                    prop.TryPropagate(dep.BurnTime, p0, v0 + dvDep, tTcm0, out Vector3d wp0, out Vector3d wv0);
-                    corrPos[0] = wp0; corrVel[0] = wv0;
-                    prop.TryPropagate(tTcm0, wp0, wv0 + corrDv[0], win.Times[1], out Vector3d wpFly0, out Vector3d wvFly0);
-                    flyPos[0] = wpFly0; flyVel[0] = wvFly0;
+                    Vector3d wp0 = Vector3d.Zero, wv0 = Vector3d.Zero, wpFly0 = Vector3d.Zero, wvFly0 = Vector3d.Zero;
+                    if (!prop.TryPropagate(dep.BurnTime, p0, v0 + dvDep, tTcm0, out wp0, out wv0)
+                        || !prop.TryPropagate(tTcm0, wp0, wv0 + corrDv[0], win.Times[1], out wpFly0, out wvFly0))
+                    {
+                        d.Note = "n-body прогноз не вернул состояние на первом участке.";
+                        ok = false;
+                    }
+                    else
+                    {
+                        corrPos[0] = wp0; corrVel[0] = wv0;
+                        flyPos[0] = wpFly0; flyVel[0] = wvFly0;
+                    }
 
                     for (int i = 0; i < viaCount && ok; i++)
                     {
                         int stop = i + 1;
                         int viaBody = spec.Bodies[stop];
                         double ti = win.Times[stop];
-                        w.TryBodyState(viaBody, ti, out _, out Vector3d bvG);
+                        if (!w.TryBodyState(viaBody, ti, out Vector3d bpG0, out Vector3d bvG))
+                        {
+                            d.Note = "Нет эфемерид тела " + w.BodyName(viaBody) + " в момент пролёта.";
+                            ok = false;
+                            break;
+                        }
+
+                        Vector3d relRBefore = flyPos[i] - bpG0;
                         Vector3d vRelG = flyVel[i] - bvG;
+                        double minViaPeri = spec.ViaMinPeriapsis[stop];
+                        if (!TryOsculatingPeriapsis(spec.MuVia[stop], relRBefore, vRelG, out double rpBefore)
+                            || rpBefore < minViaPeri)
+                        {
+                            d.Note = "n-body пролёт у " + w.BodyName(viaBody) + ": достигнутый периапсис "
+                                + ((Math.Max(0d, rpBefore) - w.Radius(viaBody)) / 1e3).ToString("F1") + " км ниже минимума "
+                                + ((minViaPeri - w.Radius(viaBody)) / 1e3).ToString("F1") + " км — уточнение отклонено.";
+                            ok = false;
+                            break;
+                        }
+
                         flyDv[i] = vRelG.Normalized * (flybyResults[i].SpeedPeriOut - vRelG.Magnitude);
+                        if (!TryOsculatingPeriapsis(spec.MuVia[stop], relRBefore, vRelG + flyDv[i], out double rpAfter)
+                            || rpAfter < minViaPeri)
+                        {
+                            d.Note = "n-body пролёт у " + w.BodyName(viaBody) + ": после импульса периапсис "
+                                + ((Math.Max(0d, rpAfter) - w.Radius(viaBody)) / 1e3).ToString("F1") + " км ниже минимума "
+                                + ((minViaPeri - w.Radius(viaBody)) / 1e3).ToString("F1") + " км — уточнение отклонено.";
+                            ok = false;
+                            break;
+                        }
 
                         int nextStop = stop + 1;
                         double tNext = win.Times[nextStop];
@@ -519,7 +725,7 @@ namespace Galilego.Planning
                             {
                                 new ShootingCorrector.Aim { Time = tNext - (20d * dayS), Position = farB, ToleranceM = 1e6d },
                                 new ShootingCorrector.Aim { Time = tNext - (2d * dayS), Position = midB, ToleranceM = 5e4d },
-                                new ShootingCorrector.Aim { Time = tNext, Position = aimB.PeriapsisPosition, ToleranceM = 1e4d },
+                                new ShootingCorrector.Aim { Time = tNext, Position = aimB.PeriapsisPosition, ToleranceM = FlybyPeriToleranceM },
                             };
                             var res = new ShootingCorrector.Result();
                             foreach (ShootingCorrector.Shot sh in ShootingCorrector.SolveLadderCo(m, Vector3d.Zero, ladder, 12, 0.01d, res))
@@ -537,9 +743,34 @@ namespace Galilego.Planning
                                         + " км (допуск лестницы не достигнут, но ≤ " + (AcceptMissM / 1e3).ToString("F0") + " км).";
                                 }
 
-                                prop.TryPropagate(ti, postPos, postVel, tC, out Vector3d wpC, out Vector3d wvC);
+                                Vector3d wpC = Vector3d.Zero, wvC = Vector3d.Zero;
+                                if (!prop.TryPropagate(ti, postPos, postVel, tC, out wpC, out wvC)
+                                    || !prop.TryPropagate(tC, wpC, wvC + corrDv[i + 1], tNext, out capPos, out capVel))
+                                {
+                                    d.Note = "n-body прогноз не вернул состояние на последнем участке.";
+                                    ok = false;
+                                    break;
+                                }
+
                                 corrPos[i + 1] = wpC; corrVel[i + 1] = wvC;
-                                prop.TryPropagate(tC, wpC, wvC + corrDv[i + 1], tNext, out capPos, out capVel);
+                                if (!w.TryBodyState(rq.To, tNext, out Vector3d bpT, out Vector3d bvT))
+                                {
+                                    d.Note = "Нет эфемерид цели в момент прибытия.";
+                                    ok = false;
+                                    break;
+                                }
+
+                                double minTargetPeri = w.Radius(rq.To) + w.SafeAltitude(rq.To);
+                                Vector3d relRT = capPos - bpT, relVT = capVel - bvT;
+                                if (!TryOsculatingPeriapsis(spec.MuTo, relRT, relVT, out double rpArr)
+                                    || rpArr < minTargetPeri || relRT.Magnitude < minTargetPeri)
+                                {
+                                    d.Note = "n-body прибытие к " + w.BodyName(rq.To) + ": достигнутый периапсис "
+                                        + ((Math.Max(0d, rpArr) - w.Radius(rq.To)) / 1e3).ToString("F1") + " км ниже безопасного минимума "
+                                        + ((minTargetPeri - w.Radius(rq.To)) / 1e3).ToString("F1") + " км — уточнение отклонено.";
+                                    ok = false;
+                                    break;
+                                }
                             }
                             else
                             {
@@ -564,7 +795,7 @@ namespace Galilego.Planning
                             {
                                 new ShootingCorrector.Aim { Time = tNext - (5d * dayS), Position = farNext, ToleranceM = 1e6d },
                                 new ShootingCorrector.Aim { Time = tNext - (0.5d * dayS), Position = midNext, ToleranceM = 5e4d },
-                                new ShootingCorrector.Aim { Time = tNext, Position = nextHyp.PeriapsisPosition, ToleranceM = 1e4d },
+                                new ShootingCorrector.Aim { Time = tNext, Position = nextHyp.PeriapsisPosition, ToleranceM = FlybyPeriToleranceM },
                             };
                             var res = new ShootingCorrector.Result();
                             foreach (ShootingCorrector.Shot sh in ShootingCorrector.SolveLadderCo(m, Vector3d.Zero, ladder, 12, 0.01d, res))
@@ -582,9 +813,16 @@ namespace Galilego.Planning
                                         + " км (допуск лестницы не достигнут, но ≤ " + (AcceptMissM / 1e3).ToString("F0") + " км).";
                                 }
 
-                                prop.TryPropagate(ti, postPos, postVel, tC, out Vector3d wpC, out Vector3d wvC);
+                                Vector3d wpC = Vector3d.Zero, wvC = Vector3d.Zero, wpNext = Vector3d.Zero, wvNext = Vector3d.Zero;
+                                if (!prop.TryPropagate(ti, postPos, postVel, tC, out wpC, out wvC)
+                                    || !prop.TryPropagate(tC, wpC, wvC + corrDv[i + 1], tNext, out wpNext, out wvNext))
+                                {
+                                    d.Note = "n-body прогноз не вернул состояние на участке " + (stop + 1) + ".";
+                                    ok = false;
+                                    break;
+                                }
+
                                 corrPos[i + 1] = wpC; corrVel[i + 1] = wvC;
-                                prop.TryPropagate(tC, wpC, wvC + corrDv[i + 1], tNext, out Vector3d wpNext, out Vector3d wvNext);
                                 flyPos[i + 1] = wpNext; flyVel[i + 1] = wvNext;
                             }
                             else
@@ -601,6 +839,45 @@ namespace Galilego.Planning
                     d.Note = "n-body уточнение участка 1 не сошлось (промах "
                         + (double.IsFinite(res1.Miss) ? (res1.Miss / 1e3).ToString("F0") + " км" : "нет сходимости") + ").";
                     ok = false;
+                }
+
+                // Гейт роста ΔV по правилам навыка: n-body-план не должен молча оказаться
+                // существенно дороже патч-конической оценки (например, из-за слабого дальнего
+                // пролёта, где патч-коника считает встречу мгновенной в центре тела).
+                if (ok)
+                {
+                    double nbodyDv = dvDep.Magnitude;
+                    for (int i = 0; i < corrCount; i++) { nbodyDv += corrDv[i].Magnitude; }
+                    for (int i = 0; i < viaCount; i++) { nbodyDv += flyDv[i].Magnitude; }
+                    if (rq.Capture != CaptureKind.None)
+                    {
+                        if (!w.TryBodyState(rq.To, win.Times[stops - 1], out Vector3d bpCap, out Vector3d bvCap))
+                        {
+                            d.Note = "Нет эфемерид цели для проверки захвата.";
+                            ok = false;
+                        }
+                        else
+                        {
+                            Vector3d rRelC = capPos - bpCap, vRelC = capVel - bvCap;
+                            if (rRelC.Magnitude > 1e-6d)
+                            {
+                                double vT = rq.Capture == CaptureKind.Elliptic
+                                    ? Math.Sqrt(spec.MuTo * (1d + rq.CaptureEccentricity) / rRelC.Magnitude)
+                                    : Math.Sqrt(spec.MuTo / rRelC.Magnitude);
+                                nbodyDv += PlannerEngine.CaptureBurn(rRelC, vRelC, vT).Magnitude;
+                            }
+                        }
+                    }
+
+                    double allowedGrowth = Math.Max(MaxNBodyDvGrowthFloorM, MaxNBodyDvGrowthFraction * patched);
+                    if (ok && !(nbodyDv <= patched + allowedGrowth))
+                    {
+                        d.Note = "n-body уточнение увеличило ΔV с " + patched.ToString("F0") + " до "
+                            + nbodyDv.ToString("F0") + " м/с (рост " + (nbodyDv - patched).ToString("F0")
+                            + " м/с > допуска " + allowedGrowth.ToString("F0")
+                            + " м/с) — план откатан к патч-коникам (ПРЕДВАРИТЕЛЬНО).";
+                        ok = false;
+                    }
                 }
 
                 refined = ok;

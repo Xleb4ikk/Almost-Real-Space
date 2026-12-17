@@ -140,7 +140,11 @@ namespace Galilego.Tablet
             if (FromBody < 0 || !World.TryShipState(out Vector3d sp, out Vector3d sv)) { Status = "Нет аппарата или он вне сферы тела."; return false; }
             if (Settings.To < 0 || Settings.To >= World.BodyCount) { Status = "Выберите цель."; return false; }
             double now = World.UniverseNow;
-            World.TryBodyState(FromBody, now, out Vector3d bp, out _);
+            if (!World.TryBodyState(FromBody, now, out Vector3d bp, out Vector3d bvStart))
+            {
+                Status = "Нет эфемерид тела старта.";
+                return false;
+            }
             double shipRadius = (sp - bp).Magnitude;
 
             // Планировщик строит отлётную гиперболу из ТЕКУЩЕЙ орбиты. Если корабль на поверхности/в атмосфере,
@@ -196,6 +200,11 @@ namespace Galilego.Tablet
                     From = FromBody, To = Settings.To, Via = Settings.Vias.ToArray(), OptimizeOrder = Settings.OptimizeOrder,
                     Capture = capture, ArrivalAltitudeM = arrKm * 1e3, CaptureEccentricity = captureE,
                     MaxFlightDays = Settings.LimitFlightTime ? Settings.MaxFlightDays : 0d,
+                    // Снимок орбиты корабля для фоновой проверки реального отлёта: воркер не имеет
+                    // права трогать World.TryShipState/ShipBody (не потокобезопасны).
+                    HasShipSnapshot = true,
+                    ShipRelPosAtNow = sp - bp,
+                    ShipRelVelAtNow = sv - bvStart,
                 };
 
                 // Поиск маршрутов — в фоновый поток (правило Unity из навыка gravity-assist-mga:

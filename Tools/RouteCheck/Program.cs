@@ -312,7 +312,27 @@ internal static class Program
             {
                 Check(d2.Impulses.Count == 7, "two-via draft impulse count=" + d2.Impulses.Count);
                 Near(d2.PatchedDv, d2.TotalDv, 1e-6, "two-via patched == total dv");
+                Near(twoBest.Total, d2.PatchedDv, 1e-6, "FindRoutes total matches patched draft");
                 Check(d2.FlybyPeriapsisRadii != null && d2.FlybyPeriapsisRadii.Length == 2, "two-via periapsis list");
+            }
+
+            // Фоновая проверка реального отлёта должна работать по снимку орбиты корабля
+            // (без обращения к TryShipState/ShipBody из воркера).
+            RouteRequest rqSnap = new RouteRequest
+            {
+                From = 1, To = 3, Via = new[] { 2, 4 }, OptimizeOrder = true,
+                Capture = CaptureKind.Circular, ArrivalAltitudeM = 300e3, LeadTimeS = 10d * 86400d, TopK = 8,
+                HasShipSnapshot = true,
+            };
+            world.TryBodyState(1, now, out Vector3d bpSnap, out Vector3d bvSnap);
+            world.TryShipState(out Vector3d spSnap, out Vector3d svSnap);
+            rqSnap.ShipRelPosAtNow = spSnap - bpSnap;
+            rqSnap.ShipRelVelAtNow = svSnap - bvSnap;
+            List<RouteSolution> snapRoutes = MultiFlybyPlanner.FindRoutes(world, rqSnap, now, shipR, out string whySnap);
+            Check(snapRoutes.Count > 0, "snapshot route search finds routes: " + whySnap);
+            if (snapRoutes.Count > 0)
+            {
+                Check(Math.Abs(snapRoutes[0].Total - two[0].Total) < 1e-6d, "snapshot search equals direct-state search");
             }
         }
         Check(sawBothOrders, "at least one valid order evaluated");
