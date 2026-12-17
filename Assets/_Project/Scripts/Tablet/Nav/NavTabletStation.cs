@@ -388,8 +388,12 @@ namespace Galilego.Tablet
             NavBodyTextureCache.Advance(1024);
             if (NavBodyTextureCache.Version != lastTextureVersion)
             {
+                // A background terrain map just finished: the renderer can now show
+                // the detailed globe, but the geometry did not change. Just ask for a
+                // redraw instead of redoing the forecast and a full model rebuild
+                // (which used to put a hitch in the middle of a camera drag).
                 lastTextureVersion = NavBodyTextureCache.Version;
-                RebuildMap(true);
+                mapDirty = true;
             }
 
             TickMapAnimation();
@@ -568,18 +572,22 @@ namespace Galilego.Tablet
         }
 
         /// <summary>
-        /// Redraw period while a gesture is running. Each of those frames rasterises
-        /// the globe at full resolution, so a machine where that takes longer than a
-        /// 30 fps slot gets fewer of them instead of a pixelated planet.
+        /// Redraw period while a gesture is running. Each of those frames redraws the
+        /// whole map at full resolution (globe, atmosphere, curves, stars, upload), so
+        /// a machine where that takes longer than a 30 fps slot gets fewer of them
+        /// instead of a laggy pointer and a pixelated planet.
         /// </summary>
         private float InteractiveRedrawInterval()
         {
             const float minPeriod = 0.033f;
 
-            // Four times the raster cost keeps the globe at no more than a quarter
-            // of the gesture frames' time.
-            float rasterMs = overlayMap != null ? overlayMap.LastRasterMs : 0f;
-            return Mathf.Max(minPeriod, rasterMs * 0.004f);
+            // Pace by the cost of the WHOLE draw, not the globe raster alone: the old
+            // formula used LastRasterMs (~5-10 ms) while the off-screen orbit curves
+            // and the atmosphere scan added tens of milliseconds on top, so the
+            // station asked for a 30 fps redraw cadence and the main thread stalled on
+            // every single one of them (the "very few FPS while rotating" report).
+            float drawMs = overlayMap != null ? overlayMap.LastDrawMs : 0f;
+            return Mathf.Max(minPeriod, drawMs * 0.002f);
         }
 
         /// <summary>
@@ -751,6 +759,15 @@ namespace Galilego.Tablet
                 interval = Math.Max(interval, 0.75d);
             }
 
+            // The gesture redraw path already redraws the current geometry at the
+            // camera's new angle. A periodic model rebuild + full draw landing in the
+            // middle of a drag doubles the frame's paint cost and is the visible hitch
+            // while rotating the planet. Forced edits still go through at once.
+            if (!forced && overlay && Time.unscaledTime < interactiveUntil)
+            {
+                return;
+            }
+
             if (!forced && Time.unscaledTime < nextMapBuild)
             {
                 return;
@@ -880,11 +897,13 @@ namespace Galilego.Tablet
             {
                 overlayMap.Draw(mapModel, view.State, mapInfo);
                 view.SetMapTexture(overlayMap.Texture);
+                mapDirty = false;
             }
             else
             {
                 previewMap.Draw(mapModel, view.State, mapInfo);
                 AssignPreviewTexture();
+                mapDirty = false;
             }
 
             if (force)

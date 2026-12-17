@@ -467,3 +467,47 @@ check the hand / resize / move cursors in the Game View by hand.
 in `EnsureOverlayAspect`. The side toggle now only hides the windows and the rail, so hiding
 it no longer changes the map aspect; a real panel/aspect change still rebuilds the overlay
 at the new size.
+
+## Map redraw cost — why rotating the planet lagged
+
+`NavMapRenderer.Draw` is a full CPU raster into a `Texture2D`, and the station calls it on
+every interactive frame while the player drags the map. Measured in the editor at
+1790×900, a full redraw of the Terra view took **~60–65 ms** before 2026-12-18 — yet
+`LastRasterMs` reported only ~5–10 ms, so the gesture throttle asked for a 30 fps redraw
+cadence and the main thread stalled on every redraw ("very few FPS when rotating the
+planet", in builds too). Four hotspots, all in `NavMapRenderer`:
+
+* **Atmosphere scanned its whole bounding square.** `DrawAtmosphere` looped the entire
+  `outer` box (~640k pixels, sqrt per pixel) and threw ~94% away with the radius test
+  (~20 ms). It now walks only the annulus spans per row.
+* **Curves were subdivided and clipped even when entirely off-map.** In a planet frame
+  another body's multi-day trail is millions of pixels away, but `RasterizeCurve`
+  subdivided every source chord into up to 128 Hermite steps and called `Clip` on each
+  mini-segment (3 trails → ~40 ms). A conservative Bezier bbox (the cubic's control points
+  are `p1, p1+m1/3, p2−m2/3, p2`) now rejects a curve piece that cannot touch the map
+  before subdividing.
+* **Off-map globes still painted.** In a planet-centred view the star (radius > 5 px after
+  the scalar scale) ran a 600×600 `DrawStarDisk` scan per redraw for pixels all rejected by
+  the bounds check. The globe loop now skips a body whose screen disk does not intersect
+  the map. `DrawStarDisk` writes the canvas array directly.
+* **Per-pixel double math.** `RasterisePlanetDisk` called `Mathf.Asin`/`Mathf.Atan2`
+  (double rounded back to float) and `SampleBilinear` worked in `double`. It now uses
+  `MathF`/float, and skips copying the disk out to the cache while `Interactive` (the next
+  gesture frame has a different camera anyway). `DrawLoadingGlobe` (before the terrain
+  texture lands) is float + parallel too.
+
+After the fix the same 1790×900 Terra redraw is **~4.6 ms steady, ~10.7 ms rotating**
+(2048×1080: ~5.8 / ~13.1 ms; one 6 ms globe raster included). The station changes:
+
+* `NavMapRenderer.LastDrawMs` measures the **whole** `Draw`; `InteractiveRedrawInterval()`
+  paces gesture redraws by it (`max(0.033 s, 2 × draw)`), not by `LastRasterMs`.
+* `RebuildMapIfNeeded` does not start a model rebuild + full draw while a gesture is live
+  (`Time.unscaledTime < interactiveUntil`); forced edits still rebuild at once. Dragging
+  therefore never pays a second full map draw from the periodic 0.28 s tick.
+* A background terrain map finishing (`NavBodyTextureCache.Version`) only marks
+  `mapDirty` instead of forcing `RebuildMap(true)` mid-drag.
+* `RebuildMap` clears `mapDirty` after drawing so the interactive tick does not draw the
+  same frame twice.
+
+`AgentScripts/NavPerfProbe.cs` reproduces the numbers (`Micro` = per-stage, `Micro2` =
+full/steady/rotated at three overlay sizes, `Capture` = PNGs into `AgentScripts/out/`).

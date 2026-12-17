@@ -75,6 +75,15 @@ namespace Galilego.Tablet
         public float LastRasterMs { get; private set; }
 
         /// <summary>
+        /// Duration of the whole last <see cref="Draw"/>, in milliseconds (clear, stars,
+        /// curves, globe, markers, HUD and the texture upload). The station paces its
+        /// gesture redraws by this, not by the globe raster alone: the raster used to be
+        /// the only thing measured while the off-screen orbit curves and the atmosphere
+        /// could cost several times more than the globe itself.
+        /// </summary>
+        public float LastDrawMs { get; private set; }
+
+        /// <summary>
         /// Worker budget for the globe raster. One core stays free for the
         /// simulation, and the fan-out is capped: a 250k-pixel disk then lands in
         /// a few milliseconds instead of a full frame.
@@ -275,6 +284,7 @@ namespace Galilego.Tablet
         /// <summary>Redraw the full texture. Call at 1–4 Hz, not every frame.</summary>
         public void Draw(NavMapModel model, NavState state, NavMapInfo info)
         {
+            long drawStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             canvas.Clear(NavTheme.Bg);
             picks.Clear();
             Hud.Clear();
@@ -283,6 +293,8 @@ namespace Galilego.Tablet
             {
                 DrawDisconnected(info);
                 Upload();
+                LastDrawMs = (float)((System.Diagnostics.Stopwatch.GetTimestamp() - drawStarted)
+                    * 1000d / System.Diagnostics.Stopwatch.Frequency);
                 return;
             }
 
@@ -339,6 +351,8 @@ namespace Galilego.Tablet
             }
 
             Upload();
+            LastDrawMs = (float)((System.Diagnostics.Stopwatch.GetTimestamp() - drawStarted)
+                * 1000d / System.Diagnostics.Stopwatch.Frequency);
         }
 
         public void RotateByPixels(Vector2 delta)
@@ -646,15 +660,65 @@ namespace Galilego.Tablet
         private void DrawVignette(RectInt rect)
         {
             const int depth = 18;
-            var black = new Color32(0, 0, 0, 255);
+            int width = canvas.Width;
+            int height = canvas.Height;
+            Color32[] pixels = canvas.Pixels;
+            int x0 = Mathf.Max(0, rect.x);
+            int x1 = Mathf.Min(width, rect.x + rect.width);
+            int y0 = Mathf.Max(0, rect.y);
+            int y1 = Mathf.Min(height, rect.y + rect.height);
             for (int i = 0; i < depth; i++)
             {
                 float t = 1f - (i / (float)depth);
                 float alpha = 0.20f * t * t;
-                canvas.FillBlend(rect.x, rect.y + i, rect.width, 1, black, alpha);
-                canvas.FillBlend(rect.x, rect.y + rect.height - 1 - i, rect.width, 1, black, alpha);
-                canvas.FillBlend(rect.x + i, rect.y, 1, rect.height, black, alpha);
-                canvas.FillBlend(rect.x + rect.width - 1 - i, rect.y, 1, rect.height, black, alpha);
+                float keep = 1f - alpha;
+                int top = rect.y + i;
+                int bottom = rect.y + rect.height - 1 - i;
+                if ((uint)top < (uint)height)
+                {
+                    int row = (height - 1 - top) * width;
+                    for (int x = x0; x < x1; x++)
+                    {
+                        Color32 d = pixels[row + x];
+                        pixels[row + x] = new Color32(
+                            (byte)((d.r * keep) + 0.5f), (byte)((d.g * keep) + 0.5f), (byte)((d.b * keep) + 0.5f), 255);
+                    }
+                }
+
+                if ((uint)bottom < (uint)height)
+                {
+                    int row = (height - 1 - bottom) * width;
+                    for (int x = x0; x < x1; x++)
+                    {
+                        Color32 d = pixels[row + x];
+                        pixels[row + x] = new Color32(
+                            (byte)((d.r * keep) + 0.5f), (byte)((d.g * keep) + 0.5f), (byte)((d.b * keep) + 0.5f), 255);
+                    }
+                }
+
+                int left = rect.x + i;
+                int right = rect.x + rect.width - 1 - i;
+                if ((uint)left < (uint)width)
+                {
+                    for (int y = y0; y < y1; y++)
+                    {
+                        int index = ((height - 1 - y) * width) + left;
+                        Color32 d = pixels[index];
+                        pixels[index] = new Color32(
+                            (byte)((d.r * keep) + 0.5f), (byte)((d.g * keep) + 0.5f), (byte)((d.b * keep) + 0.5f), 255);
+                    }
+                }
+
+                if ((uint)right < (uint)width)
+                {
+                    for (int y = y0; y < y1; y++)
+                    {
+                        int index = ((height - 1 - y) * width) + right;
+                        Color32 d = pixels[index];
+                        pixels[index] = new Color32(
+                            (byte)((d.r * keep) + 0.5f), (byte)((d.g * keep) + 0.5f), (byte)((d.b * keep) + 0.5f), 255);
+                    }
+                }
             }
         }
 
@@ -819,6 +883,17 @@ namespace Galilego.Tablet
                 }
 
                 float bodyRadius = Mathf.Max(2f, (float)trueRadiusMeters);
+                // A globe completely outside the map is skipped before any paint work.
+                // In a planet-centred view the star's projected disk is hundreds of
+                // thousands of pixels away yet still had radius > 5 px and burned a
+                // 600x600 star-disk scan on every redraw for pixels that were all
+                // rejected by the canvas bounds check.
+                if (p.x + bodyRadius < rect.x || p.x - bodyRadius > rect.x + rect.width
+                    || p.y + bodyRadius < rect.y || p.y - bodyRadius > rect.y + rect.height)
+                {
+                    continue;
+                }
+
                 bool centerBody = i == centerIndex;
                 Color32 color = body.IsFrame || centerBody ? NavTheme.Bright : BodyColor(i);
                 DrawPlanetDisk(model, body, p, bodyRadius, screenRight, screenUp, camDir, rect, color);
@@ -1877,6 +1952,11 @@ namespace Galilego.Tablet
             float stepPixels)
         {
             float dashPhase = 0f;
+            float pad = (width * 0.5f) + 2f;
+            float clipMinX = rect.x - pad;
+            float clipMaxX = rect.x + rect.width + pad;
+            float clipMinY = rect.y - pad;
+            float clipMaxY = rect.y + rect.height + pad;
             for (int i = 0; i < count - 1; i++)
             {
                 Vector2 p1 = curvePoints[i];
@@ -1889,8 +1969,54 @@ namespace Galilego.Tablet
                 bool drawn = !curveBreaks[i];
                 Vector2 p0 = i > 0 && !curveBreaks[i - 1] ? curvePoints[i - 1] : p1;
                 Vector2 p3 = i + 2 < count && !curveBreaks[i + 1] ? curvePoints[i + 2] : p2;
+                if (!IsFinite(p0) || !IsFinite(p3))
+                {
+                    p0 = p1;
+                    p3 = p2;
+                }
 
-                float chord = Vector2.Distance(p1, p2);
+                Vector2 chordV = p2 - p1;
+                float chord = chordV.magnitude;
+                if (!float.IsFinite(chord))
+                {
+                    continue;
+                }
+
+                // Hermite tangents (same rule as SmoothPoint): direction from the
+                // neighbours, magnitude the local chord.
+                Vector2 first = p2 - p0;
+                Vector2 second = p3 - p1;
+                float firstLength = first.magnitude;
+                float secondLength = second.magnitude;
+                Vector2 tangent1 = firstLength > 1e-4f ? first * (chord / firstLength) : chordV;
+                Vector2 tangent2 = secondLength > 1e-4f ? second * (chord / secondLength) : chordV;
+
+                // The cubic's Bezier control points are p1, p1+m1/3, p2-m2/3, p2, so
+                // the curve lies inside their bounding box. A curve piece completely
+                // outside the map (e.g. another body's multi-day trail in a planet
+                // frame, millions of pixels away) is rejected here instead of being
+                // subdivided into 128 Hermite steps and clipped mini-segment by
+                // mini-segment, which used to spend tens of milliseconds per redraw
+                // on curves nobody could see.
+                float t1x = Mathf.Abs(tangent1.x) * (1f / 3f);
+                float t1y = Mathf.Abs(tangent1.y) * (1f / 3f);
+                float t2x = Mathf.Abs(tangent2.x) * (1f / 3f);
+                float t2y = Mathf.Abs(tangent2.y) * (1f / 3f);
+                float minX = Mathf.Min(Mathf.Min(p1.x - t1x, p1.x + t1x), Mathf.Min(p2.x - t2x, p2.x + t2x));
+                float maxX = Mathf.Max(Mathf.Max(p1.x + t1x, p1.x - t1x), Mathf.Max(p2.x + t2x, p2.x - t2x));
+                float minY = Mathf.Min(Mathf.Min(p1.y - t1y, p1.y + t1y), Mathf.Min(p2.y - t2y, p2.y + t2y));
+                float maxY = Mathf.Max(Mathf.Max(p1.y + t1y, p1.y - t1y), Mathf.Max(p2.y + t2y, p2.y - t2y));
+                if (maxX < clipMinX || minX > clipMaxX || maxY < clipMinY || minY > clipMaxY
+                    || !(maxX >= minX) || !(maxY >= minY))
+                {
+                    if (dashed)
+                    {
+                        dashPhase += chord;
+                    }
+
+                    continue;
+                }
+
                 int steps = Mathf.Clamp(Mathf.CeilToInt(chord / stepPixels), 1, 128);
                 Color32 colorA = curveColors[i];
                 Color32 colorB = curveColors[i + 1];
@@ -1898,7 +2024,7 @@ namespace Galilego.Tablet
                 for (int s = 1; s <= steps; s++)
                 {
                     float t = s / (float)steps;
-                    Vector2 point = SmoothPoint(p0, p1, p2, p3, t);
+                    Vector2 point = SmoothPoint(p1, p2, tangent1, tangent2, t);
                     if (!IsFinite(point))
                     {
                         previous = p2;
@@ -1925,23 +2051,14 @@ namespace Galilego.Tablet
         }
 
         /// <summary>
-        /// Cubic Hermite point through <paramref name="p1"/> and <paramref name="p2"/>.
-        /// The tangent direction comes from the neighbours, but its magnitude is the
-        /// local chord length: that is what turns a 160-sample ellipse into the arc it
-        /// represents, while an unevenly sampled trail cannot bulge far past its real
-        /// corners the way a uniform Catmull-Rom spline would.
+        /// Cubic Hermite point through <paramref name="p1"/> and <paramref name="p2"/>
+        /// with the tangents already scaled to the local chord length: that is what
+        /// turns a 160-sample ellipse into the arc it represents, while an unevenly
+        /// sampled trail cannot bulge far past its real corners the way a uniform
+        /// Catmull-Rom spline would.
         /// </summary>
-        private static Vector2 SmoothPoint(Vector2 p0, Vector2 p1, Vector2 p2, Vector2 p3, float t)
+        private static Vector2 SmoothPoint(Vector2 p1, Vector2 p2, Vector2 tangent1, Vector2 tangent2, float t)
         {
-            Vector2 chord = p2 - p1;
-            float length = chord.magnitude;
-            Vector2 first = p2 - p0;
-            Vector2 second = p3 - p1;
-            float firstLength = first.magnitude;
-            float secondLength = second.magnitude;
-            Vector2 tangent1 = firstLength > 1e-4f ? first * (length / firstLength) : chord;
-            Vector2 tangent2 = secondLength > 1e-4f ? second * (length / secondLength) : chord;
-
             float t2 = t * t;
             float t3 = t2 * t;
             return (p1 * ((2f * t3) - (3f * t2) + 1f))
@@ -2833,7 +2950,7 @@ namespace Galilego.Tablet
         {
             float inner = radius - 1.5f;
             float outer = radius + Mathf.Clamp(radius * 0.05f, 3f, 12f);
-            if (outer <= inner)
+            if (outer <= inner || !(outer > 0f))
             {
                 return;
             }
@@ -2848,34 +2965,102 @@ namespace Galilego.Tablet
             int x1 = Mathf.Min(rect.x + rect.width - 1, Mathf.CeilToInt(center.x + outer));
             int y0 = Mathf.Max(rect.y, Mathf.FloorToInt(center.y - outer));
             int y1 = Mathf.Min(rect.y + rect.height - 1, Mathf.CeilToInt(center.y + outer));
-            float span = outer - inner;
+            if (x1 < x0 || y1 < y0)
+            {
+                return;
+            }
 
+            float span = outer - inner;
+            float outerSq = outer * outer;
+            float innerSq = inner > 0f ? inner * inner : -1f;
+            Color32[] pixels = canvas.Pixels;
+            int canvasWidth = canvas.Width;
+            int canvasHeight = canvas.Height;
+
+            // Only the annulus is walked. The old loop scanned the whole outer
+            // bounding square and threw away ~94% of it with the radius test; on a
+            // full-screen map that was 600k+ sqrt iterations per redraw, several
+            // times the cost of the globe raster itself.
             for (int y = y0; y <= y1; y++)
             {
                 float dy = center.y - y;
-                for (int x = x0; x <= x1; x++)
+                float dySq = dy * dy;
+                if (!(dySq < outerSq))
                 {
-                    float dx = x - center.x;
-                    float d = Mathf.Sqrt((dx * dx) + (dy * dy));
-                    if (d < inner || d > outer)
-                    {
-                        continue;
-                    }
+                    continue;
+                }
 
-                    float nx = d > 0.001f ? dx / d : 0f;
-                    float ny = d > 0.001f ? dy / d : 0f;
-                    float lit = 0.28f + (0.72f * Mathf.Clamp01((nx * sunRight) + (ny * sunUp)));
-                    float t = Mathf.Clamp01((d - inner) / span);
-                    float falloff = (1f - t) * (1f - t);
+                float outerDx = MathF.Sqrt(outerSq - dySq);
+                int leftX = Mathf.Max(x0, Mathf.CeilToInt(center.x - outerDx));
+                int rightX = Mathf.Min(x1, Mathf.FloorToInt(center.x + outerDx));
+                if (rightX < leftX)
+                {
+                    continue;
+                }
 
-                    // A bright thin limb plus a wide, faint glow.
-                    canvas.PxBlend(x, y, glow, 0.58f * falloff * lit);
-                    if (t < 0.28f)
-                    {
-                        canvas.PxBlend(x, y, limb, 0.40f * (1f - (t / 0.28f)) * lit);
-                    }
+                int rowBase = (canvasHeight - 1 - y) * canvasWidth;
+                if (inner > 0f && dySq < innerSq)
+                {
+                    float innerDx = MathF.Sqrt(innerSq - dySq);
+                    int innerLeft = Mathf.FloorToInt(center.x - innerDx);
+                    int innerRight = Mathf.CeilToInt(center.x + innerDx);
+                    DrawAtmosphereSpan(pixels, rowBase, leftX, Mathf.Min(rightX, innerLeft),
+                        center.x, dy, dySq, inner, outer, span, sunRight, sunUp, glow, limb);
+                    DrawAtmosphereSpan(pixels, rowBase, Mathf.Max(leftX, innerRight), rightX,
+                        center.x, dy, dySq, inner, outer, span, sunRight, sunUp, glow, limb);
+                }
+                else
+                {
+                    DrawAtmosphereSpan(pixels, rowBase, leftX, rightX,
+                        center.x, dy, dySq, inner, outer, span, sunRight, sunUp, glow, limb);
                 }
             }
+        }
+
+        private static void DrawAtmosphereSpan(Color32[] pixels, int rowBase, int x0, int x1,
+            float centerX, float dy, float dySq, float inner, float outer, float span,
+            float sunRight, float sunUp, Color32 glow, Color32 limb)
+        {
+            if (x1 < x0)
+            {
+                return;
+            }
+
+            for (int x = x0; x <= x1; x++)
+            {
+                float dx = x - centerX;
+                float d = MathF.Sqrt((dx * dx) + dySq);
+                if (d < inner || d > outer)
+                {
+                    continue;
+                }
+
+                float nx = d > 0.001f ? dx / d : 0f;
+                float ny = d > 0.001f ? dy / d : 0f;
+                float lit = 0.28f + (0.72f * Mathf.Clamp01((nx * sunRight) + (ny * sunUp)));
+                float t = Mathf.Clamp01((d - inner) / span);
+                float falloff = (1f - t) * (1f - t);
+
+                // A bright thin limb plus a wide, faint glow.
+                int index = rowBase + x;
+                Color32 dst = BlendPixel(pixels[index], glow, 0.58f * falloff * lit);
+                if (t < 0.28f)
+                {
+                    dst = BlendPixel(dst, limb, 0.40f * (1f - (t / 0.28f)) * lit);
+                }
+
+                pixels[index] = dst;
+            }
+        }
+
+        private static Color32 BlendPixel(Color32 destination, Color32 color, float alpha)
+        {
+            float a = alpha > 1f ? 1f : alpha;
+            return new Color32(
+                (byte)(destination.r + ((color.r - destination.r) * a) + 0.5f),
+                (byte)(destination.g + ((color.g - destination.g) * a) + 0.5f),
+                (byte)(destination.b + ((color.b - destination.b) * a) + 0.5f),
+                (byte)Mathf.Max(destination.a, color.a));
         }
 
         /// <summary>Placeholder sphere shown for the few frames before the first map lands.</summary>
@@ -2883,30 +3068,51 @@ namespace Galilego.Tablet
             Vector3d viewDir, Vector3d sun, RectInt rect)
         {
             Vector3d sunN = sun.Normalized;
+            float sunRight = (float)Vector3d.Dot(right, sunN);
+            float sunUp = (float)Vector3d.Dot(screenUp, sunN);
+            float sunView = (float)Vector3d.Dot(viewDir, sunN);
             float invRadius = 1f / Mathf.Max(1f, radius);
             int x0 = Mathf.Max(rect.x, Mathf.CeilToInt(center.x - radius));
             int x1 = Mathf.Min(rect.x + rect.width - 1, Mathf.FloorToInt(center.x + radius));
             int y0 = Mathf.Max(rect.y, Mathf.CeilToInt(center.y - radius));
             int y1 = Mathf.Min(rect.y + rect.height - 1, Mathf.FloorToInt(center.y + radius));
-            var deep = new Color32(18, 48, 68, 255);
+            if (x1 < x0 || y1 < y0)
+            {
+                return;
+            }
 
-            for (int y = y0; y <= y1; y++)
+            var deep = new Color32(18, 48, 68, 255);
+            Color32[] pixels = canvas.Pixels;
+            int canvasWidth = canvas.Width;
+            int canvasHeight = canvas.Height;
+
+            // Same basis trick as RasterisePlanetDisk: the normal is a linear
+            // combination of the screen basis, so every per-pixel Vector3d dot is
+            // just three floats. Rows write disjoint pixels and run in parallel.
+            Action<int> rasterRow = y =>
             {
                 float ny = (center.y - y) * invRadius;
+                float rrY = ny * ny;
+                if (rrY >= 1f)
+                {
+                    return;
+                }
+
+                int rowTop = (canvasHeight - 1 - y) * canvasWidth;
+                float sunRow = ny * sunUp;
                 for (int x = x0; x <= x1; x++)
                 {
                     float nx = (x - center.x) * invRadius;
-                    float rr = (nx * nx) + (ny * ny);
+                    float rr = (nx * nx) + rrY;
                     if (rr > 1f)
                     {
                         continue;
                     }
 
-                    float nz = Mathf.Sqrt(1f - rr);
-                    Vector3d normal = (right * nx) + (screenUp * ny) + (viewDir * nz);
-                    float light = (float)Vector3d.Dot(normal, sunN);
+                    float nz = MathF.Sqrt(1f - rr);
+                    float light = (nx * sunRight) + sunRow + (nz * sunView);
                     float wrap = SmoothStep(-0.14f, 0.30f, light);
-                    float facing = Mathf.Max(0f, (float)Vector3d.Dot(normal, viewDir));
+                    float facing = nz > 0f ? nz : 0f;
                     float shade = 0.20f + (0.11f * facing) + (0.72f * wrap);
                     shade *= 0.94f + (0.06f * facing);
                     shade = Mathf.Clamp(shade, 0.20f, 1f);
@@ -2916,8 +3122,22 @@ namespace Galilego.Tablet
                         (byte)Mathf.Clamp(Mathf.RoundToInt(deep.b * shade), 0, 255),
                         255);
 
-                    float edge = Mathf.Clamp01((1f - Mathf.Sqrt(rr)) * radius * 1.4f);
-                    canvas.Px(x, y, edge < 1f ? PixelCanvas.Mix(canvas.Get(x, y), color, edge) : color);
+                    int index = rowTop + x;
+                    float edge = Mathf.Clamp01((1f - MathF.Sqrt(rr)) * radius * 1.4f);
+                    pixels[index] = edge < 1f ? PixelCanvas.Mix(pixels[index], color, edge) : color;
+                }
+            };
+
+            int rows = y1 - y0 + 1;
+            if (rows >= 24 && x1 - x0 >= 24)
+            {
+                System.Threading.Tasks.Parallel.For(0, rows, DiskRasterOptions, i => rasterRow(y0 + i));
+            }
+            else
+            {
+                for (int y = y0; y <= y1; y++)
+                {
+                    rasterRow(y);
                 }
             }
         }
@@ -3024,14 +3244,16 @@ namespace Galilego.Tablet
                         continue;
                     }
 
-                    float nz = Mathf.Sqrt(1f - rr);
+                    float nz = MathF.Sqrt(1f - rr);
 
                     float bx = (m00 * nx) + (m01 * ny) + (m02 * nz);
                     float by = (m10 * nx) + (m11 * ny) + (m12 * nz);
                     float bz = (m20 * nx) + (m21 * ny) + (m22 * nz);
 
-                    float lat = Mathf.Asin(Mathf.Clamp(bz, -1f, 1f));
-                    float u = (Mathf.Atan2(by, bx) * texelsPerRadianU) + texelOriginU;
+                    // MathF (float) not Mathf (double rounded back to float): this runs
+                    // for every pixel of the disk on every camera rotation frame.
+                    float lat = MathF.Asin(Mathf.Clamp(bz, -1f, 1f));
+                    float u = (MathF.Atan2(by, bx) * texelsPerRadianU) + texelOriginU;
                     float v = (lat * texelsPerRadianV) + texelOriginV;
 
                     // Bilinear keeps the high-res map smooth instead of aliasing
@@ -3109,25 +3331,35 @@ namespace Galilego.Tablet
                 }
             }
 
-            StorePlanetDisk(planet, texture, center, radius, right, screenUp, viewDir, sun,
-                orientation, rect, x0, y0, x1, y1);
+            if (!Interactive)
+            {
+                StorePlanetDisk(planet, texture, center, radius, right, screenUp, viewDir, sun,
+                    orientation, rect, x0, y0, x1, y1);
+            }
+            else
+            {
+                // Mid-gesture every frame has a new camera anyway: skip the copy out
+                // of the canvas (the cache would miss again on the very next draw).
+                diskCacheValid = false;
+            }
+
             LastRasterMs = (float)((System.Diagnostics.Stopwatch.GetTimestamp() - started)
                 * 1000d / System.Diagnostics.Stopwatch.Frequency);
         }
 
         /// <summary>Bilinear texel fetch with longitude wrap and latitude clamp.</summary>
-        private static Color32 SampleBilinear(Color32[] pixels, int width, int height, double u, double v)
+        private static Color32 SampleBilinear(Color32[] pixels, int width, int height, float u, float v)
         {
-            double wrapped = u - (Math.Floor(u / width) * width);
-            int x0 = (int)Math.Floor(wrapped);
-            float fx = (float)(wrapped - x0);
+            float wrapped = u - (MathF.Floor(u / width) * width);
+            int x0 = (int)MathF.Floor(wrapped);
+            float fx = wrapped - x0;
             if (x0 < 0) { x0 = 0; fx = 0f; }
             if (x0 >= width) { x0 = width - 1; fx = 0f; }
             int x1 = x0 + 1;
             if (x1 >= width) { x1 = 0; }
 
-            int y0 = (int)Math.Floor(v);
-            float fy = (float)(v - y0);
+            int y0 = (int)MathF.Floor(v);
+            float fy = v - y0;
             if (y0 < 0) { y0 = 0; fy = 0f; }
             if (y0 >= height) { y0 = height - 1; fy = 0f; }
             int y1 = y0 + 1;
@@ -3325,19 +3557,30 @@ namespace Galilego.Tablet
             int cx = Mathf.RoundToInt(center.x);
             int cy = Mathf.RoundToInt(center.y);
             int r = Mathf.Min(300, Mathf.CeilToInt(radius));
-            for (int y = -r; y <= r; y++)
+            int rSq = r * r;
+            float invR = 1f / Mathf.Max(1, rSq);
+            int width = canvas.Width;
+            int height = canvas.Height;
+            Color32[] pixels = canvas.Pixels;
+            int yStart = Mathf.Max(-r, -cy);
+            int yEnd = Mathf.Min(r, height - 1 - cy);
+            for (int y = yStart; y <= yEnd; y++)
             {
-                for (int x = -r; x <= r; x++)
+                int row = (height - 1 - (cy + y)) * width;
+                int dySq = y * y;
+                int xStart = Mathf.Max(-r, -cx);
+                int xEnd = Mathf.Min(r, width - 1 - cx);
+                for (int x = xStart; x <= xEnd; x++)
                 {
-                    float rr = (x * x) + (y * y);
-                    if (rr > r * r)
+                    int rr = (x * x) + dySq;
+                    if (rr > rSq)
                     {
                         continue;
                     }
 
-                    float f = 1f - (rr / Mathf.Max(1f, r * r));
+                    float f = 1f - (rr * invR);
                     byte v = (byte)Mathf.Clamp(Mathf.RoundToInt(180f + (75f * f)), 0, 255);
-                    canvas.Px(cx + x, cy + y, new Color32(v, (byte)Mathf.Clamp(v - 20, 0, 255), (byte)Mathf.Clamp(v - 70, 0, 255), 255));
+                    pixels[row + cx + x] = new Color32(v, (byte)Mathf.Clamp(v - 20, 0, 255), (byte)Mathf.Clamp(v - 70, 0, 255), 255);
                 }
             }
 
