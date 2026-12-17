@@ -71,19 +71,28 @@ them (a window narrower than ~760 UI stacks the zones into one column instead):
 │ arrival        │   hover readout, legend          │  details, flags │
 │                │                                  │ maneuver plan   │
 ├────────────────┴──────────────────────────────────┴─────────────────┤
-│ status        [ Find routes ] → [ Build plan ] → [ Add to plan ]  [ Remove ] │
+│ status        [ Find routes ] → [ Build plan / Add to plan ]  [ Remove ] │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-**One workflow chain.** «Найти маршруты» («Найти окна» in transfer mode) and «Построить
-план» are two steps of the same procedure, so they sit next to each other in the pinned
-command bar in workflow order: search (Lambert / grid candidates) → build plan (n-body
-refinement of the selected candidate) → add to plan (commit the impulses), with «Убрать»
-set apart on the right. Exactly one key carries the primary highlight — the next step:
-search while there is no candidate selected (or after any setting invalidated the list),
-then build, then commit. While a draft is being refined the build key becomes «Отменить
-расчёт». A candidate row is only an estimate: a dim hint under the list and the plan
-section both point at «Построить план» until a draft exists.
+**One contextual plan key.** The command bar shows only the keys the current step needs:
+
+* **«Найти маршруты»** («Найти окна» in transfer mode) runs the Lambert / grid search,
+  selects the best candidate and fills the list / map. It is the only key while there is
+  no selected candidate (fresh window, after any setting change, after a failed search)
+  and stays as a secondary key afterwards for a fresh search.
+* Next to it sits **one contextual plan slot** that follows the selected candidate:
+  **«Построить план»** while its n-body draft does not exist, **«Отменить расчёт»**
+  (danger) while the draft runs, **«Повторить расчёт»** after a failure or cancel, and
+  **«В план»** once the draft is valid (commit the impulses). Building stays an explicit
+  click: the n-body refinement is the heavy step (tens of seconds of shooting on far
+  windows), so changing a row never restarts it by accident.
+* **«Убрать»** is shown only while the maneuver plan actually holds planner impulses.
+
+Exactly one visible key carries the primary highlight — the next step: search while there
+is no candidate selected, otherwise build / retry / commit. A dim hint under the list and
+the plan section both point at «Построить план» until a draft exists; while the refinement
+runs the plan section shows «Идёт расчёт плана в n-телесной физике…».
 
 **Gravity-assist routes.** In «Грав. манёвр» the single «Через» dropdown is replaced by
 the ordered route chain: read-only **«Старт: текущая позиция · <тело>»** (the ship's actual
