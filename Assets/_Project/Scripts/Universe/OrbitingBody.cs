@@ -48,7 +48,13 @@ namespace Galilego.Universe
         /// <summary>Sixth zonal harmonic; 0 = not modelled.</summary>
         public double J6;
 
-        /// <summary>Equatorial reference radius (m) that J2/J4/J6 are normalized to. 0 = use Radius.</summary>
+        /// <summary>
+        /// Sectorial C22 harmonic (unnormalized) at J2ReferenceRadius. Used by the opt-in
+        /// satellite–parent tidally locked quadrupole term (J2 + 6·C22); 0 = not modelled.
+        /// </summary>
+        public double C22;
+
+        /// <summary>Equatorial reference radius (m) that J2/J4/J6/C22 are normalized to. 0 = use Radius.</summary>
         public double J2ReferenceRadius;
 
         /// <summary>

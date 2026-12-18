@@ -2110,6 +2110,22 @@ namespace Galilego.Universe
             public double Sz;
         }
 
+        /// <summary>
+        /// Tidally locked satellite quadrupole acting only on the satellite–parent pair:
+        /// eps = 1.5·(J2 + 6·C22)·(Req/r)^2, extra radial attraction of the satellite
+        /// toward the parent with the equal-and-opposite momentum reaction on the parent.
+        /// </summary>
+        private struct SatelliteQuadrupolePair
+        {
+            public int Satellite;
+            public int Parent;
+            public double J2;
+            public double C22;
+            public double ReferenceRadius;
+            public double MuSatellite;
+            public double MuParent;
+        }
+
         private sealed class ForceModel
         {
             public int MainCount;
@@ -2118,14 +2134,29 @@ namespace Galilego.Universe
             public double[] M;
             public bool Solar1Pn;
             public ZonalSource[] Zonal; // only bodies with J2/J4/J6 != 0 (main bodies)
+            public SatelliteQuadrupolePair[] SatelliteQuadrupolePairs; // tidally locked satellites with J2/C22 != 0
             public int[] BodyZonalIndex; // length TotalCount: index into Zonal or -1
             public bool[] MainIsSmallBody; // Horizons SB441-N16 small-body solutions (asteroids/TNOs)
             public bool[] PerturberIsN16; // length TotalCount; hidden entries that are part of SB441-N16
+            public int[] PlanetaryMainIndices; // main bodies that feel the full DE441 layer (ascending index)
+            public int[] HiddenN16Indices; // total-state indices of hidden SB441-N16 perturbers (ascending)
             public int GroupMacroCount; // leading Macros entries are collapsed satellite systems (size >= 2)
             public int MainMacroCount; // leading Macros entries are main bodies (groups + ungrouped main singletons); hidden macros follow
             public int[][] Macros; // collapsed systems first, then singleton main bodies and hidden perturbers
             public double[] MacroMass; // kg (sum of M entries), same order as Macros
-            public double[] MacroCenterScratch; // 3 * Macros.Length, single-threaded post-pass
+            public double[] MacroInvMass; // 1 / MacroMass, precomputed with the old expression
+            public double[] MacroCenterScratch; // 3 * Macros.Length, computed once per force call
+            // Collapsed-system barycentre coupling jobs: one job per (group macro ga, other
+            // main macro gb) pair. The persistent pool evaluates the pair sums in parallel;
+            // ApplyBarycentreCouplings adds the stored corrections in the original ga/gb
+            // order so the result is bit-identical to the old single-threaded pass.
+            public int BaryJobCount;
+            public int[] BaryJobGa;
+            public int[] BaryJobGb;
+            public double[] BaryJobAllowedMuB;
+            public double[] BaryJobCx;
+            public double[] BaryJobCy;
+            public double[] BaryJobCz;
         }
 
         private static bool IsMainBodyDescendant(
@@ -2248,6 +2279,7 @@ namespace Galilego.Universe
             model.MainMacroCount = groups.Count + (mainCount - groupedMain);
             model.Macros = macros.ToArray();
             model.MacroMass = new double[model.Macros.Length];
+            model.MacroInvMass = new double[model.Macros.Length];
             model.MacroCenterScratch = new double[3 * model.Macros.Length];
             for (int i = 0; i < model.Macros.Length; i++)
             {
@@ -2259,11 +2291,79 @@ namespace Galilego.Universe
                 }
 
                 model.MacroMass[i] = sum;
+                model.MacroInvMass[i] = 1d / sum;
             }
+
+            // Ascending interaction lists for the row loops: the old nested loops only
+            // skipped disallowed pairs with a branch; iterating these lists touches the
+            // same pairs in the same j order, so the sums stay bit-identical.
+            var planetary = new List<int>();
+            for (int i = 0; i < mainCount; i++)
+            {
+                if (!model.MainIsSmallBody[i])
+                {
+                    planetary.Add(i);
+                }
+            }
+
+            model.PlanetaryMainIndices = planetary.ToArray();
+
+            var hiddenN16 = new List<int>();
+            for (int i = mainCount; i < totalCount; i++)
+            {
+                if (model.PerturberIsN16[i])
+                {
+                    hiddenN16.Add(i);
+                }
+            }
+
+            model.HiddenN16Indices = hiddenN16.ToArray();
+
+            // Barycentre coupling jobs: allowedMuB is precomputed with the exact old
+            // member summation order; pairs with allowedMuB <= 0 were skipped by the
+            // old pass and get no job.
+            var jobGa = new List<int>();
+            var jobGb = new List<int>();
+            var jobMuB = new List<double>();
+            for (int ga = 0; ga < model.GroupMacroCount; ga++)
+            {
+                int[] la = model.Macros[ga];
+                for (int gb = ga + 1; gb < model.MainMacroCount; gb++)
+                {
+                    int[] lb = model.Macros[gb];
+                    double allowedMuB = 0d;
+                    for (int kb = 0; kb < lb.Length; kb++)
+                    {
+                        int j = lb[kb];
+                        if (NewtonianPairAllowed(la[0], j, model))
+                        {
+                            allowedMuB += g * m[j];
+                        }
+                    }
+
+                    if (!(allowedMuB > 0d))
+                    {
+                        continue;
+                    }
+
+                    jobGa.Add(ga);
+                    jobGb.Add(gb);
+                    jobMuB.Add(allowedMuB);
+                }
+            }
+
+            model.BaryJobCount = jobGa.Count;
+            model.BaryJobGa = jobGa.ToArray();
+            model.BaryJobGb = jobGb.ToArray();
+            model.BaryJobAllowedMuB = jobMuB.ToArray();
+            model.BaryJobCx = new double[model.BaryJobCount];
+            model.BaryJobCy = new double[model.BaryJobCount];
+            model.BaryJobCz = new double[model.BaryJobCount];
 
             if (!useOblateness)
             {
                 model.Zonal = new ZonalSource[0];
+                model.SatelliteQuadrupolePairs = new SatelliteQuadrupolePair[0];
                 return model;
             }
 
@@ -2303,7 +2403,101 @@ namespace Galilego.Universe
             }
 
             model.Zonal = sources.ToArray();
+
+            // Tidally locked satellite quadrupoles: only the satellite–parent pair.
+            // Planets (children of the root star) keep their existing axisymmetric
+            // J2/J4/J6 path untouched; a satellite is a body whose parent itself
+            // orbits another body (hierarchy depth >= 2).
+            var pairs = new List<SatelliteQuadrupolePair>();
+            for (int i = 0; i < mainCount; i++)
+            {
+                OrbitingBody b = bodies[i];
+                if (b.Parent == null || b.Parent.Parent == null)
+                {
+                    continue;
+                }
+
+                if (b.J2 == 0d && b.C22 == 0d)
+                {
+                    continue;
+                }
+
+                int parent = IndexOf(bodies, mainCount, b.Parent);
+                if (parent < 0)
+                {
+                    continue;
+                }
+
+                double rrefPair = b.ResolveOblatenessReferenceRadius();
+                if (!(rrefPair > 0d))
+                {
+                    continue;
+                }
+
+                pairs.Add(new SatelliteQuadrupolePair
+                {
+                    Satellite = i,
+                    Parent = parent,
+                    J2 = b.J2,
+                    C22 = b.C22,
+                    ReferenceRadius = rrefPair,
+                    MuSatellite = g * m[i],
+                    MuParent = g * m[parent]
+                });
+            }
+
+            model.SatelliteQuadrupolePairs = pairs.ToArray();
             return model;
+        }
+
+        /// <summary>
+        /// Extra acceleration of a tidally locked satellite–parent pair from the
+        /// satellite quadrupole (formula used by ComputeRowExtended):
+        ///   eps = 1.5·(J2 + 6·C22)·(Req/r)^2
+        ///   a_satellite -= eps·G·M_parent/r^2 · rhat
+        ///   a_parent    += eps·G·m_satellite/r^2 · rhat
+        /// with r = r_satellite - r_parent. The two accelerations are equal and
+        /// opposite in momentum (m_sat·a_sat + m_parent·a_parent = 0).
+        /// </summary>
+        internal static void SatelliteQuadrupolePairAcceleration(
+            double dx, double dy, double dz,
+            double j2, double c22, double referenceRadius,
+            double muSatellite, double muParent,
+            out double axSat, out double aySat, out double azSat,
+            out double axParent, out double ayParent, out double azParent)
+        {
+            axSat = 0d;
+            aySat = 0d;
+            azSat = 0d;
+            axParent = 0d;
+            ayParent = 0d;
+            azParent = 0d;
+
+            if (referenceRadius <= 0d || (j2 == 0d && c22 == 0d))
+            {
+                return;
+            }
+
+            double r2 = (dx * dx) + (dy * dy) + (dz * dz);
+            if (r2 < PhysicsSolver.NumericalFloorSqrDistance)
+            {
+                return;
+            }
+
+            double r = Math.Sqrt(r2);
+            double invR = 1d / r;
+            double rhatX = dx * invR;
+            double rhatY = dy * invR;
+            double rhatZ = dz * invR;
+            double eps = 1.5d * (j2 + (6d * c22)) * (referenceRadius / r) * (referenceRadius / r);
+            double satelliteFactor = eps * muParent / r2;
+            double parentFactor = eps * muSatellite / r2;
+            axSat = -satelliteFactor * rhatX;
+            aySat = -satelliteFactor * rhatY;
+            azSat = -satelliteFactor * rhatZ;
+            axParent = parentFactor * rhatX;
+            ayParent = parentFactor * rhatY;
+            azParent = parentFactor * rhatZ;
         }
 
         private static void ComputeRowExtended(int i, double[] p, double[] v, double[] a, ForceModel fm)
@@ -2341,13 +2535,8 @@ namespace Galilego.Universe
                     az += f * dz;
                 }
 
-                for (int j = i + 1; j < nTot; j++)
+                for (int j = i + 1; j < nMain; j++)
                 {
-                    if (j >= nMain && mainSmall && !fm.PerturberIsN16[j])
-                    {
-                        continue;
-                    }
-
                     int j3 = 3 * j;
                     double dx = p[j3] - pxi;
                     double dy = p[j3 + 1] - pyi;
@@ -2360,7 +2549,44 @@ namespace Galilego.Universe
                     az += f * dz;
                 }
 
+                if (mainSmall)
+                {
+                    int[] n16 = fm.HiddenN16Indices;
+                    for (int k = 0; k < n16.Length; k++)
+                    {
+                        int j = n16[k];
+                        int j3 = 3 * j;
+                        double dx = p[j3] - pxi;
+                        double dy = p[j3 + 1] - pyi;
+                        double dz = p[j3 + 2] - pzi;
+                        double r2 = (dx * dx) + (dy * dy) + (dz * dz);
+                        double r = Math.Sqrt(r2);
+                        double f = (g / (r2 * r)) * m[j];
+                        ax += f * dx;
+                        ay += f * dy;
+                        az += f * dz;
+                    }
+                }
+                else
+                {
+                    for (int j = nMain; j < nTot; j++)
+                    {
+                        int j3 = 3 * j;
+                        double dx = p[j3] - pxi;
+                        double dy = p[j3 + 1] - pyi;
+                        double dz = p[j3 + 2] - pzi;
+                        double r2 = (dx * dx) + (dy * dy) + (dz * dz);
+                        double r = Math.Sqrt(r2);
+                        double f = (g / (r2 * r)) * m[j];
+                        ax += f * dx;
+                        ay += f * dy;
+                        az += f * dz;
+                    }
+                }
+
                 // Direct zonal field of every oblate main body P != i.
+                // The cutoff test is hoisted out of AddZonalAccelerations: out-of-cutoff
+                // pairs used to call it for J2, J4 and J6 only to return immediately.
                 ZonalSource[] zonals = fm.Zonal;
                 for (int z = 0; z < zonals.Length; z++)
                 {
@@ -2371,8 +2597,17 @@ namespace Galilego.Universe
                     }
 
                     int s3 = 3 * src.Body;
+                    double dx = pxi - p[s3];
+                    double dy = pyi - p[s3 + 1];
+                    double dz = pzi - p[s3 + 2];
+                    double r2 = (dx * dx) + (dy * dy) + (dz * dz);
+                    if (r2 < PhysicsSolver.NumericalFloorSqrDistance || r2 > src.CutoffRadiusSquared)
+                    {
+                        continue;
+                    }
+
                     PhysicsSolver.AddZonalAccelerations(
-                        pxi - p[s3], pyi - p[s3 + 1], pzi - p[s3 + 2],
+                        dx, dy, dz,
                         src.Sx, src.Sy, src.Sz,
                         src.Mu, src.J2, src.J4, src.J6, src.ReferenceRadius,
                         ref ax, ref ay, ref az);
@@ -2447,23 +2682,39 @@ namespace Galilego.Universe
                 // couples to the planetary bodies (DE441 planet ephemeris does
                 // not feed them into Horizons SB441-N16 small-body solutions).
                 bool isN16 = fm.PerturberIsN16[i];
-                for (int j = 0; j < nMain; j++)
+                if (isN16)
                 {
-                    if (!isN16 && fm.MainIsSmallBody[j])
+                    for (int j = 0; j < nMain; j++)
                     {
-                        continue;
+                        int j3 = 3 * j;
+                        double dx = p[j3] - pxi;
+                        double dy = p[j3 + 1] - pyi;
+                        double dz = p[j3 + 2] - pzi;
+                        double r2 = (dx * dx) + (dy * dy) + (dz * dz);
+                        double r = Math.Sqrt(r2);
+                        double f = (g / (r2 * r)) * m[j];
+                        ax += f * dx;
+                        ay += f * dy;
+                        az += f * dz;
                     }
-
-                    int j3 = 3 * j;
-                    double dx = p[j3] - pxi;
-                    double dy = p[j3 + 1] - pyi;
-                    double dz = p[j3 + 2] - pzi;
-                    double r2 = (dx * dx) + (dy * dy) + (dz * dz);
-                    double r = Math.Sqrt(r2);
-                    double f = (g / (r2 * r)) * m[j];
-                    ax += f * dx;
-                    ay += f * dy;
-                    az += f * dz;
+                }
+                else
+                {
+                    int[] planetary = fm.PlanetaryMainIndices;
+                    for (int k = 0; k < planetary.Length; k++)
+                    {
+                        int j = planetary[k];
+                        int j3 = 3 * j;
+                        double dx = p[j3] - pxi;
+                        double dy = p[j3 + 1] - pyi;
+                        double dz = p[j3 + 2] - pzi;
+                        double r2 = (dx * dx) + (dy * dy) + (dz * dz);
+                        double r = Math.Sqrt(r2);
+                        double f = (g / (r2 * r)) * m[j];
+                        ax += f * dx;
+                        ay += f * dy;
+                        az += f * dz;
+                    }
                 }
 
                 ZonalSource[] zonals = fm.Zonal;
@@ -2471,11 +2722,61 @@ namespace Galilego.Universe
                 {
                     ZonalSource src = zonals[z];
                     int s3 = 3 * src.Body;
+                    double dx = pxi - p[s3];
+                    double dy = pyi - p[s3 + 1];
+                    double dz = pzi - p[s3 + 2];
+                    double r2 = (dx * dx) + (dy * dy) + (dz * dz);
+                    if (r2 < PhysicsSolver.NumericalFloorSqrDistance || r2 > src.CutoffRadiusSquared)
+                    {
+                        continue;
+                    }
+
                     PhysicsSolver.AddZonalAccelerations(
-                        pxi - p[s3], pyi - p[s3 + 1], pzi - p[s3 + 2],
+                        dx, dy, dz,
                         src.Sx, src.Sy, src.Sz,
                         src.Mu, src.J2, src.J4, src.J6, src.ReferenceRadius,
                         ref ax, ref ay, ref az);
+                }
+            }
+
+            // Tidally locked satellite quadrupole pair only: satellite toward parent,
+            // equal-and-opposite momentum reaction on the parent. Kept out of the
+            // Newtonian/zonal summation order so c22=0 and zero satellite J2 remain
+            // bit-for-bit identical to the old force model.
+            SatelliteQuadrupolePair[] pairs = fm.SatelliteQuadrupolePairs;
+            if (i < nMain && pairs.Length > 0)
+            {
+                for (int k = 0; k < pairs.Length; k++)
+                {
+                    SatelliteQuadrupolePair pair = pairs[k];
+                    if (i != pair.Satellite && i != pair.Parent)
+                    {
+                        continue;
+                    }
+
+                    int s3 = 3 * pair.Satellite;
+                    int p3 = 3 * pair.Parent;
+                    double dx = p[s3] - p[p3];
+                    double dy = p[s3 + 1] - p[p3 + 1];
+                    double dz = p[s3 + 2] - p[p3 + 2];
+                    SatelliteQuadrupolePairAcceleration(
+                        dx, dy, dz, pair.J2, pair.C22, pair.ReferenceRadius,
+                        pair.MuSatellite, pair.MuParent,
+                        out double axSat, out double aySat, out double azSat,
+                        out double axParent, out double ayParent, out double azParent);
+                    if (i == pair.Satellite)
+                    {
+                        ax += axSat;
+                        ay += aySat;
+                        az += azSat;
+                    }
+
+                    if (i == pair.Parent)
+                    {
+                        ax += axParent;
+                        ay += ayParent;
+                        az += azParent;
+                    }
                 }
             }
 
@@ -2509,25 +2810,39 @@ namespace Galilego.Universe
         /// collapsed system while adding the same correction to every member (so all
         /// internal and tidal relative accelerations are untouched). Reactions are
         /// applied to the partner macro-body, keeping total momentum conserved.
+        ///
+        /// The pass is split into centres, per-pair job sums and the final apply, so the
+        /// persistent pool can evaluate the ~385 job sums in parallel while the apply
+        /// still runs in the original ga/gb order (bit-identical to the sequential pass).
         /// </summary>
         private static void AddSystemBarycentreCouplings(double[] p, double[] a, ForceModel fm)
         {
-            int groupCount = fm.GroupMacroCount;
-            if (groupCount <= 0)
+            int jobCount = fm.BaryJobCount;
+            if (jobCount <= 0)
             {
                 return;
             }
 
-            int[][] macros = fm.Macros;
+            ComputeBaryCentres(p, fm);
+            for (int job = 0; job < jobCount; job++)
+            {
+                ComputeBaryJob(job, p, fm);
+            }
+
+            ApplyBarycentreCouplings(a, fm);
+        }
+
+        private static void ComputeBaryCentres(double[] p, ForceModel fm)
+        {
             int mainMacroCount = fm.MainMacroCount;
-            double[] macroMass = fm.MacroMass;
+            int[][] macros = fm.Macros;
+            double[] macroInvMass = fm.MacroInvMass;
             double[] m = fm.M;
-            double g = fm.G;
             double[] center = fm.MacroCenterScratch;
             for (int mi = 0; mi < mainMacroCount; mi++)
             {
                 int[] members = macros[mi];
-                double invMass = 1d / macroMass[mi];
+                double invMass = macroInvMass[mi];
                 double cx = 0d;
                 double cy = 0d;
                 double cz = 0d;
@@ -2545,113 +2860,104 @@ namespace Galilego.Universe
                 center[3 * mi + 1] = cy;
                 center[3 * mi + 2] = cz;
             }
+        }
 
-            for (int ga = 0; ga < groupCount; ga++)
+        private static void ComputeBaryJob(int job, double[] p, ForceModel fm)
+        {
+            int ga = fm.BaryJobGa[job];
+            int gb = fm.BaryJobGb[job];
+            int[][] macros = fm.Macros;
+            int[] la = macros[ga];
+            int[] lb = macros[gb];
+            double[] m = fm.M;
+            double g = fm.G;
+
+            // True mass-weighted acceleration of A's barycentre due to B.
+            double trueX = 0d;
+            double trueY = 0d;
+            double trueZ = 0d;
+            for (int ka = 0; ka < la.Length; ka++)
             {
-                int[] la = macros[ga];
-                double massA = macroMass[ga];
-                double invMassA = 1d / massA;
-                double rax = center[3 * ga];
-                double ray = center[3 * ga + 1];
-                double raz = center[3 * ga + 2];
-
-                // Main-body macros only: collapsed-system multipole corrections from the
-                // hidden layer are ~1e-24 m/s^2 (and their reactions ~1e-21 m/s^2), far
-                // below double-precision interest, so the O(N_hidden) pass is skipped.
-                for (int gb = ga + 1; gb < mainMacroCount; gb++)
+                int i = la[ka];
+                int i3 = 3 * i;
+                double pxi = p[i3];
+                double pyi = p[i3 + 1];
+                double pzi = p[i3 + 2];
+                double axi = 0d;
+                double ayi = 0d;
+                double azi = 0d;
+                for (int kb = 0; kb < lb.Length; kb++)
                 {
-                    int[] lb = macros[gb];
-                    double massB = macroMass[gb];
+                    int j = lb[kb];
+                    int j3 = 3 * j;
+                    double dx = p[j3] - pxi;
+                    double dy = p[j3 + 1] - pyi;
+                    double dz = p[j3 + 2] - pzi;
+                    double r2 = (dx * dx) + (dy * dy) + (dz * dz);
+                    double r = Math.Sqrt(r2);
+                    double f = (g / (r2 * r)) * m[j];
+                    axi += f * dx;
+                    ayi += f * dy;
+                    azi += f * dz;
+                }
 
-                    // True mass-weighted acceleration of A's barycentre due to B.
-                    double trueX = 0d;
-                    double trueY = 0d;
-                    double trueZ = 0d;
-                    double allowedMuB = 0d;
-                    for (int kb = 0; kb < lb.Length; kb++)
-                    {
-                        int j = lb[kb];
-                        if (NewtonianPairAllowed(la[0], j, fm))
-                        {
-                            allowedMuB += g * m[j];
-                        }
-                    }
+                double wi = m[i];
+                trueX += wi * axi;
+                trueY += wi * ayi;
+                trueZ += wi * azi;
+            }
 
-                    if (!(allowedMuB > 0d))
-                    {
-                        continue;
-                    }
+            double invMassA = fm.MacroInvMass[ga];
+            trueX *= invMassA;
+            trueY *= invMassA;
+            trueZ *= invMassA;
 
-                    for (int ka = 0; ka < la.Length; ka++)
-                    {
-                        int i = la[ka];
-                        int i3 = 3 * i;
-                        double pxi = p[i3];
-                        double pyi = p[i3 + 1];
-                        double pzi = p[i3 + 2];
-                        double axi = 0d;
-                        double ayi = 0d;
-                        double azi = 0d;
-                        for (int kb = 0; kb < lb.Length; kb++)
-                        {
-                            int j = lb[kb];
-                            if (!NewtonianPairAllowed(i, j, fm))
-                            {
-                                continue;
-                            }
+            double[] center = fm.MacroCenterScratch;
+            double dxc = center[3 * gb] - center[3 * ga];
+            double dyc = center[3 * gb + 1] - center[3 * ga + 1];
+            double dzc = center[3 * gb + 2] - center[3 * ga + 2];
+            double dc2 = (dxc * dxc) + (dyc * dyc) + (dzc * dzc);
+            double dc = Math.Sqrt(dc2);
+            double pf = fm.BaryJobAllowedMuB[job] / (dc2 * dc);
+            fm.BaryJobCx[job] = (pf * dxc) - trueX;
+            fm.BaryJobCy[job] = (pf * dyc) - trueY;
+            fm.BaryJobCz[job] = (pf * dzc) - trueZ;
+        }
 
-                            int j3 = 3 * j;
-                            double dx = p[j3] - pxi;
-                            double dy = p[j3 + 1] - pyi;
-                            double dz = p[j3 + 2] - pzi;
-                            double r2 = (dx * dx) + (dy * dy) + (dz * dz);
-                            double r = Math.Sqrt(r2);
-                            double f = (g / (r2 * r)) * m[j];
-                            axi += f * dx;
-                            ayi += f * dy;
-                            azi += f * dz;
-                        }
+        private static void ApplyBarycentreCouplings(double[] a, ForceModel fm)
+        {
+            int jobCount = fm.BaryJobCount;
+            int[][] macros = fm.Macros;
+            double[] macroMass = fm.MacroMass;
+            double[] macroInvMass = fm.MacroInvMass;
+            for (int job = 0; job < jobCount; job++)
+            {
+                int ga = fm.BaryJobGa[job];
+                int gb = fm.BaryJobGb[job];
+                int[] la = macros[ga];
+                int[] lb = macros[gb];
+                double cx = fm.BaryJobCx[job];
+                double cy = fm.BaryJobCy[job];
+                double cz = fm.BaryJobCz[job];
 
-                        double wi = m[i];
-                        trueX += wi * axi;
-                        trueY += wi * ayi;
-                        trueZ += wi * azi;
-                    }
+                for (int ka = 0; ka < la.Length; ka++)
+                {
+                    int i3 = 3 * la[ka];
+                    a[i3] += cx;
+                    a[i3 + 1] += cy;
+                    a[i3 + 2] += cz;
+                }
 
-                    double invMassB = 1d / massB;
-                    trueX *= invMassA;
-                    trueY *= invMassA;
-                    trueZ *= invMassA;
-
-                    double dxc = center[3 * gb] - rax;
-                    double dyc = center[3 * gb + 1] - ray;
-                    double dzc = center[3 * gb + 2] - raz;
-                    double dc2 = (dxc * dxc) + (dyc * dyc) + (dzc * dzc);
-                    double dc = Math.Sqrt(dc2);
-                    double pf = allowedMuB / (dc2 * dc);
-                    double cx = pf * dxc - trueX;
-                    double cy = pf * dyc - trueY;
-                    double cz = pf * dzc - trueZ;
-
-                    for (int ka = 0; ka < la.Length; ka++)
-                    {
-                        int i3 = 3 * la[ka];
-                        a[i3] += cx;
-                        a[i3 + 1] += cy;
-                        a[i3 + 2] += cz;
-                    }
-
-                    double ratio = -massA * invMassB;
-                    double rx = ratio * cx;
-                    double ry = ratio * cy;
-                    double rz = ratio * cz;
-                    for (int kb = 0; kb < lb.Length; kb++)
-                    {
-                        int j3 = 3 * lb[kb];
-                        a[j3] += rx;
-                        a[j3 + 1] += ry;
-                        a[j3 + 2] += rz;
-                    }
+                double ratio = -macroMass[ga] * macroInvMass[gb];
+                double rx = ratio * cx;
+                double ry = ratio * cy;
+                double rz = ratio * cz;
+                for (int kb = 0; kb < lb.Length; kb++)
+                {
+                    int j3 = 3 * lb[kb];
+                    a[j3] += rx;
+                    a[j3 + 1] += ry;
+                    a[j3 + 2] += rz;
                 }
             }
         }
@@ -2661,13 +2967,17 @@ namespace Galilego.Universe
             if (pool != null)
             {
                 pool.Compute(p, v, a, fm);
-            }
-            else
-            {
-                for (int i = 0; i < fm.TotalCount; i++)
+                if (fm.GroupMacroCount > 0)
                 {
-                    ComputeRowExtended(i, p, v, a, fm);
+                    ApplyBarycentreCouplings(a, fm);
                 }
+
+                return;
+            }
+
+            for (int i = 0; i < fm.TotalCount; i++)
+            {
+                ComputeRowExtended(i, p, v, a, fm);
             }
 
             if (fm.GroupMacroCount > 0)
@@ -2680,7 +2990,9 @@ namespace Galilego.Universe
         /// Persistent spin-worker pool for the extended force model (n >= 64). Rows are
         /// assigned round-robin separately over main rows (expensive: all main+perturbers)
         /// and perturber rows (cheap: main only), which keeps per-worker cost balanced.
-        /// Each row writes only its own 3 accelerations; the caller waits for all acks.
+        /// Each row writes only its own 3 accelerations; the collapsed-system barycentre
+        /// jobs are distributed by pair count across the same workers. Each worker acks
+        /// after both its rows and its barycentre jobs; the caller waits for all acks.
         /// </summary>
         private sealed class ExtendedAccelPool : IDisposable
         {
@@ -2688,6 +3000,7 @@ namespace Galilego.Universe
             private readonly int count;
             private readonly Thread[] threads;
             private readonly int[][] rows;
+            private readonly int[][] baryJobs;
             private readonly int[] acks;
             private const int AckStride = 16;
             private double[] p;
@@ -2747,6 +3060,41 @@ namespace Galilego.Universe
                     rows[w] = lists[w].ToArray();
                 }
 
+                int baryCount = forceModel.BaryJobCount;
+                baryJobs = new int[count][];
+                var jobLists = new List<int>[count];
+                for (int w = 0; w < count; w++)
+                {
+                    jobLists[w] = new List<int>();
+                }
+
+                if (baryCount > 0)
+                {
+                    // Greedy balance by pair count: a job costs |group members| * |other macro members|.
+                    var load = new double[count];
+                    for (int job = 0; job < baryCount; job++)
+                    {
+                        int best = 0;
+                        for (int w = 1; w < count; w++)
+                        {
+                            if (load[w] < load[best])
+                            {
+                                best = w;
+                            }
+                        }
+
+                        int ga = forceModel.BaryJobGa[job];
+                        int gb = forceModel.BaryJobGb[job];
+                        load[best] += (double)forceModel.Macros[ga].Length * forceModel.Macros[gb].Length;
+                        jobLists[best].Add(job);
+                    }
+                }
+
+                for (int w = 0; w < count; w++)
+                {
+                    baryJobs[w] = jobLists[w].ToArray();
+                }
+
                 acks = new int[count * AckStride];
                 threads = new Thread[Math.Max(0, count - 1)];
                 for (int w = 1; w < count; w++)
@@ -2768,10 +3116,20 @@ namespace Galilego.Universe
                 v = velocities;
                 a = accelerations;
                 model = forceModel;
+
+                // Barycentre centres depend only on positions: compute them before the
+                // release write so workers can evaluate their barycentre jobs right after
+                // their rows in the same generation (no extra barrier).
+                if (forceModel.BaryJobCount > 0)
+                {
+                    ComputeBaryCentres(positions, forceModel);
+                }
+
                 int next = Volatile.Read(ref generation) + 1;
                 Volatile.Write(ref generation, next);
 
                 RunRows(0);
+                RunBaryJobs(0);
 
                 for (int w = 1; w < count; w++)
                 {
@@ -2817,6 +3175,7 @@ namespace Galilego.Universe
 
                     seen = gen;
                     RunRows(w);
+                    RunBaryJobs(w);
                     Volatile.Write(ref acks[slot], gen);
                 }
             }
@@ -2831,6 +3190,22 @@ namespace Galilego.Universe
                 for (int k = 0; k < myRows.Length; k++)
                 {
                     ComputeRowExtended(myRows[k], pos, vel, acc, fm);
+                }
+            }
+
+            private void RunBaryJobs(int w)
+            {
+                int[] jobs = baryJobs[w];
+                if (jobs.Length == 0)
+                {
+                    return;
+                }
+
+                double[] pos = p;
+                ForceModel fm = model;
+                for (int k = 0; k < jobs.Length; k++)
+                {
+                    ComputeBaryJob(jobs[k], pos, fm);
                 }
             }
 

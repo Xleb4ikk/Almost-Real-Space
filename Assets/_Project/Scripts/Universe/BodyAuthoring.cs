@@ -29,7 +29,11 @@ namespace Galilego.Universe
         [Tooltip("Шестой зональный коэффициент J6. 0 = не учитывается.")]
         public double J6;
 
-        [Tooltip("Экваториальный радиус (м), к которому нормированы J2/J4/J6. 0 = взять Radius.")]
+        [Tooltip("Секториальный коэффициент C22 (ненормированный, на J2ReferenceRadius). " +
+            "Учитывается в паре спутник–родитель (приливно-захваченный квадруполь J2+6·C22). 0 = не учитывается.")]
+        public double C22;
+
+        [Tooltip("Экваториальный радиус (м), к которому нормированы J2/J4/J6/C22. 0 = взять Radius.")]
         public double J2ReferenceRadius;
 
         [Header("Трение поверхности (см. SurfaceMotion)")]
@@ -90,6 +94,7 @@ namespace Galilego.Universe
                 J2 = J2,
                 J4 = J4,
                 J6 = J6,
+                C22 = C22,
                 J2ReferenceRadius = J2ReferenceRadius,
                 SurfaceStaticFrictionMu = SurfaceStaticFrictionMu,
                 SurfaceKineticFrictionMu = SurfaceKineticFrictionMu,

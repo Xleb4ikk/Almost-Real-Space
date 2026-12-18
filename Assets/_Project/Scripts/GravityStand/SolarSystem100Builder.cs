@@ -135,6 +135,7 @@ namespace Galilego.Stand
                     J2 = rec.j2,
                     J4 = rec.j4,
                     J6 = rec.j6,
+                    C22 = rec.c22,
                     J2ReferenceRadius = rec.j2ReferenceRadiusMeters > 0d ? rec.j2ReferenceRadiusMeters : rec.radiusMeters,
                     De441SmallBodySolution = rec.kind == "asteroid" || rec.kind == "tno"
                         || (rec.kind == "dwarf" && rec.name != "Pluto"),
@@ -265,6 +266,7 @@ namespace Galilego.Stand
                 J2 = bp.J2,
                 J4 = bp.J4,
                 J6 = bp.J6,
+                C22 = bp.C22,
                 J2ReferenceRadius = bp.J2ReferenceRadius,
                 NorthPoleDirection = new Vector3d(bp.NorthPoleX, bp.NorthPoleY, bp.NorthPoleZ),
                 SemiMajorAxis = bp.SemiMajorAxis,

@@ -25,6 +25,7 @@ internal static class PhysicsTests
         TestJ2Formula();
         TestJ4J6PotentialGradient();
         TestZonalReactionMomentum();
+        TestSatelliteQuadrupolePair();
         TestIsolatedPrecession(useUniformSteps: true, label: "uniform");
         TestIsolatedPrecession(useUniformSteps: false, label: "node-clipped");
         TestRkn12Zonal();
@@ -148,6 +149,61 @@ internal static class PhysicsTests
         }
 
         Check(worst < 1e-15, "Zonal reaction conserves momentum: mu_j*a_j + mu_P*a_P = 0", "worst rel residual " + Num(worst));
+    }
+
+    private static void TestSatelliteQuadrupolePair()
+    {
+        // Europa/JUP365-like tidally locked satellite: J2, C22 and equatorial reference radius.
+        const double j2 = 4.389e-4;
+        const double c22 = 1.324e-4;
+        const double req = 1.5626e6;
+        const double muSat = 3.2027e12;
+        const double muParent = 1.26686534e17;
+        const double r = 6.71e8;
+        double dx = 0.6 * r;
+        double dy = -0.8 * r;
+        double dz = 0.25 * r;
+        double rLen = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+        double rhatX = dx / rLen;
+        double rhatY = dy / rLen;
+        double rhatZ = dz / rLen;
+
+        EphemerisBaker.SatelliteQuadrupolePairAcceleration(
+            dx, dy, dz, j2, c22, req, muSat, muParent,
+            out double axSat, out double aySat, out double azSat,
+            out double axParent, out double ayParent, out double azParent);
+
+        double eps = 1.5d * (j2 + (6d * c22)) * (req / rLen) * (req / rLen);
+        double expectedSatMag = eps * muParent / (rLen * rLen);
+        double expectedParentMag = eps * muSat / (rLen * rLen);
+
+        Vector3d aSat = new Vector3d(axSat, aySat, azSat);
+        Vector3d aParent = new Vector3d(axParent, ayParent, azParent);
+        Vector3d rhat = new Vector3d(rhatX, rhatY, rhatZ);
+        Vector3d expectedSat = rhat * (-expectedSatMag);
+        Vector3d expectedParent = rhat * expectedParentMag;
+
+        double satErr = (aSat - expectedSat).Magnitude / expectedSatMag;
+        double parentErr = (aParent - expectedParent).Magnitude / expectedParentMag;
+        Check(satErr < 1e-13d, "Satellite quadrupole pair: satellite acceleration points to parent with eps*mu_parent/r^2",
+            "rel err " + Num(satErr) + ", eps=" + Num(eps) + ", a_sat=" + Num(expectedSatMag) + " m/s^2");
+        Check(parentErr < 1e-13d, "Satellite quadrupole pair: parent reaction points to satellite with eps*mu_sat/r^2",
+            "rel err " + Num(parentErr) + ", a_parent=" + Num(expectedParentMag) + " m/s^2");
+        Check(Vector3d.Dot(aSat, rhat) < 0d && Vector3d.Dot(aParent, rhat) > 0d,
+            "Satellite quadrupole pair: attraction sign on both bodies", "");
+
+        Vector3d momentum = (aSat * muSat) + (aParent * muParent);
+        double momentumRel = momentum.Magnitude / Math.Max(muSat * expectedSatMag, 1e-300);
+        Check(momentumRel < 1e-14d, "Satellite quadrupole pair conserves momentum: mu_sat*a_sat + mu_parent*a_parent = 0",
+            "rel residual " + Num(momentumRel));
+
+        EphemerisBaker.SatelliteQuadrupolePairAcceleration(
+            dx, dy, dz, 0d, 0d, req, muSat, muParent,
+            out double zxSat, out double zySat, out double zzSat,
+            out double zxParent, out double zyParent, out double zzParent);
+        Check(zxSat == 0d && zySat == 0d && zzSat == 0d
+            && zxParent == 0d && zyParent == 0d && zzParent == 0d,
+            "Satellite quadrupole pair is identically zero for J2=C22=0", "");
     }
 
     private static SystemBlueprint BuildTwoBody(double satelliteMu, out double periodSeconds, out double muTotal)

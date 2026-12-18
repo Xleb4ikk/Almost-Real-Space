@@ -161,7 +161,9 @@ nodal/apsidal precession against analytic rates (0.01%/0.7%, both DOP853 branche
 and relative energy conservation with a huge reaction (3.99×10⁻¹⁰ over 10 days).
 
 Full Gravity Stand bake 1976-08-20 → 1990-01-01 (13.375 years): **99 bodies, 92 867 segments,
-28 981 929 bytes (27.64 MiB), 360.4 s (16 workers), peak working set 38.1 MB**. Against Horizons
+28 981 929 bytes (27.64 MiB), 360.4 s (16 workers), peak working set 38.1 MB** (pre-optimization
+measurement; after the 2026-12-18 hot-path pass the product is bit-identical and a 0.2-year control
+bake on 16 workers took 3.16 s ≈ 16 s per span year). Against Horizons
 DE441 over the 14 annual epochs 1976–1989: planet centres are all ≤0.81 km (Mercury 0.48,
 Venus 0.17, Earth 0.63, Mars 0.24, Jupiter 0.11, Saturn 0.29, Uranus 0.19, Neptune 0.80 km);
 Moon 48.46 km (target ≤50); system barycentres are Earth 0.27, Jupiter 0.07, Saturn 0.30

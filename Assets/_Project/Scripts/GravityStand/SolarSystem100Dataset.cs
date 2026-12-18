@@ -46,6 +46,8 @@ namespace Galilego.Stand
         public double j2;
         public double j4;
         public double j6;
+        /// <summary>Unnormalized sectorial C22 at j2ReferenceRadiusMeters (0 = not modelled).</summary>
+        public double c22;
         public double j2ReferenceRadiusMeters;
         /// <summary>Unit north-pole / spin-axis vector in ecliptic J2000 (x,y,z).</summary>
         public double[] polarAxisEcliptic;
@@ -144,9 +146,10 @@ namespace Galilego.Stand
                     throw new InvalidOperationException("Тело " + b.name + ": μ или радиус не положительны.");
                 }
 
-                if (!double.IsFinite(b.j2) || !double.IsFinite(b.j4) || !double.IsFinite(b.j6))
+                if (!double.IsFinite(b.j2) || !double.IsFinite(b.j4) || !double.IsFinite(b.j6)
+                    || !double.IsFinite(b.c22))
                 {
-                    throw new InvalidOperationException("Тело " + b.name + ": некорректные зональные коэффициенты J2/J4/J6.");
+                    throw new InvalidOperationException("Тело " + b.name + ": некорректные гармоники J2/J4/J6/C22.");
                 }
 
                 if (b.j2ReferenceRadiusMeters < 0d || !double.IsFinite(b.j2ReferenceRadiusMeters))

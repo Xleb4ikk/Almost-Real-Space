@@ -19,6 +19,9 @@ namespace GravityStand.Win
     {
         private const double AuMeters = 1.495978707e11;
         private const double DaySeconds = 86400d;
+        // Extended model (100 main + 378 DE441 perturbers, J2/J4/J6, 16 workers):
+        // measured ~16 s per span year on a 0.2-year probe; leave headroom for a long run.
+        private const double EstimatedBakeSecondsPerYear = 18d;
         private static readonly double[] SpeedsDaysPerSec = { 0.1d, 0.5d, 1d, 5d, 30d, 100d, 500d };
         private static readonly string[] SpeedLabels = { "0.1 д/с", "0.5 д/с", "1 д/с", "5 д/с", "30 д/с", "100 д/с", "500 д/с" };
 
@@ -948,7 +951,7 @@ namespace GravityStand.Win
             double spanYears = endSeconds / (365d * 86400d);
             AddLog("Выпечка до " + clock.FormatUtc(endSeconds) + " UTC: " + (endSeconds / 86400d).ToString("F0", CultureInfo.InvariantCulture)
                 + " д (" + spanYears.ToString("F2", CultureInfo.InvariantCulture) + " лет). Ожидаемое время ~"
-                + Math.Max(1d, spanYears * 4.2d).ToString("F0", CultureInfo.InvariantCulture) + " с. Каталог: " + dir);
+                + Math.Max(1d, spanYears * EstimatedBakeSecondsPerYear).ToString("F0", CultureInfo.InvariantCulture) + " с. Каталог: " + dir);
             StartBakeWorker(dir, endSeconds);
         }
 

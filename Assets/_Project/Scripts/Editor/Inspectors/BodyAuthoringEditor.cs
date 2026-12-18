@@ -72,6 +72,7 @@ namespace Galilego.Universe.EditorTools
                 Field("J2");
                 Field("J4");
                 Field("J6");
+                Field("C22");
                 Field("J2ReferenceRadius");
                 Field("SurfaceStaticFrictionMu");
                 Field("SurfaceKineticFrictionMu");

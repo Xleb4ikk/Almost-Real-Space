@@ -26,7 +26,10 @@ namespace Galilego.Universe
         /// <summary>Sixth zonal harmonic; 0 = not modelled.</summary>
         public double J6;
 
-        /// <summary>Equatorial radius (m) J2/J4/J6 are normalized to; 0 = Radius.</summary>
+        /// <summary>Sectorial C22 harmonic at J2ReferenceRadius; 0 = not modelled. See OrbitingBody.C22.</summary>
+        public double C22;
+
+        /// <summary>Equatorial radius (m) J2/J4/J6/C22 are normalized to; 0 = Radius.</summary>
         public double J2ReferenceRadius;
 
         /// <summary>Horizons small-body solution (asteroid/TNO): extended DE441 model feeds it only SB441-N16 perturbers.</summary>
@@ -132,6 +135,7 @@ namespace Galilego.Universe
                     J2 = bp.J2,
                     J4 = bp.J4,
                     J6 = bp.J6,
+                    C22 = bp.C22,
                     J2ReferenceRadius = bp.J2ReferenceRadius,
                     De441SmallBodySolution = bp.De441SmallBodySolution,
                     De441CollapseSatelliteSystem = bp.De441CollapseSatelliteSystem,
