@@ -15,7 +15,9 @@ namespace GravityStand.Win
     {
         public const double AuMeters = 1.495978707e11;
         private const int OrbitPoints = 96;
-        private const int TrailPoints = 128;
+        private const int TrailMinPoints = 128;
+        private const int TrailPointsPerTurn = 96;
+        private const int TrailMaxPoints = 8192;
 
         public event Action<int> BodyClicked;
 
@@ -42,7 +44,7 @@ namespace GravityStand.Win
         private float[] screenX;
         private float[] screenY;
         private float[] orbitRadiusPx;
-        private readonly PointF[] polyScratch = new PointF[TrailPoints + 1];
+        private readonly PointF[] polyScratch = new PointF[OrbitPoints + 1];
 
         public double SpanSeconds;
         public double CurrentSeconds;
@@ -127,12 +129,20 @@ namespace GravityStand.Win
             for (int i = 0; i < n; i++)
             {
                 if (data.bodies[i].parentIndex != sunIndex) continue;
-                var tx = new double[TrailPoints];
-                var ty = new double[TrailPoints];
+                // One fixed sample count over the whole span undersamples fast planets:
+                // at 128 points over 13.4 years Mercury gets only ~2 points per orbit
+                // and its trail turns into a star of chords. Scale with orbital turns.
+                double period = buildResult.OrbitalPeriodSeconds[i];
+                double turns = period > 0d ? SpanSeconds / period : 1d;
+                double wanted = Math.Ceiling(turns * TrailPointsPerTurn) + 1d;
+                int points = wanted >= TrailMaxPoints ? TrailMaxPoints
+                    : Math.Max(TrailMinPoints, (int)wanted);
+                var tx = new double[points];
+                var ty = new double[points];
                 bool ok = bodyByRank[i] != null;
-                for (int k = 0; k < TrailPoints && ok; k++)
+                for (int k = 0; k < points && ok; k++)
                 {
-                    double t = SpanSeconds * k / (TrailPoints - 1);
+                    double t = SpanSeconds * k / (points - 1);
                     try
                     {
                         bodyByRank[i].EvaluateWorldState(t, out Vector3d p, out _);
@@ -479,11 +489,12 @@ namespace GravityStand.Win
                 if (!isPlanet && !selected) continue;
                 double[] tx = trailX[i];
                 double[] ty = trailY[i];
+                int points = tx.Length;
                 Color c = BodyColor(r);
-                float idxF = (float)(frac * (TrailPoints - 1));
-                int idx = Math.Max(0, Math.Min(TrailPoints - 1, (int)Math.Floor(idxF)));
-                var future = new PointF[TrailPoints - idx];
-                for (int k = idx; k < TrailPoints; k++)
+                float idxF = (float)(frac * (points - 1));
+                int idx = Math.Max(0, Math.Min(points - 1, (int)Math.Floor(idxF)));
+                var future = new PointF[points - idx];
+                for (int k = idx; k < points; k++)
                 {
                     PointF s = WorldToScreen(tx[k], ty[k]);
                     future[k - idx] = s;
@@ -497,7 +508,7 @@ namespace GravityStand.Win
                 var past = new PointF[idx + 2];
                 for (int k = 0; k <= idx; k++) past[k] = WorldToScreen(tx[k], ty[k]);
                 float f = idxF - idx;
-                if (idx < TrailPoints - 1)
+                if (idx < points - 1)
                 {
                     past[idx + 1] = WorldToScreen(tx[idx] + (tx[idx + 1] - tx[idx]) * f, ty[idx] + (ty[idx + 1] - ty[idx]) * f);
                     g.DrawLines(GetPen(Color.FromArgb(selected ? 230 : 153, c), selected ? 1.8f : 1.2f), past);
