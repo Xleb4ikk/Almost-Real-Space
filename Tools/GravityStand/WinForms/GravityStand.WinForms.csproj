@@ -18,6 +18,7 @@
     <Compile Include="DataPaths.cs" />
     <Compile Include="MapPanel.cs" />
     <Compile Include="ComparisonPlot.cs" />
+    <Compile Include="TableSort.cs" />
     <Compile Include="MainForm.cs" />
     <Compile Include="..\probe\Stubs.cs" Link="Stubs.cs" />
     <Compile Include="..\..\P1bTests\UnityStubs.cs" Link="UnityStubs.cs" />

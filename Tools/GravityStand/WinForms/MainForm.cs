@@ -49,13 +49,18 @@ namespace GravityStand.Win
         private MapPanel map;
         private FlowLayoutPanel mapTools;
         private ListView bodiesList;
+        private ListViewItem[] bodyItems;
+        private ListViewTableSorter bodiesSorter;
         private TextBox detailsBox;
         private ComboBox comparisonCombo;
         private ComparisonPlot comparisonPlot;
         private Label comparisonSummary;
         private SplitContainer comparisonSplit;
         private ListView comparisonList;
+        private ListViewTableSorter comparisonSorter;
+        private bool comparisonListBary = true;
         private TextBox comparisonStateBox;
+        private Button comparisonCopyButton;
         private Button comparisonCsvButton;
         private Button comparisonJumpButton;
         private bool comparisonSplitInit;
@@ -286,19 +291,32 @@ namespace GravityStand.Win
             bodiesList.ItemSelectionChanged += (s, e) =>
             {
                 if (listSelecting) return;
-                if (bodiesList.SelectedIndices.Count > 0) SelectBody(bodiesList.SelectedIndices[0], true);
+                if (bodiesList.SelectedItems.Count > 0 && bodiesList.SelectedItems[0].Tag is int bodyIndex)
+                    SelectBody(bodyIndex, true);
             };
+            bodiesSorter = new ListViewTableSorter(bodiesList, new[] { true, false, false, true, true, true });
             bodiesTab.Controls.Add(bodiesList);
 
             // Tab: details
             var dataTab = new TabPage("Данные");
             tabs.TabPages.Add(dataTab);
+            var dataLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(0), Margin = new Padding(0) };
+            dataLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            dataLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            dataLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32f));
+            dataTab.Controls.Add(dataLayout);
             detailsBox = new TextBox
             {
                 Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false,
                 Font = new Font("Consolas", 9.5f), BackColor = SystemColors.Window
             };
-            dataTab.Controls.Add(detailsBox);
+            dataLayout.Controls.Add(detailsBox, 0, 0);
+            var dataButtons = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(2), Margin = new Padding(0) };
+            var copyDetails = new Button { Text = "Копировать", AutoSize = true };
+            copyDetails.Click += (s, e) => CopyToClipboard(detailsBox.Text, "данные тела");
+            dataButtons.Controls.Add(copyDetails);
+            dataLayout.Controls.Add(dataButtons, 0, 1);
+            AttachCopyMenu(detailsBox, "данные тела");
 
             // Tab: NASA/JPL DE441 comparison
             var verifyTab = new TabPage("Сравнение NASA");
@@ -363,15 +381,19 @@ namespace GravityStand.Win
                 Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = false,
                 Font = new Font("Consolas", 8.75f), Margin = new Padding(0, 2, 0, 0)
             };
+            comparisonSorter = new ListViewTableSorter(comparisonList, new[] { true, true, true, true, true, true, true, true }, true);
             comparisonSplit.Panel1.Controls.Add(comparisonList);
             comparisonList.DoubleClick += (s, e) =>
             {
                 if (system == null || comparisonList.SelectedItems.Count == 0) return;
+                if (e is MouseEventArgs me && comparisonList.GetItemAt(me.X, me.Y) == null) return;
                 if (comparisonList.SelectedItems[0].Tag is double t) JumpTo(t, "эпоха NASA (таблица)");
             };
             comparisonList.MouseClick += (s, e) =>
             {
+                if (e.Button != MouseButtons.Left) return;
                 if (system == null || comparisonList.SelectedItems.Count == 0) return;
+                if (comparisonList.GetItemAt(e.X, e.Y) == null) return;
                 if (comparisonList.SelectedItems[0].Tag is double t) JumpTo(t, "эпоха NASA (таблица)");
             };
             comparisonStateBox = new TextBox
@@ -380,8 +402,28 @@ namespace GravityStand.Win
                 ScrollBars = ScrollBars.Both, Font = new Font("Consolas", 8.25f), BackColor = SystemColors.Window,
                 BorderStyle = BorderStyle.None
             };
+            AttachCopyMenu(comparisonStateBox, "состояние эпохи NASA");
+            var stateLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty, Padding = Padding.Empty };
+            stateLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            stateLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24f));
+            stateLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            var stateBar = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false,
+                Margin = Padding.Empty, Padding = Padding.Empty
+            };
+            comparisonCopyButton = new Button { Text = "Копировать", AutoSize = true, TabStop = false, Margin = new Padding(0, 1, 0, 1) };
+            comparisonCopyButton.Click += (s, e) => CopyToClipboard(comparisonStateBox.Text, "состояние эпохи NASA");
+            stateBar.Controls.Add(comparisonCopyButton);
+            stateBar.Controls.Add(new Label
+            {
+                Text = "Выделяйте мышью · Ctrl+C", AutoSize = true, ForeColor = SystemColors.GrayText,
+                Font = new Font("Segoe UI", 8f), Margin = new Padding(0, 4, 6, 0)
+            });
+            stateLayout.Controls.Add(stateBar, 0, 0);
+            stateLayout.Controls.Add(comparisonStateBox, 0, 1);
             comparisonSplit.Panel2.Padding = new Padding(4, 2, 0, 0);
-            comparisonSplit.Panel2.Controls.Add(comparisonStateBox);
+            comparisonSplit.Panel2.Controls.Add(stateLayout);
             cmpLayout.Controls.Add(comparisonSplit, 0, 3);
 
             // Tab: log
@@ -394,6 +436,15 @@ namespace GravityStand.Win
             var saveLog = new Button { Text = "Сохранить лог", AutoSize = true };
             saveLog.Click += (s, e) => SaveLogToFile();
             logButtons.Controls.Add(saveLog);
+            var copyLog = new Button { Text = "Копировать", AutoSize = true };
+            copyLog.Click += (s, e) =>
+            {
+                string text = logBox.SelectionLength > 0
+                    ? logBox.Text.Substring(logBox.SelectionStart, logBox.SelectionLength)
+                    : logBox.Text;
+                CopyToClipboard(text, logBox.SelectionLength > 0 ? "журнал (выделенное)" : "журнал");
+            };
+            logButtons.Controls.Add(copyLog);
             var clearLog = new Button { Text = "Очистить", AutoSize = true };
             clearLog.Click += (s, e) => { logLines.Clear(); logBox.Clear(); AddLog("Журнал очищен."); };
             logButtons.Controls.Add(clearLog);
@@ -403,6 +454,7 @@ namespace GravityStand.Win
                 Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = true,
                 Font = new Font("Consolas", 8.5f), BackColor = SystemColors.Window
             };
+            AttachCopyMenu(logBox, "журнал");
             logHost.Controls.Add(logBox);
             logBox.BringToFront();
 
@@ -434,6 +486,62 @@ namespace GravityStand.Win
             var b = new Button { Text = text, AutoSize = true, Margin = new Padding(2, 1, 2, 1), Padding = new Padding(4, 0, 4, 0) };
             b.Click += (s, e) => action();
             mapTools.Controls.Add(b);
+        }
+
+        // ------------------------------------------------------------ clipboard
+
+        private void CopyToClipboard(string text, string what)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                AddLog("Нечего копировать: " + what + ".");
+                return;
+            }
+
+            try
+            {
+                Clipboard.SetDataObject(text, true, 5, 100);
+                AddLog("Скопировано в буфер обмена: " + what + " (" + text.Length.ToString("N0", CultureInfo.InvariantCulture) + " симв.).");
+            }
+            catch (Exception ex)
+            {
+                AddLog("Не удалось скопировать в буфер обмена (" + what + "): " + ex.Message);
+            }
+        }
+
+        private void AttachCopyMenu(TextBox box, string what)
+        {
+            box.ShortcutsEnabled = true;
+            var menu = new ContextMenuStrip();
+            var copy = new ToolStripMenuItem("Копировать");
+            copy.ShortcutKeyDisplayString = "Ctrl+C";
+            copy.Click += (s, e) =>
+            {
+                if (box.SelectionLength > 0)
+                    CopyToClipboard(box.Text.Substring(box.SelectionStart, box.SelectionLength), what + " (выделенное)");
+                else
+                    CopyToClipboard(box.Text, what);
+            };
+            var copyAll = new ToolStripMenuItem("Копировать всё");
+            copyAll.Click += (s, e) => CopyToClipboard(box.Text, what);
+            var selectAll = new ToolStripMenuItem("Выделить всё");
+            selectAll.ShortcutKeyDisplayString = "Ctrl+A";
+            selectAll.Click += (s, e) =>
+            {
+                box.Focus();
+                box.SelectAll();
+            };
+            menu.Items.Add(copy);
+            menu.Items.Add(copyAll);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(selectAll);
+            menu.Opening += (s, e) =>
+            {
+                copy.Enabled = box.SelectionLength > 0;
+                copyAll.Enabled = box.TextLength > 0;
+                selectAll.Enabled = box.TextLength > 0;
+            };
+            box.ContextMenuStrip = menu;
         }
 
         // ------------------------------------------------------------ dataset & startup
@@ -523,6 +631,7 @@ namespace GravityStand.Win
             if (dataset == null) return;
             bodiesList.BeginUpdate();
             bodiesList.Items.Clear();
+            bodyItems = new ListViewItem[dataset.Count];
             for (int i = 0; i < dataset.Count; i++)
             {
                 SolarBodyRecord rec = dataset.bodies[i];
@@ -533,10 +642,12 @@ namespace GravityStand.Win
                 item.SubItems.Add("—");
                 item.SubItems.Add("—");
                 item.Tag = i;
+                bodyItems[i] = item;
                 bodiesList.Items.Add(item);
             }
 
             bodiesList.EndUpdate();
+            bodiesSorter?.ApplyCurrent();
         }
 
         private void BuildQuickJumpButtons()
@@ -1296,6 +1407,9 @@ namespace GravityStand.Win
 
             int sel = Math.Max(0, Math.Min(comparisonCombo.Items.Count - 1, comparisonObjectIndex));
             bool bary = sel <= 0;
+            bool modeChanged = bary != comparisonListBary;
+            comparisonListBary = bary;
+            if (modeChanged && comparisonSorter != null) comparisonSorter.Reset(0, true);
             int bodyIdx = sel - 1;
             int count = comparison.Epochs.Count;
             var times = new double[count];
@@ -1371,6 +1485,7 @@ namespace GravityStand.Win
             }
 
             comparisonList.EndUpdate();
+            comparisonSorter?.ApplyCurrent();
             comparisonPlot.SetData(Math.Max(1d, spanSeconds), currentSeconds, times, seriesList);
             GravityStandNasaComparisonEpoch near = FindNearestComparisonEpoch();
             comparisonSummary.Text = BuildComparisonSummaryText(near);
@@ -1594,14 +1709,18 @@ namespace GravityStand.Win
             if (dataset == null || index < 0 || index >= dataset.Count) return;
             selectedIndex = index;
             map.SetSelected(index);
-            if (!fromList && index < bodiesList.Items.Count)
+            if (!fromList && bodyItems != null && index < bodyItems.Length)
             {
-                listSelecting = true;
-                bodiesList.SelectedIndices.Clear();
-                bodiesList.SelectedIndices.Add(index);
-                bodiesList.Items[index].Focused = true;
-                bodiesList.EnsureVisible(index);
-                listSelecting = false;
+                ListViewItem item = bodyItems[index];
+                if (item != null)
+                {
+                    listSelecting = true;
+                    bodiesList.SelectedIndices.Clear();
+                    item.Selected = true;
+                    item.Focused = true;
+                    bodiesList.EnsureVisible(item.Index);
+                    listSelecting = false;
+                }
             }
 
             UpdateSelectedDetails();
@@ -1717,16 +1836,16 @@ namespace GravityStand.Win
             }
 
             bodiesList.BeginUpdate();
-            for (int i = 0; i < dataset.Count && i < bodiesList.Items.Count; i++)
+            for (int i = 0; i < dataset.Count && bodyItems != null && i < bodyItems.Length; i++)
             {
                 SolarBodyRecord rec = dataset.bodies[i];
                 OrbitingBody body = FindBody(rec.name);
-                if (body == null) continue;
+                ListViewItem item = bodyItems[i];
+                if (body == null || item == null) continue;
                 try
                 {
                     body.EvaluateWorldState(currentSeconds, out Vector3d pos, out Vector3d vel);
                     double rAu = pos.Magnitude / AuMeters;
-                    ListViewItem item = bodiesList.Items[i];
                     if (rec.rank == 1) item.SubItems[4].Text = "0";
                     else item.SubItems[4].Text = rAu < 0.0001d ? (pos.Magnitude / 1000d).ToString("N0", CultureInfo.InvariantCulture) + " км" : rAu.ToString("F3", CultureInfo.InvariantCulture);
                     item.SubItems[5].Text = (vel.Magnitude / 1000d).ToString("F2", CultureInfo.InvariantCulture);
@@ -1735,6 +1854,8 @@ namespace GravityStand.Win
             }
 
             bodiesList.EndUpdate();
+            if (bodiesSorter != null && (bodiesSorter.Column == 4 || bodiesSorter.Column == 5))
+                bodiesSorter.ApplyCurrent();  // live columns stay sorted while time changes
         }
 
         // ------------------------------------------------------------ logs
@@ -1746,6 +1867,11 @@ namespace GravityStand.Win
             if (logLines.Count > 5000) logLines.RemoveAt(0);
             if (logBox != null && !logBox.IsDisposed)
             {
+                // While the user has a selection (copying data out of the log), keep it intact
+                // instead of appending text, resetting the selection and jumping to the end.
+                int selStart = logBox.SelectionStart;
+                int selLen = logBox.SelectionLength;
+                bool keepSelection = selLen > 0 && logBox.TextLength <= 400000;
                 if (logBox.TextLength > 400000)
                 {
                     logBox.Clear();
@@ -1756,8 +1882,16 @@ namespace GravityStand.Win
                     logBox.AppendText(line + "\r\n");
                 }
 
-                logBox.SelectionStart = logBox.TextLength;
-                logBox.ScrollToCaret();
+                if (keepSelection)
+                {
+                    if (selStart + selLen > logBox.TextLength) selLen = Math.Max(0, logBox.TextLength - selStart);
+                    logBox.Select(selStart, selLen);
+                }
+                else
+                {
+                    logBox.SelectionStart = logBox.TextLength;
+                    logBox.ScrollToCaret();
+                }
             }
         }
 
