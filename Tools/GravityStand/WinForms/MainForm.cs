@@ -53,9 +53,12 @@ namespace GravityStand.Win
         private ComboBox comparisonCombo;
         private ComparisonPlot comparisonPlot;
         private Label comparisonSummary;
+        private SplitContainer comparisonSplit;
         private ListView comparisonList;
+        private TextBox comparisonStateBox;
         private Button comparisonCsvButton;
         private Button comparisonJumpButton;
+        private bool comparisonSplitInit;
         private GravityStandNasaReference nasaReference;
         private GravityStandNasaComparison comparison;
         private int comparisonObjectIndex = 0; // 0 = barycentres, else dataset body index + 1
@@ -303,8 +306,8 @@ namespace GravityStand.Win
             var cmpLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(4) };
             cmpLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             cmpLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30f));
-            cmpLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 200f));
-            cmpLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 46f));
+            cmpLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 186f));
+            cmpLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 54f));
             cmpLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
             verifyTab.Controls.Add(cmpLayout);
 
@@ -315,6 +318,10 @@ namespace GravityStand.Win
             {
                 if (comparisonBuilding) return;
                 comparisonObjectIndex = comparisonCombo.SelectedIndex;
+                if (comparisonObjectIndex > 0 && dataset != null && comparisonObjectIndex - 1 < dataset.Count)
+                {
+                    SelectBody(comparisonObjectIndex - 1, false);
+                }
                 RefreshComparisonView();
             };
             cmpBar.Controls.Add(comparisonCombo);
@@ -346,11 +353,17 @@ namespace GravityStand.Win
             };
             cmpLayout.Controls.Add(comparisonSummary, 0, 2);
 
+            comparisonSplit = new SplitContainer
+            {
+                Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterWidth = 5,
+                FixedPanel = FixedPanel.Panel2, Margin = new Padding(0, 2, 0, 0), BackColor = SystemColors.Control
+            };
             comparisonList = new ListView
             {
                 Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = false,
                 Font = new Font("Consolas", 8.75f), Margin = new Padding(0, 2, 0, 0)
             };
+            comparisonSplit.Panel1.Controls.Add(comparisonList);
             comparisonList.DoubleClick += (s, e) =>
             {
                 if (system == null || comparisonList.SelectedItems.Count == 0) return;
@@ -361,11 +374,20 @@ namespace GravityStand.Win
                 if (system == null || comparisonList.SelectedItems.Count == 0) return;
                 if (comparisonList.SelectedItems[0].Tag is double t) JumpTo(t, "эпоха NASA (таблица)");
             };
-            cmpLayout.Controls.Add(comparisonList, 0, 3);
+            comparisonStateBox = new TextBox
+            {
+                Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, WordWrap = false,
+                ScrollBars = ScrollBars.Both, Font = new Font("Consolas", 8.25f), BackColor = SystemColors.Window,
+                BorderStyle = BorderStyle.None
+            };
+            comparisonSplit.Panel2.Padding = new Padding(4, 2, 0, 0);
+            comparisonSplit.Panel2.Controls.Add(comparisonStateBox);
+            cmpLayout.Controls.Add(comparisonSplit, 0, 3);
 
             // Tab: log
             var logTab = new TabPage("Журнал");
             tabs.TabPages.Add(logTab);
+            Load += (s, e) => InitComparisonSplit();
             var logHost = new Panel { Dock = DockStyle.Fill };
             logTab.Controls.Add(logHost);
             var logButtons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 32, Padding = new Padding(2) };
@@ -1066,39 +1088,20 @@ namespace GravityStand.Win
             if (bary)
             {
                 double[] maxV = new double[5];
-                string[] maxDate = new string[5];
-                for (int k = 0; k < 5; k++) maxDate[k] = "";
                 foreach (GravityStandNasaComparisonEpoch e in comparison.Epochs)
                 {
                     for (int k = 0; k < 5; k++)
                     {
                         double v = e.BaryPosKm[k];
-                        if (!double.IsNaN(v) && v > maxV[k]) { maxV[k] = v; maxDate[k] = e.UtcDate; }
+                        if (!double.IsNaN(v) && v > maxV[k]) maxV[k] = v;
                     }
                 }
 
                 var sb = new StringBuilder();
                 sb.Append("Барицентры систем · эпох NASA: ").Append(comparison.Epochs.Count)
-                    .Append(" · макс. Δr: Земля ").Append(FmtKm(maxV[0])).Append(" (").Append(maxDate[0]).Append("), Юпитер ").Append(FmtKm(maxV[1]))
-                    .Append(", Сатурн ").Append(FmtKm(maxV[2])).Append(", Уран ").Append(FmtKm(maxV[3])).Append(", Нептун ").Append(FmtKm(maxV[4]));
-                if (near != null)
-                {
-                    sb.Append("\nБлижайшая эпоха NASA ").Append(near.UtcDate).Append(" (t=").Append(near.Years.ToString("F2", CultureInfo.InvariantCulture))
-                        .Append(" лет): Земля ").Append(Cell(near.BaryPosKm[0])).Append(" · Юп ").Append(Cell(near.BaryPosKm[1]))
-                        .Append(" · Сат ").Append(Cell(near.BaryPosKm[2])).Append(" · Ур ").Append(Cell(near.BaryPosKm[3]))
-                        .Append(" · Неп ").Append(Cell(near.BaryPosKm[4])).Append(" км");
-                }
-
-                if (loadedInfo != null)
-                {
-                    sb.Append("\nМодель: J2/J4/J6=").Append(loadedInfo.useBodyOblateness ? "вкл" : "выкл")
-                        .Append(" · DE441=").Append(loadedInfo.useDe441Perturbers ? "вкл" : "выкл");
-                    if (loadedInfo.perturberCount > 0)
-                    {
-                        sb.Append(" (").Append(loadedInfo.perturberCount).Append(" тел, ΣGM ")
-                            .Append(loadedInfo.perturberTotalGmM3S2.ToString("E2", CultureInfo.InvariantCulture)).Append(" м³/с²)");
-                    }
-                }
+                    .Append("\nΔr, км (макс): Земля ").Append(ShortKm(maxV[0])).Append(" · Юпитер ").Append(ShortKm(maxV[1]))
+                    .Append(" · Сатурн ").Append(ShortKm(maxV[2])).Append(" · Уран ").Append(ShortKm(maxV[3]))
+                    .Append(" · Нептун ").Append(ShortKm(maxV[4]));
 
                 return sb.ToString();
             }
@@ -1117,18 +1120,153 @@ namespace GravityStand.Win
             }
 
             var sb2 = new StringBuilder();
-            sb2.Append("Центр тела «").Append(rec.name).Append("» (").Append(MapPanel.KindLabel(rec.kind)).Append(") · эпох NASA: ").Append(comparison.Epochs.Count)
-                .Append(" · макс. Δr = ").Append(FmtKm(maxPos)).Append(" (").Append(maxPosDate)
-                .Append(") · макс. Δv = ").Append(maxVel >= 100d ? maxVel.ToString("F1", CultureInfo.InvariantCulture) + " км/с" : maxVel.ToString("F2", CultureInfo.InvariantCulture) + " м/с")
-                .Append(" (").Append(maxVelDate).Append(")");
+            sb2.Append("«").Append(rec.name).Append("» (").Append(MapPanel.KindLabel(rec.kind)).Append(") · эпох NASA: ").Append(comparison.Epochs.Count);
             if (near != null)
             {
-                sb2.Append("\nБлижайшая эпоха NASA ").Append(near.UtcDate).Append(" (t=").Append(near.Years.ToString("F2", CultureInfo.InvariantCulture))
-                    .Append(" лет): Δr = ").Append(Cell(near.BodyPosKm[bodyIdx])).Append(" км · Δv = ").Append(Cell(near.BodyVelMps[bodyIdx]))
-                    .Append(" м/с");
+                sb2.Append("\nмакс. Δr = ").Append(FmtKm(maxPos)).Append(" (").Append(maxPosDate)
+                    .Append(") · макс. Δv = ").Append(maxVel >= 100d ? maxVel.ToString("F1", CultureInfo.InvariantCulture) + " км/с" : maxVel.ToString("F2", CultureInfo.InvariantCulture) + " м/с")
+                    .Append(" (").Append(maxVelDate).Append(")");
             }
 
             return sb2.ToString();
+        }
+
+        private void InitComparisonSplit()
+        {
+            if (comparisonSplitInit || comparisonSplit == null || comparisonSplit.IsDisposed) return;
+            int h = comparisonSplit.Height;
+            if (h < 120) return;
+            comparisonSplitInit = true;
+            int stateH = Math.Max(180, Math.Min(250, h * 55 / 100));
+            int dist = h - stateH - comparisonSplit.SplitterWidth;
+            if (dist < 80) dist = 80;
+            comparisonSplit.SplitterDistance = dist;
+        }
+
+        private static string FormatErrorKm(double km)
+        {
+            if (double.IsNaN(km)) return "—";
+            double a = Math.Abs(km);
+            if (a < 1e-3d) return (km * 1e6d).ToString("F1", CultureInfo.InvariantCulture) + " мм";
+            if (a < 1d) return (km * 1000d).ToString("F1", CultureInfo.InvariantCulture) + " м";
+            return km.ToString("F3", CultureInfo.InvariantCulture) + " км";
+        }
+
+        private static string FormatErrorMps(double mps)
+        {
+            if (double.IsNaN(mps)) return "—";
+            double a = Math.Abs(mps);
+            if (a < 1d) return (mps * 1000d).ToString("F1", CultureInfo.InvariantCulture) + " мм/с";
+            return mps.ToString("F3", CultureInfo.InvariantCulture) + " м/с";
+        }
+
+        private static void AppendComponentRow(StringBuilder sb, string label, double model, double reference)
+        {
+            double d = model - reference;
+            sb.Append(label.PadRight(9))
+                .Append(model.ToString("F3", CultureInfo.InvariantCulture).PadLeft(18)).Append("  ")
+                .Append(reference.ToString("F3", CultureInfo.InvariantCulture).PadLeft(18)).Append("  ")
+                .AppendLine(d.ToString("+0.000;-0.000;0.000", CultureInfo.InvariantCulture).PadLeft(15));
+        }
+
+        private static void AppendStateBlock(StringBuilder sb, string title, Vector3d modelPos, Vector3d modelVel,
+            Vector3d refPos, Vector3d refVel, bool radialKm)
+        {
+            sb.AppendLine(title);
+            sb.Append("         ")
+                .Append("Модель".PadLeft(18)).Append("  ")
+                .Append("NASA DE441".PadLeft(18)).Append("  ")
+                .AppendLine("Δ (мод−NASA)".PadLeft(15));
+
+            AppendComponentRow(sb, "x, км", modelPos.X / 1000d, refPos.X / 1000d);
+            AppendComponentRow(sb, "y, км", modelPos.Y / 1000d, refPos.Y / 1000d);
+            AppendComponentRow(sb, "z, км", modelPos.Z / 1000d, refPos.Z / 1000d);
+            AppendComponentRow(sb, "vx, м/с", modelVel.X, refVel.X);
+            AppendComponentRow(sb, "vy, м/с", modelVel.Y, refVel.Y);
+            AppendComponentRow(sb, "vz, м/с", modelVel.Z, refVel.Z);
+
+            double rModel, rRef;
+            string rFmt, rLabel;
+            if (radialKm)
+            {
+                rModel = modelPos.Magnitude / 1000d;
+                rRef = refPos.Magnitude / 1000d;
+                rFmt = "F3";
+                rLabel = "r, км";
+            }
+            else
+            {
+                rModel = modelPos.Magnitude / AuMeters;
+                rRef = refPos.Magnitude / AuMeters;
+                rFmt = "F10";
+                rLabel = "r, а.е.";
+            }
+
+            string dr = "Δr = " + FormatErrorKm((modelPos - refPos).Magnitude / 1000d);
+            string dv = "Δv = " + FormatErrorMps((modelVel - refVel).Magnitude);
+            sb.Append(rLabel.PadRight(9))
+                .Append(rModel.ToString(rFmt, CultureInfo.InvariantCulture).PadLeft(18)).Append("  ")
+                .Append(rRef.ToString(rFmt, CultureInfo.InvariantCulture).PadLeft(18)).Append("  ")
+                .AppendLine(dr.PadLeft(15));
+            sb.Append("v, км/с".PadRight(9))
+                .Append((modelVel.Magnitude / 1000d).ToString("F6", CultureInfo.InvariantCulture).PadLeft(18)).Append("  ")
+                .Append((refVel.Magnitude / 1000d).ToString("F6", CultureInfo.InvariantCulture).PadLeft(18)).Append("  ")
+                .AppendLine(dv.PadLeft(15));
+        }
+
+        private string BuildComparisonStateText(GravityStandNasaComparisonEpoch near)
+        {
+            if (comparison == null || dataset == null || near == null) return "";
+            int sel = Math.Max(0, Math.Min(comparisonCombo.Items.Count - 1, comparisonObjectIndex));
+            var sb = new StringBuilder();
+            sb.Append("Ближайшая эпоха NASA ").Append(near.UtcDate).Append(" 00:00 UTC · t = ")
+                .Append(near.Years.ToString("F2", CultureInfo.InvariantCulture)).AppendLine(" лет от эпохи");
+            if (sel == 0)
+            {
+                sb.AppendLine("Барицентры систем (Σ GM·r / Σ GM), гелиоцентрически J2000:");
+                sb.Append("система ").Append("r мод., а.е.".PadLeft(13)).Append("  ")
+                    .Append("r NASA, а.е.".PadLeft(13)).Append("  ")
+                    .Append("Δr".PadLeft(13)).Append("  ")
+                    .AppendLine("Δv".PadLeft(13));
+                for (int k = 0; k < 5 && near.BaryModelPos != null && k < near.BaryModelPos.Length; k++)
+                {
+                    double rm = near.BaryModelPos[k].Magnitude / AuMeters;
+                    double rr = near.BaryRefPos[k].Magnitude / AuMeters;
+                    sb.Append(GravityStandNasaComparison.BaryNames[k].PadRight(8))
+                        .Append(rm.ToString("F8", CultureInfo.InvariantCulture).PadLeft(13)).Append("  ")
+                        .Append(rr.ToString("F8", CultureInfo.InvariantCulture).PadLeft(13)).Append("  ")
+                        .Append(FormatErrorKm(near.BaryPosKm[k]).PadLeft(13)).Append("  ")
+                        .AppendLine(FormatErrorMps(near.BaryVelMps[k]).PadLeft(13));
+                }
+
+                return sb.ToString().TrimEnd();
+            }
+
+            int bodyIdx = sel - 1;
+            SolarBodyRecord rec = dataset.bodies[bodyIdx];
+            if (near.ModelPos == null || near.RefPos == null || bodyIdx >= near.ModelPos.Length) return sb.ToString().TrimEnd();
+            AppendStateBlock(sb, "Гелиоцентрически, эклиптика J2000:",
+                near.ModelPos[bodyIdx], near.ModelVel[bodyIdx], near.RefPos[bodyIdx], near.RefVel[bodyIdx], false);
+
+            int pidx = rec.parentIndex;
+            if (pidx >= 0 && pidx < dataset.Count && pidx < near.ModelPos.Length && dataset.bodies[pidx].parentIndex >= 0)
+            {
+                Vector3d mPos = near.ModelPos[bodyIdx] - near.ModelPos[pidx];
+                Vector3d mVel = near.ModelVel[bodyIdx] - near.ModelVel[pidx];
+                Vector3d rPos = near.RefPos[bodyIdx] - near.RefPos[pidx];
+                Vector3d rVel = near.RefVel[bodyIdx] - near.RefVel[pidx];
+                AppendStateBlock(sb, "Относительно «" + dataset.bodies[pidx].name + "» (планетоцентрически):",
+                    mPos, mVel, rPos, rVel, true);
+            }
+
+            return sb.ToString().TrimEnd();
+        }
+
+        private void UpdateComparisonState(GravityStandNasaComparisonEpoch near)
+        {
+            if (comparisonStateBox == null || comparisonStateBox.IsDisposed) return;
+            string text = near != null ? BuildComparisonStateText(near) : "";
+            if (comparisonStateBox.Text != text) comparisonStateBox.Text = text;
         }
 
         private void RefreshComparisonView()
@@ -1143,6 +1281,7 @@ namespace GravityStand.Win
             {
                 comparisonSummary.Text = "Сравнение с NASA/JPL DE441 недоступно (нет эталона или эфемерид).";
                 comparisonPlot.SetData(1d, 0d, new double[0], new List<ComparisonSeries>());
+                UpdateComparisonState(null);
                 return;
             }
 
@@ -1151,6 +1290,7 @@ namespace GravityStand.Win
                 comparisonSummary.Text = "В загруженном интервале нет эпох эталона NASA (сетка 1976–2056, шаг 1 год).\n"
                     + "Сгенерируйте эфемериды, пересекающиеся с этим диапазоном.";
                 comparisonPlot.SetData(Math.Max(1d, spanSeconds), currentSeconds, new double[0], new List<ComparisonSeries>());
+                UpdateComparisonState(null);
                 return;
             }
 
@@ -1235,6 +1375,7 @@ namespace GravityStand.Win
             GravityStandNasaComparisonEpoch near = FindNearestComparisonEpoch();
             comparisonSummary.Text = BuildComparisonSummaryText(near);
             comparisonNearestEpoch = near != null ? near.EpochIndex : -1;
+            UpdateComparisonState(near);
         }
 
         private void UpdateComparisonCursor()
@@ -1248,6 +1389,7 @@ namespace GravityStand.Win
                 if (near.EpochIndex != comparisonNearestEpoch)
                 {
                     comparisonNearestEpoch = near.EpochIndex;
+                    UpdateComparisonState(near);
                     for (int i = 0; i < comparisonList.Items.Count; i++)
                     {
                         if (comparisonList.Items[i].Tag is double t && Math.Abs(t - near.SecondsFromEpoch) < 1e-6d)
@@ -1312,12 +1454,28 @@ namespace GravityStand.Win
                 else
                 {
                     int idx = Math.Max(0, sel - 1);
-                    sb.AppendLine("utc,years_after_epoch,pos_error_km,vel_error_mps");
+                    sb.AppendLine("utc,years_after_epoch,pos_error_km,vel_error_mps,model_x_km,model_y_km,model_z_km,model_vx_mps,model_vy_mps,model_vz_mps,nasa_x_km,nasa_y_km,nasa_z_km,nasa_vx_mps,nasa_vy_mps,nasa_vz_mps");
                     foreach (GravityStandNasaComparisonEpoch e in comparison.Epochs)
                     {
-                        sb.AppendLine(e.UtcDate + "," + e.Years.ToString("R", CultureInfo.InvariantCulture) + ","
-                            + e.BodyPosKm[idx].ToString("R", CultureInfo.InvariantCulture) + ","
-                            + e.BodyVelMps[idx].ToString("R", CultureInfo.InvariantCulture));
+                        Vector3d mp = e.ModelPos != null ? e.ModelPos[idx] : Vector3d.Zero;
+                        Vector3d mv = e.ModelVel != null ? e.ModelVel[idx] : Vector3d.Zero;
+                        Vector3d rp = e.RefPos != null ? e.RefPos[idx] : Vector3d.Zero;
+                        Vector3d rv = e.RefVel != null ? e.RefVel[idx] : Vector3d.Zero;
+                        sb.AppendLine(string.Join(",", new[]
+                        {
+                            e.UtcDate,
+                            e.Years.ToString("R", CultureInfo.InvariantCulture),
+                            e.BodyPosKm[idx].ToString("R", CultureInfo.InvariantCulture),
+                            e.BodyVelMps[idx].ToString("R", CultureInfo.InvariantCulture),
+                            (mp.X / 1000d).ToString("R", CultureInfo.InvariantCulture), (mp.Y / 1000d).ToString("R", CultureInfo.InvariantCulture),
+                            (mp.Z / 1000d).ToString("R", CultureInfo.InvariantCulture),
+                            mv.X.ToString("R", CultureInfo.InvariantCulture), mv.Y.ToString("R", CultureInfo.InvariantCulture),
+                            mv.Z.ToString("R", CultureInfo.InvariantCulture),
+                            (rp.X / 1000d).ToString("R", CultureInfo.InvariantCulture), (rp.Y / 1000d).ToString("R", CultureInfo.InvariantCulture),
+                            (rp.Z / 1000d).ToString("R", CultureInfo.InvariantCulture),
+                            rv.X.ToString("R", CultureInfo.InvariantCulture), rv.Y.ToString("R", CultureInfo.InvariantCulture),
+                            rv.Z.ToString("R", CultureInfo.InvariantCulture)
+                        }));
                     }
                 }
 
@@ -1330,6 +1488,12 @@ namespace GravityStand.Win
                 AddLog("Не удалось сохранить CSV: " + ex.Message);
                 MessageBox.Show(this, ex.Message, "Ошибка CSV", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+        }
+
+        private static string ShortKm(double km)
+        {
+            if (double.IsNaN(km)) return "—";
+            return km < 10d ? km.ToString("F2", CultureInfo.InvariantCulture) : km.ToString("F1", CultureInfo.InvariantCulture);
         }
 
         private static string FmtKm(double km)
@@ -1693,6 +1857,7 @@ namespace GravityStand.Win
                     + "progress=" + progressLabel.Text + "\r\n"
                     + "comparisonSummary=" + (comparisonSummary != null ? comparisonSummary.Text : "") + "\r\n"
                     + "comparisonEpochs=" + (comparison != null ? comparison.Epochs.Count.ToString(CultureInfo.InvariantCulture) : "null") + "\r\n"
+                    + "comparisonState:\r\n" + (comparisonStateBox != null ? comparisonStateBox.Text : "") + "\r\n"
                     + "current=" + clock.FormatUtc(currentSeconds) + "\r\n"
                     + "selected=" + (dataset != null && selectedIndex < dataset.Count ? dataset.bodies[selectedIndex].name : "null") + "\r\n"
                     + "details:\r\n" + detailsBox.Text + "\r\n";

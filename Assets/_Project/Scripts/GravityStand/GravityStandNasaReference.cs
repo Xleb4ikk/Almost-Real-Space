@@ -83,6 +83,14 @@ namespace Galilego.Stand
         public double[] BodyVelMps;  // per dataset body index
         public double[] BaryPosKm;   // [Earth, Jupiter, Saturn, Uranus, Neptune]
         public double[] BaryVelMps;  // same order
+        public Vector3d[] ModelPos;  // per dataset body index, heliocentric m (program output)
+        public Vector3d[] ModelVel;  // heliocentric m/s
+        public Vector3d[] RefPos;    // NASA DE441 heliocentric m
+        public Vector3d[] RefVel;    // NASA DE441 heliocentric m/s
+        public Vector3d[] BaryModelPos; // mass-weighted barycentre, heliocentric m
+        public Vector3d[] BaryModelVel;
+        public Vector3d[] BaryRefPos;   // NASA DE441 barycentre
+        public Vector3d[] BaryRefVel;
     }
 
     public sealed class GravityStandNasaComparison
@@ -168,7 +176,15 @@ namespace Galilego.Stand
                     BodyPosKm = new double[n],
                     BodyVelMps = new double[n],
                     BaryPosKm = new double[5],
-                    BaryVelMps = new double[5]
+                    BaryVelMps = new double[5],
+                    ModelPos = (Vector3d[])oursPos.Clone(),
+                    ModelVel = (Vector3d[])oursVel.Clone(),
+                    RefPos = (Vector3d[])refPos.Clone(),
+                    RefVel = (Vector3d[])refVel.Clone(),
+                    BaryModelPos = new Vector3d[5],
+                    BaryModelVel = new Vector3d[5],
+                    BaryRefPos = new Vector3d[5],
+                    BaryRefVel = new Vector3d[5]
                 };
 
                 for (int i = 0; i < n; i++)
@@ -224,6 +240,10 @@ namespace Galilego.Stand
                         refVelBary *= 1d / wSum;
                     }
 
+                    row.BaryModelPos[k] = oursBary;
+                    row.BaryModelVel[k] = oursVelBary;
+                    row.BaryRefPos[k] = refBary;
+                    row.BaryRefVel[k] = refVelBary;
                     row.BaryPosKm[k] = (oursBary - refBary).Magnitude / 1000d;
                     row.BaryVelMps[k] = (oursVelBary - refVelBary).Magnitude;
                 }
