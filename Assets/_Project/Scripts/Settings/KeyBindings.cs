@@ -400,6 +400,12 @@ namespace Galilego.Universe
             return KeyDown(key);
         }
 
+        /// <summary>Physical key held, for bindings outside the action table (the joystick's six keys).</summary>
+        public static bool RawHeld(KeyCode key)
+        {
+            return key != KeyCode.None && KeyHeld(key);
+        }
+
         // ─── Names for the UI ────────────────────────────────────────────────
 
         public static string Display(KeyCode key)

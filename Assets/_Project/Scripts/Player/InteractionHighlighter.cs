@@ -55,6 +55,7 @@ namespace Galilego.Universe
         private float alpha;
         private float promptAlpha;
         private string promptText = string.Empty;
+        private string promptKey = "E";
         private Color tint = Color.white;
 
         private Renderer[] renderers = new Renderer[0];
@@ -149,7 +150,8 @@ namespace Galilego.Universe
             promptAlpha = Mathf.MoveTowards(promptAlpha, on && ShowPrompt ? 1f : 0f, step);
             if (on)
             {
-                promptText = CleanPrompt(current.Prompt);
+                promptKey = string.IsNullOrEmpty(current.PromptKey) ? "E" : current.PromptKey.Trim();
+                promptText = CleanPrompt(current.Prompt, promptKey);
             }
 
             UpdatePass();
@@ -293,7 +295,7 @@ namespace Galilego.Universe
 
         // ------------------------------------------------------------------- hint
 
-        private static string CleanPrompt(string prompt)
+        private static string CleanPrompt(string prompt, string key)
         {
             if (string.IsNullOrEmpty(prompt))
             {
@@ -301,7 +303,10 @@ namespace Galilego.Universe
             }
 
             prompt = prompt.Trim();
-            return prompt.EndsWith("(E)") ? prompt.Substring(0, prompt.Length - 3).TrimEnd() : prompt;
+            string suffix = "(" + key + ")";
+            return prompt.EndsWith(suffix, System.StringComparison.Ordinal)
+                ? prompt.Substring(0, prompt.Length - suffix.Length).TrimEnd()
+                : prompt;
         }
 
         private void OnGUI()
@@ -327,7 +332,7 @@ namespace Galilego.Universe
 
             float eased = promptAlpha * promptAlpha * (3f - (2f * promptAlpha));
             float top = (Screen.height * 0.5f) + (40f * scale) + ((1f - eased) * 8f * scale);
-            DrawPill(Screen.width * 0.5f, top, "E", promptText, eased, scale);
+            DrawPill(Screen.width * 0.5f, top, promptKey, promptText, eased, scale);
         }
 
         private void EnsureStyles(float scale)
@@ -362,7 +367,8 @@ namespace Galilego.Universe
             float inset = 5f * scale;
             float keySize = h - (2f * inset);
             float textWidth = textStyle.CalcSize(new GUIContent(text)).x;
-            float width = inset + keySize + (10f * scale) + textWidth + (14f * scale);
+            float keyWidth = Mathf.Max(keySize, keyStyle.CalcSize(new GUIContent(key)).x + (12f * scale));
+            float width = inset + keyWidth + (10f * scale) + textWidth + (14f * scale);
             Rect pill = new Rect(Mathf.Round(centerX - (width * 0.5f)), Mathf.Round(top), width, h);
 
             GUI.DrawTexture(pill, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f,
@@ -370,7 +376,7 @@ namespace Galilego.Universe
             GUI.DrawTexture(pill, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f,
                 new Color(1f, 1f, 1f, 0.30f * a), Vector4.one * Mathf.Max(1f, scale), Vector4.one * (h * 0.5f));
 
-            Rect keyRect = new Rect(pill.x + inset, pill.y + inset, keySize, keySize);
+            Rect keyRect = new Rect(pill.x + inset, pill.y + inset, keyWidth, keySize);
             GUI.DrawTexture(keyRect, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f,
                 new Color(0.96f, 0.98f, 1f, 0.96f * a), Vector4.zero, Vector4.one * (7f * scale));
             keyStyle.normal.textColor = new Color(0.06f, 0.07f, 0.09f, a);

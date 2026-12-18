@@ -245,7 +245,7 @@ namespace Galilego.Building
                 return false;
             }
 
-            if (d.Kind < (int)PartKind.Engine || d.Kind > (int)PartKind.Tv)
+            if (d.Kind < (int)PartKind.Engine || d.Kind > (int)PartKind.Joystick)
             {
                 return false;
             }

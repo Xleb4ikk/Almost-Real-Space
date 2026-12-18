@@ -347,6 +347,33 @@ an M-08 on it is refused. The seven HDRP materials and the prefab are made by
 `Galilego → Building → Chair M-09 → Install` (`ChairSetupTool`), which also binds
 `SpacecraftBuilder.ChairPrefab`. Full write-up: **[`Docs/Chair.md`](Docs/Chair.md)**.
 
+## M-13 flight joystick — physical RMB lever + six seated keys
+
+`PartKind.Joystick` is the imported `joystick_lever` control stand (0.30 m base,
+0.248 m tall, 3.2 kg) placed on a deck inside a hull ring exactly like the chair
+(global yaw, MMB turns it in place, ring removal removes it). `JoystickSetupTool`
+(`Galilego → Building → Joystick M-13 → Install`) remaps the three HDRP
+materials, **restores the Y-up `Lever_Pivot (y=0.036) → Lever_Twist → Lever_Stick`
+hierarchy** that Blender's FBX export flattens (as imported the stick lies along
++Z and the model is 0.062 m tall), saves `Joystick_Lever.prefab`, and binds
+`builder.JoystickPrefab`. `JoystickLever` is attached only by
+`ConfigureJoystick` in `AddPart`; it runs at -95 (after `PlayerController`,
+before `FlightRuntime`) and `FlightRuntime` adds its clamped axes to the normal
+flight keys (seated) or uses only the joystick axes (standing).
+
+Aim at it and hold RMB: the crosshair ray's hit on the local control plane
+(y=0.036) drives tilt (right = yaw+, forward = pitch−, back = pitch+, unit-circle
+clamped, `TiltMaxMeters=0.14`, 27° visual tilt), mouse wheel twists roll (±82°
+visual). Release RMB self-centers. `JoystickLever.PhysicalGrabActive` makes
+`FirstPersonCamera` suppress the RMB lean-in while grabbed. While seated in any
+chair, Alt opens six glowing spots around the lever (pitch ±, yaw ±, roll ±):
+aim with the crosshair, LMB click, then press a keyboard key to bind it; a second
+Alt closes the mode and the six keys drive the lever and ship from the seat.
+Bindings are a global profile in `JoystickBindings` (`PlayerPrefs`, defaults
+arrows for pitch/yaw and Page Up/Page Down for roll), not `GameAction`s.
+`JoystickProbe` covers placement, blueprints, binding API, tilt→axis mapping and
+self-centering. Full write-up: **[`Docs/Joystick.md`](Docs/Joystick.md)**.
+
 ## M-10 ladder — a fitted part, and the one RMB drag left
 
 `PartKind.Ladder` is a real part (mass, ΔV, blueprints, history) bolted to a

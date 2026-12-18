@@ -29,6 +29,12 @@ namespace Galilego.Universe
             get { return SettingsMenu.IsOpen || TimeControlPanel.BlocksInput; }
         }
 
+        /// <summary>A menu that owns input is open: gameplay queries return "nothing".</summary>
+        public static bool IsBlocked
+        {
+            get { return Blocked; }
+        }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStatics()
         {
@@ -37,19 +43,29 @@ namespace Galilego.Universe
             EscapeConsumedFrame = -1;
         }
 
+        /// <summary>
+        /// Gameplay action queries yield while the joystick Alt binding mode is open:
+        /// pressing a key there must bind it, not fire the normal flight/builder action
+        /// it happens to share. Raw pointer/Alt/capture queries below stay live.
+        /// </summary>
+        private static bool ActionsBlocked
+        {
+            get { return Blocked || JoystickLever.SetupModeActive; }
+        }
+
         public static bool Held(GameAction action)
         {
-            return !Blocked && KeyBindings.Held(action);
+            return !ActionsBlocked && KeyBindings.Held(action);
         }
 
         public static bool Down(GameAction action)
         {
-            return !Blocked && KeyBindings.Down(action);
+            return !ActionsBlocked && KeyBindings.Down(action);
         }
 
         public static bool Up(GameAction action)
         {
-            return !Blocked && KeyBindings.Up(action);
+            return !ActionsBlocked && KeyBindings.Up(action);
         }
 
         /// <summary>Double tap on an action's key: Jump — jetpack, Sprint — hover.</summary>
@@ -86,6 +102,157 @@ namespace Galilego.Universe
             return Input.GetKeyDown(KeyCode.Escape);
 #endif
         }
+
+        /// <summary>
+        /// Either Alt pressed this frame (the joystick key-binding setup toggle
+        /// while seated). Respects the menu gate.
+        /// </summary>
+        public static bool AltDown()
+        {
+            if (Blocked)
+            {
+                return false;
+            }
+
+#if ENABLE_INPUT_SYSTEM
+            Keyboard keyboard = Keyboard.current;
+            return keyboard != null
+                && (keyboard.leftAltKey.wasPressedThisFrame || keyboard.rightAltKey.wasPressedThisFrame);
+#else
+            return Input.GetKeyDown(KeyCode.LeftAlt) || Input.GetKeyDown(KeyCode.RightAlt);
+#endif
+        }
+
+        /// <summary>Right mouse button (the joystick grab gesture), respecting the menu gate.</summary>
+        public static bool MouseRightDown()
+        {
+            if (Blocked)
+            {
+                return false;
+            }
+
+#if ENABLE_INPUT_SYSTEM
+            Mouse mouse = Mouse.current;
+            return mouse != null && mouse.rightButton.wasPressedThisFrame;
+#else
+            return Input.GetMouseButtonDown(1);
+#endif
+        }
+
+        public static bool MouseRightHeld()
+        {
+            if (Blocked)
+            {
+                return false;
+            }
+
+#if ENABLE_INPUT_SYSTEM
+            Mouse mouse = Mouse.current;
+            return mouse != null && mouse.rightButton.isPressed;
+#else
+            return Input.GetMouseButton(1);
+#endif
+        }
+
+        /// <summary>Held state of a key outside the GameAction table (joystick bindings).</summary>
+        public static bool HeldKey(KeyCode key)
+        {
+            return !Blocked && JoystickBindings.IsBindable(key) && KeyBindings.RawHeld(key);
+        }
+
+        /// <summary>Pressed-this-frame state of a key outside the GameAction table.</summary>
+        public static bool DownKey(KeyCode key)
+        {
+            return !Blocked && JoystickBindings.IsBindable(key) && KeyBindings.RawDown(key);
+        }
+
+        /// <summary>
+        /// Any newly pressed keyboard key this frame, for the joystick's "press a
+        /// key to bind" capture. Modifiers used as chords, Alt and Esc are skipped.
+        /// </summary>
+        public static bool TryCaptureKeyDown(out KeyCode key)
+        {
+            key = KeyCode.None;
+            if (Blocked)
+            {
+                return false;
+            }
+
+#if ENABLE_INPUT_SYSTEM
+            Keyboard keyboard = Keyboard.current;
+            if (keyboard == null)
+            {
+                return false;
+            }
+
+            foreach (UnityEngine.InputSystem.Controls.KeyControl control in keyboard.allKeys)
+            {
+                if (control == null || !control.wasPressedThisFrame)
+                {
+                    continue;
+                }
+
+                KeyCode code = ToKeyCode(control.keyCode);
+                if (JoystickBindings.IsBindable(code))
+                {
+                    key = code;
+                    return true;
+                }
+            }
+
+            return false;
+#else
+            foreach (KeyCode code in System.Enum.GetValues(typeof(KeyCode)))
+            {
+                if (code < KeyCode.Backspace || code >= KeyCode.Mouse0 || !JoystickBindings.IsBindable(code))
+                {
+                    continue;
+                }
+
+                if (Input.GetKeyDown(code))
+                {
+                    key = code;
+                    return true;
+                }
+            }
+
+            return false;
+#endif
+        }
+
+#if ENABLE_INPUT_SYSTEM
+        /// <summary>Input System Key → Unity KeyCode for the keys a player may bind.</summary>
+        private static KeyCode ToKeyCode(Key key)
+        {
+            string name = key.ToString();
+            if (name.StartsWith("Digit", System.StringComparison.Ordinal)
+                && int.TryParse(name.Substring(5), out int digit) && digit >= 0 && digit <= 9)
+            {
+                return KeyCode.Alpha0 + digit;
+            }
+
+            if (name.StartsWith("Numpad", System.StringComparison.Ordinal)
+                && int.TryParse(name.Substring(6), out int num) && num >= 0 && num <= 9)
+            {
+                return KeyCode.Keypad0 + num;
+            }
+
+            switch (name)
+            {
+                case "Enter": return KeyCode.Return;
+                case "Backquote": return KeyCode.BackQuote;
+                case "NumpadEnter": return KeyCode.KeypadEnter;
+                case "NumpadPlus": return KeyCode.KeypadPlus;
+                case "NumpadMinus": return KeyCode.KeypadMinus;
+                case "NumpadMultiply": return KeyCode.KeypadMultiply;
+                case "NumpadDivide": return KeyCode.KeypadDivide;
+                case "NumpadPeriod": return KeyCode.KeypadPeriod;
+                case "PrintScreen": return KeyCode.Print;
+            }
+
+            return System.Enum.TryParse(name, out KeyCode code) ? code : KeyCode.None;
+        }
+#endif
 
         /// <summary>
         /// Shift held (either side) regardless of the action table — a modifier for build gestures.

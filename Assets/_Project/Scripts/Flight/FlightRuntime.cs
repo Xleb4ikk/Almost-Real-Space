@@ -64,15 +64,21 @@ namespace Galilego.Flight
         {
             FlightControls c = model.Controls;
             bool seated = (Runner.PlayerSeated || Runner.PlayerMode == PlayerMode.InShip) && !ShipTablet.AnyExpanded;
+            JoystickLever.GetAxes(out double joyPitch, out double joyYaw, out double joyRoll);
             if (!seated)
             {
-                c.Pitch = c.Yaw = c.Roll = 0d; c.Translate = Vector3d.Zero;
+                // Standing: only a physically grabbed joystick steers (seated keys and
+                // the normal flight keys stay inactive until the player sits down).
+                c.Pitch = joyPitch;
+                c.Yaw = joyYaw;
+                c.Roll = joyRoll;
+                c.Translate = Vector3d.Zero;
                 return;
             }
 
-            c.Pitch = Axis(GameAction.PitchUp, GameAction.PitchDown);
-            c.Yaw = Axis(GameAction.YawRight, GameAction.YawLeft);
-            c.Roll = Axis(GameAction.RollRight, GameAction.RollLeft);
+            c.Pitch = ClampAxis(Axis(GameAction.PitchUp, GameAction.PitchDown) + joyPitch);
+            c.Yaw = ClampAxis(Axis(GameAction.YawRight, GameAction.YawLeft) + joyYaw);
+            c.Roll = ClampAxis(Axis(GameAction.RollRight, GameAction.RollLeft) + joyRoll);
             c.Translate = new Vector3d(Axis(GameAction.TransRight, GameAction.TransLeft),
                 Axis(GameAction.TransUp, GameAction.TransDown), Axis(GameAction.TransForward, GameAction.TransBack));
 
@@ -285,6 +291,11 @@ namespace Galilego.Flight
         private static double Axis(GameAction plus, GameAction minus)
         {
             return (PlayerInput.Held(plus) ? 1d : 0d) - (PlayerInput.Held(minus) ? 1d : 0d);
+        }
+
+        private static double ClampAxis(double value)
+        {
+            return value < -1d ? -1d : (value > 1d ? 1d : value);
         }
     }
 }

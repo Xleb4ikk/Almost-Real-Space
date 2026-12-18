@@ -16,6 +16,12 @@ namespace Galilego.Universe
         /// <summary>Prompt for the player (e.g. "Full throttle (E)").</summary>
         public abstract string Prompt { get; }
 
+        /// <summary>Key cap shown beside the prompt (default E; the joystick shows ПКМ).</summary>
+        public virtual string PromptKey
+        {
+            get { return "E"; }
+        }
+
         /// <summary>Action performed on pressing E.</summary>
         public abstract void Interact(PlayerController player);
 

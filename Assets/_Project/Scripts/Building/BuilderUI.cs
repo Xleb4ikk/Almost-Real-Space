@@ -75,6 +75,7 @@ namespace Galilego.Building
             entries.Add(new CatalogEntry(PartKind.Chair, null));
             entries.Add(new CatalogEntry(PartKind.Ladder, null));
             entries.Add(new CatalogEntry(PartKind.Tv, null));
+            entries.Add(new CatalogEntry(PartKind.Joystick, null));
             entries.Add(new CatalogEntry(PartKind.Capsule, null));
             entries.Add(new CatalogEntry(PartKind.RcsBlock, null));
             return entries.ToArray();
@@ -1019,10 +1020,11 @@ namespace Galilego.Building
             bool hullCap = kind == PartKind.HullCap;
             bool chair = kind == PartKind.Chair;
             bool tv = kind == PartKind.Tv;
+            bool joystick = kind == PartKind.Joystick;
             bool hasSize = kind != PartKind.Engine && kind != PartKind.Shelf
                 && kind != PartKind.Floor && kind != PartKind.HullCap
                 && kind != PartKind.Chair && kind != PartKind.Ladder
-                && kind != PartKind.Tv && !rcs && !hullRing;
+                && kind != PartKind.Tv && kind != PartKind.Joystick && !rcs && !hullRing;
             int editors = tank ? (slot.Preset.Form == TankForm.Cone ? 3 : 2) : (hullRing ? 2 : 1);
             float bodyH = hasSize || rcs || hullRing
                 ? (tank ? ShapeRowHeight + LoadRowHeight(PropellantLoads.All.Count) : 0f)
@@ -1154,6 +1156,12 @@ namespace Galilego.Building
                 AddRow(px, ref py, pw, "Установка", "стенка кольца, кроме стекла");
                 AddRow(px, ref py, pw, "Экран", "данные · ПКМ пустой рукой — навигация");
                 AddRow(px, ref py, pw, "Изгиб", "по обводу кольца");
+            }
+            else if (joystick)
+            {
+                AddRow(px, ref py, pw, "Установка", "внутри кольца, на настиле или у стены");
+                AddRow(px, ref py, pw, "Ориентация", "глобальная, СКМ — поворот 90°");
+                AddRow(px, ref py, pw, "Управление", "ПКМ — рычаг · Alt в кресле — 6 клавиш");
             }
             else if (hasSize)
             {
@@ -1459,6 +1467,13 @@ namespace Galilego.Building
             {
                 dims = "экран 1,04 × 0,60 м  ·  изгиб по кольцу  ·  ПКМ (пусто) — данные / навигация";
             }
+            else if (preset.Kind == PartKind.Joystick)
+            {
+                PartCatalog.JoystickTemplate joystick = PartCatalog.Joystick;
+                dims = (joystick != null ? joystick.Width.ToString("F2") : "0,30") + " × "
+                    + (joystick != null ? joystick.Depth.ToString("F2") : "0,30") + " м  ·  H "
+                    + m.Height.ToString("F2") + " м  ·  Alt в кресле — 6 клавиш";
+            }
 
             string name = PartCatalog.DisplayName(preset.Kind, EngineSpecFor(preset));
             if (preset.Kind == PartKind.FuelTank && IsCone(m))
@@ -1592,12 +1607,13 @@ namespace Galilego.Building
             string status;
             Color statusColor;
             if (kind == PartKind.Shelf || kind == PartKind.Floor || kind == PartKind.Chair
-                || kind == PartKind.Ladder || kind == PartKind.Tv)
+                || kind == PartKind.Ladder || kind == PartKind.Tv || kind == PartKind.Joystick)
             {
                 string label = kind == PartKind.Floor ? "ПОЛ"
                     : kind == PartKind.Chair ? "КРЕСЛО"
                         : kind == PartKind.Ladder ? "ЛЕСТНИЦА"
-                            : kind == PartKind.Tv ? "ТЕЛЕВИЗОР" : "ПОЛКА";
+                            : kind == PartKind.Tv ? "ТЕЛЕВИЗОР"
+                                : kind == PartKind.Joystick ? "ДЖОЙСТИК" : "ПОЛКА";
                 status = aim.Valid
                     ? "● " + label + " · " + (aim.TargetName ?? "стенка кольца")
                     : "● НЕЛЬЗЯ · " + aim.Reason;
@@ -2177,7 +2193,8 @@ namespace Galilego.Building
                     || kind == PartKind.Fairing || PartCatalog.IsHullRing(kind)
                     || kind == PartKind.Shelf || kind == PartKind.Floor
                     || kind == PartKind.HullCap || kind == PartKind.Chair
-                    || kind == PartKind.Ladder || kind == PartKind.Tv;
+                    || kind == PartKind.Ladder || kind == PartKind.Tv
+                    || kind == PartKind.Joystick;
                 default: return true;
             }
         }
@@ -2635,6 +2652,14 @@ namespace Galilego.Building
                         + (p.TvMode == 1 ? "навигационный" : "данные корабля")
                         + " · изгиб по кольцу";
 
+                case PartKind.Joystick:
+                {
+                    PartCatalog.JoystickTemplate joystick = PartCatalog.Joystick;
+                    return (joystick != null ? joystick.Width.ToString("F2") : "0,30") + " × "
+                        + (joystick != null ? joystick.Depth.ToString("F2") : "0,30") + " м · H "
+                        + p.Metrics.Height.ToString("F2") + " м · 6 клавиш по Alt в кресле";
+                }
+
                 case PartKind.RcsBlock:
                     return "блок РСУ";
 
@@ -2742,6 +2767,7 @@ namespace Galilego.Building
             bool chair = kind == PartKind.Chair;
             bool ladder = kind == PartKind.Ladder;
             bool tv = kind == PartKind.Tv;
+            bool joystick = kind == PartKind.Joystick;
 
             // Stats rows: an engine has mass, propellant, thrust, Isp, flow,
             // expansion ratio, joint strength. A capsule has mass, diameter,
@@ -2787,11 +2813,15 @@ namespace Galilego.Building
             {
                 rows = 6;
             }
+            else if (joystick)
+            {
+                rows = 5;
+            }
             else
             {
                 rows = ladder ? 5 : 3;
             }
-            int editors = engine || capsule || shelf || floor || hullCap || chair || ladder || tv
+            int editors = engine || capsule || shelf || floor || hullCap || chair || ladder || tv || joystick
                 ? 0
                 : (tank ? (IsCone(m) ? 3 : 2) : (hullRing ? 2 : 1));
 
@@ -2972,6 +3002,17 @@ namespace Galilego.Building
                     AddStat(x, ref y, w, "Стекло", "не вешается на остекление M-05W");
                     AddStat(x, ref y, w, "Режим", "данные корабля · ПКМ пустой рукой — навигация");
                     break;
+                case PartKind.Joystick:
+                {
+                    PartCatalog.JoystickTemplate joystick = PartCatalog.Joystick;
+                    AddStat(x, ref y, w, "Установка", "внутри кольца, на настиле или у стены");
+                    AddStat(x, ref y, w, "Габариты", (joystick != null ? joystick.Width.ToString("F2") : "0,30")
+                        + " × " + (joystick != null ? joystick.Depth.ToString("F2") : "0,30")
+                        + " м · H " + m.Height.ToString("F2") + " м");
+                    AddStat(x, ref y, w, "Управление", "ПКМ — рычаг и прицел · Alt в кресле — 6 клавиш");
+                    AddStat(x, ref y, w, "Оси", "тангаж · рыскание · крен (6 направлений)");
+                    break;
+                }
             }
 
             AddStat(x, ref y, w, "Прочность стыка", (m.JointStrengthNewtons / 1e6).ToString("F1") + " МН");
@@ -2987,7 +3028,8 @@ namespace Galilego.Building
             if (kind == PartKind.Engine || kind == PartKind.Capsule
                 || kind == PartKind.Shelf || kind == PartKind.Floor
                 || kind == PartKind.HullCap || kind == PartKind.Chair
-                || kind == PartKind.Ladder || kind == PartKind.Tv)
+                || kind == PartKind.Ladder || kind == PartKind.Tv
+                || kind == PartKind.Joystick)
             {
                 // An engine has no sizes: the model is chosen by the inventory
                 // card (each engine has its own card). Capsule sizes are fixed
@@ -3424,6 +3466,11 @@ namespace Galilego.Building
                         + "\n<b>Прицельтесь во внутреннюю стенку кольца M-05/M-05W и нажмите ПКМ. Панель сама гнётся по ободу кольца; на остекление M-05W не вешается — только на металлические секторы.</b>"
                         + "\n<b>С зажатой СКМ ←/→ — поворот по кругу кольца на 90°. Снятие кольца снимает и телевизор.</b>"
                         + "\n<b>В полёте — обычный интерактивный экран: навелись и E; у экрана данных кликайте кнопки мышью, навигационный открывает карту и планировщик.</b>";
+                case PartKind.Joystick:
+                    return "Джойстик управления M-13: импортированный рычаг на корпусе-подставке. Ставится на настил внутри кольца (пол M-07, полка M-06 или дно кольца) или у внутренней стенки; ориентация глобальная, СКМ поворачивает на 90°."
+                        + "\n<b>В полёте наведите прицел на джойстик и зажмите ПКМ: рычаг следует за прицелом (тангаж и рыскание), колесо мыши скручивает рукоять (крен). Отпустите ПКМ — рычаг вернётся в центр.</b>"
+                        + "\n<b>Сидя в кресле, нажмите Alt: вокруг рычага появятся 6 мест — тангаж ±, рыскание ±, крен ±. Наведите прицел на место, нажмите ЛКМ и затем нужную клавишу на клавиатуре. Повторный Alt выходит из настройки, после чего шесть назначенных клавиш управляют кораблём из кресла.</b>"
+                        + "\n<b>Джойстик — настоящая деталь: 3,2 кг, входит в чертёж, историю и расчёт; снятие кольца снимает и его.</b>";
                 default:
                     return "Блок системы ориентации (РСУ) с пятью соплами. Ставится радиально по кольцу вокруг бака."
                         + "\n<b>Блоков в кольце: клавиши X / Z.</b>";
@@ -4053,6 +4100,7 @@ namespace Galilego.Building
                 case PartKind.Chair: return "Кресло оператора M-09 · интерьер";
                 case PartKind.Ladder: return "Лестница M-10 · на стенку или кромку полки";
                 case PartKind.Tv: return "Телевизор M-12 · экран данных / навигация · гнётся по кольцу";
+                case PartKind.Joystick: return "Джойстик M-13 · ориентация корабля · 6 клавиш по Alt в кресле";
                 default: return "Разделение ступеней";
             }
         }

@@ -80,6 +80,9 @@ namespace Galilego.Building
         [Tooltip("Модель кресла оператора M-09 (Models/Parts/Chair/Operator_Chair.prefab) — интерьерная деталь кольца корпуса.")]
         public GameObject ChairPrefab;
 
+        [Tooltip("Модель джойстика управления M-13 (Models/Parts/Joystick/Joystick_Lever.prefab) — интерьерная деталь кольца корпуса.")]
+        public GameObject JoystickPrefab;
+
         [Tooltip("Авторская модель остеклённого кольца M-05W (Models/Parts/HullRingWindow/HullRingWindow.fbx). Пусто — M-05W рисуется процедурным M-05.")]
         public GameObject HullRingWindowPrefab;   // legacy: the M-05W is procedural now, this field is only kept for the scene
 
@@ -343,6 +346,7 @@ namespace Galilego.Building
         private bool enginesWarned;
         private bool capsuleWarned;
         private bool chairWarned;
+        private bool joystickWarned;
 
         /// <summary>Earliest time to retry building the catalog (seconds).</summary>
         private float catalogRetryAt;
@@ -465,12 +469,20 @@ namespace Galilego.Building
             PartCatalog.RegisterRcsBlock(RcsBlockPrefab);
             PartCatalog.RegisterHullRingWindowModel(HullRingWindowPrefab);
             PartCatalog.RegisterChair(ChairPrefab);
+            PartCatalog.RegisterJoystick(JoystickPrefab);
 
             if (!chairWarned && ChairPrefab == null)
             {
                 chairWarned = true;
                 Debug.LogError("[Build] не задан ChairPrefab (кресло M-09) — карточки кресла в интерфейсе не будет. "
                     + "Запусти Galilego → Building → Chair M-09 → Install.");
+            }
+
+            if (!joystickWarned && JoystickPrefab == null)
+            {
+                joystickWarned = true;
+                Debug.LogError("[Build] не задан JoystickPrefab (джойстик M-13) — карточки джойстика в интерфейсе не будет. "
+                    + "Запусти Galilego → Building → Joystick M-13 → Install.");
             }
 
             catalogSynced = engines.Count > 0;
@@ -1960,6 +1972,14 @@ namespace Galilego.Building
                         Radius = PartCatalog.MeasureChair().Radius,
                         Height = PartCatalog.MeasureChair().Height,
                     };
+                case PartKind.Joystick:
+                    // Fixed model: small control stand, global yaw, no sizes.
+                    return new PartPreset
+                    {
+                        Kind = kind,
+                        Radius = PartCatalog.MeasureJoystick().Radius,
+                        Height = PartCatalog.MeasureJoystick().Height,
+                    };
                 case PartKind.Ladder:
                     // The surface supplies the wall radius and the landing; the held
                     // drag supplies the length. The preset has no sizes of its own.
@@ -2039,6 +2059,11 @@ namespace Galilego.Building
             if (preset.Kind == PartKind.Chair)
             {
                 return PartCatalog.MeasureChair();
+            }
+
+            if (preset.Kind == PartKind.Joystick)
+            {
+                return PartCatalog.MeasureJoystick();
             }
 
             if (preset.Kind == PartKind.Ladder)
@@ -2143,6 +2168,8 @@ namespace Galilego.Building
                             PartCatalog.ShelfMeshCenterRadius(metrics.Radius, shelfDepth, shelfArc), 0f, 0f)
                         : kind == PartKind.Chair
                             ? Vector3.zero          // pedestal on the pivot, not a hull saddle
+                            : kind == PartKind.Joystick
+                                ? Vector3.zero      // base centre on the pivot, not a hull saddle
                             : kind == PartKind.Ladder
                                 // The frame's mass centre sits between the wall line and the rails.
                                 ? new Vector3(0f, 0f, LadderMesh.Standoff * 0.5f)
@@ -2191,6 +2218,15 @@ namespace Galilego.Building
                 && Application.isPlaying)
             {
                 ConfigureChairSeat(part, parentIndex);
+            }
+
+            // A placed joystick is a live control: JoystickLever drives its lever
+            // animation, physical RMB drag, the seated Alt key-binding UI and the
+            // attitude commands. Ghosts, icons and previews stay plain models.
+            if (kind == PartKind.Joystick && part.Visual != null && part.Visual.Root != null
+                && Application.isPlaying)
+            {
+                ConfigureJoystick(part);
             }
 
             // The lid was built for the plain M-05 wall; on a glazed M-05W the
@@ -2337,7 +2373,7 @@ namespace Galilego.Building
                     if (i != index && parts[i].ParentIndex == index
                         && (parts[i].Kind == PartKind.Shelf || parts[i].Kind == PartKind.Floor
                             || parts[i].Kind == PartKind.HullCap || parts[i].Kind == PartKind.Chair
-                            || parts[i].Kind == PartKind.Tv))
+                            || parts[i].Kind == PartKind.Tv || parts[i].Kind == PartKind.Joystick))
                     {
                         RemoveAt(i);
                         if (i < index)
@@ -2712,6 +2748,12 @@ namespace Galilego.Building
             if (SelectedPreset.Kind == PartKind.Chair)
             {
                 UpdateChairPlacement();
+                return;
+            }
+
+            if (SelectedPreset.Kind == PartKind.Joystick)
+            {
+                UpdateJoystickPlacement();
                 return;
             }
 
@@ -3378,18 +3420,21 @@ namespace Galilego.Building
                 return false;
             }
 
-            // A lid on a ring whose chair stands above the rim would cut through
-            // the backrest: the chair may only protrude through an OPEN ring
+            // A lid on a ring whose chair or joystick stands above the rim would
+            // cut through it: the furniture may only protrude through an OPEN ring
             // (an auto lid is left off such a ring, IsHullRingTopFree).
             if (kind == PartKind.HullCap && ignoreIndex >= 0 && ignoreIndex < parts.Count)
             {
                 for (int i = 0; i < parts.Count; i++)
                 {
                     PlacedPart chair = parts[i];
-                    if (chair.Kind == PartKind.Chair && chair.ParentIndex == ignoreIndex
+                    if ((chair.Kind == PartKind.Chair || chair.Kind == PartKind.Joystick)
+                        && chair.ParentIndex == ignoreIndex
                         && chair.Pivot.y + chair.Metrics.Top > pivot.y + 0.01f)
                     {
-                        reason = "кресло выше торца кольца";
+                        reason = chair.Kind == PartKind.Chair
+                            ? "кресло выше торца кольца"
+                            : "джойстик выше торца кольца";
                         return false;
                     }
                 }
@@ -3523,6 +3568,12 @@ namespace Galilego.Building
             if (SelectedPreset.Kind == PartKind.Chair)
             {
                 PlaceChair();
+                return;
+            }
+
+            if (SelectedPreset.Kind == PartKind.Joystick)
+            {
+                PlaceJoystick();
                 return;
             }
 

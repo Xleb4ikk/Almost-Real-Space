@@ -25,6 +25,7 @@ namespace Galilego.Building
         private static Texture2D chair;
         private static Texture2D ladder;
         private static Texture2D tv;
+        private static Texture2D joystick;
 
         private static readonly System.Collections.Generic.Dictionary<string, Texture2D> overrides =
             new System.Collections.Generic.Dictionary<string, Texture2D>();
@@ -121,6 +122,13 @@ namespace Galilego.Building
                     }
 
                     return tv;
+                case PartKind.Joystick:
+                    if (joystick == null)
+                    {
+                        joystick = DrawJoystick();
+                    }
+
+                    return joystick;
                 default:
                     if (tank == null)
                     {
@@ -612,6 +620,64 @@ namespace Galilego.Building
 
             // The silhouette is already dark-edged; no outer rectangle — it would
             // read as a box, not as furniture.
+            return Finish(pixels);
+        }
+
+        // ─── M-13 flight joystick: three-quarter silhouette ─────────────────
+
+        private static Texture2D DrawJoystick()
+        {
+            var pixels = NewCanvas(new Color(0f, 0f, 0f, 0f));
+
+            // Base plate seen slightly from above: dark lower lip + light top.
+            FillRect(pixels, 18, 70, 78, 88, new Color(0.22f, 0.24f, 0.27f));
+            FillRect(pixels, 22, 62, 74, 78, new Color(0.55f, 0.57f, 0.60f));
+            FillRect(pixels, 25, 61, 71, 68, new Color(0.68f, 0.70f, 0.73f));
+            FillRect(pixels, 18, 74, 22, 88, new Color(0.15f, 0.17f, 0.20f));
+
+            // Dark recessed pit with its raised collar.
+            FillRect(pixels, 36, 66, 62, 82, new Color(0.30f, 0.32f, 0.36f));
+            FillRect(pixels, 39, 68, 59, 80, new Color(0.035f, 0.038f, 0.048f));
+            FillRect(pixels, 38, 67, 60, 69, new Color(0.12f, 0.13f, 0.16f));
+
+            // Shaft rising out of the pit, leaning a little to the right.
+            for (int y = 39; y <= 76; y++)
+            {
+                float t = (76 - y) / 37f;
+                int cx = Mathf.RoundToInt(49f + (6f * t));
+                int half = Mathf.RoundToInt(4f + (1.5f * t));
+                for (int x = cx - half; x <= cx + half; x++)
+                {
+                    float shade = 0.65f + (0.35f * (1f - Mathf.Abs(x - cx) / (float)(half + 1)));
+                    Set(pixels, x, y, new Color(0.10f * shade, 0.11f * shade, 0.13f * shade));
+                }
+            }
+
+            // Faceted light grip: tapered capsule with a dark band near its foot.
+            for (int y = 14; y <= 50; y++)
+            {
+                float v = (y - 32f) / 18f;                 // -1 top .. +1 bottom
+                float width = 9.5f * Mathf.Sqrt(Mathf.Max(0.06f, 1f - (v * v * 0.86f)));
+                int cx = Mathf.RoundToInt(56f - (3f * v));
+                int half = Mathf.Max(2, Mathf.RoundToInt(width));
+                for (int x = cx - half; x <= cx + half; x++)
+                {
+                    float u = (x - cx) / (float)half;
+                    float shade = 0.72f + (0.26f * (1f - Mathf.Abs(u)));
+                    Color c = new Color(0.63f * shade, 0.65f * shade, 0.68f * shade);
+                    if (y >= 42)
+                    {
+                        c = new Color(0.16f * shade, 0.17f * shade, 0.20f * shade);
+                    }
+
+                    Set(pixels, x, y, c);
+                }
+            }
+
+            // Small cyan power dot and status ticks on the base.
+            FillRect(pixels, 28, 72, 32, 75, new Color(0.25f, 0.86f, 1.0f));
+            FillRect(pixels, 64, 72, 68, 74, new Color(0.25f, 0.86f, 1.0f));
+
             return Finish(pixels);
         }
 

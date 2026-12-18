@@ -75,7 +75,16 @@ namespace Galilego.Building
         /// screen by default; empty-hand RMB in build mode toggles it to the
         /// navigation screen. Not a stack node.
         /// </summary>
-        Tv = 13
+        Tv = 13,
+
+        /// <summary>
+        /// M-13 flight joystick: the imported Joystick_Lever control stand on a
+        /// deck inside a hull ring, with a global yaw like the M-09 chair. In
+        /// flight it steers the ship's attitude: hold RMB on it to move the lever
+        /// with the crosshair, or sit in a chair and press Alt to bind six keys
+        /// around the lever (pitch ±, yaw ±, roll ±). Not a stack node.
+        /// </summary>
+        Joystick = 14
     }
 
     /// <summary>

@@ -680,6 +680,20 @@ namespace Galilego.Building
                     continue;
                 }
 
+                if (p.Kind == PartKind.Joystick)
+                {
+                    // The joystick stand is small furniture on the same deck: leave
+                    // the chair's pedestal clear of it (0.58 m matches the joystick side).
+                    float dx = p.Pivot.x - pivot.x;
+                    float dz = p.Pivot.z - pivot.z;
+                    if (Mathf.Abs(p.Pivot.y - deck) < 0.6f && (dx * dx) + (dz * dz) < 0.58f * 0.58f)
+                    {
+                        return false;
+                    }
+
+                    continue;
+                }
+
                 if (p.Kind == PartKind.Floor)
                 {
                     // The chosen deck itself is the floor under the chair; any

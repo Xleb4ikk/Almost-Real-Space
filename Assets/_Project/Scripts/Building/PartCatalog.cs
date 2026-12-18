@@ -186,6 +186,7 @@ namespace Galilego.Building
                 case PartKind.Chair: return "Кресло оператора M-09";
                 case PartKind.Ladder: return "Лестница M-10";
                 case PartKind.Tv: return "Телевизор M-12";
+                case PartKind.Joystick: return "Джойстик управления M-13";
                 default: return "Отделитель";
             }
         }
@@ -258,6 +259,11 @@ namespace Galilego.Building
                     // The host ring supplies the bend radius; the panel size is fixed.
                     radius = Mathf.Clamp(radius, TvMesh.MinBoreRadius, HullRingMaxRadius);
                     height = TvMesh.Height;
+                    break;
+                case PartKind.Joystick:
+                    // Fixed by the model: the joystick is not resizable.
+                    radius = MeasureJoystick().Radius;
+                    height = MeasureJoystick().Height;
                     break;
                 case PartKind.Capsule:
                     // Capsule sizes are fixed by the model — leave them alone.
@@ -356,6 +362,10 @@ namespace Galilego.Building
 
                 case PartKind.Tv:
                     return MeasureTv(bottomRadius);
+
+                case PartKind.Joystick:
+                    // The joystick's dimensions are fixed by the model.
+                    return MeasureJoystick();
 
                 case PartKind.Capsule:
                     // Dimensions come from the model (CapsuleTemplate); input numbers are irrelevant.
@@ -2061,6 +2071,22 @@ namespace Galilego.Building
                     break;
                 }
 
+                case PartKind.Joystick:
+                {
+                    // The imported joystick lever. Its prefab keeps the authored
+                    // Lever_Pivot → Lever_Twist → Lever_Stick hierarchy for tilt and
+                    // twist; only the base-centre offset is applied here.
+                    JoystickTemplate joystick = Joystick;
+                    if (joystick == null || joystick.Prefab == null)
+                    {
+                        break;                           // model not registered — root only
+                    }
+
+                    GameObject model = UnityEngine.Object.Instantiate(joystick.Prefab, root.transform);
+                    model.transform.localPosition = joystick.ModelOffset;
+                    break;
+                }
+
                 case PartKind.Capsule:
                 {
                     if (Capsule == null || Capsule.Prefab == null)
@@ -2213,6 +2239,20 @@ namespace Galilego.Building
                         BuildTvColliders(root.transform, tv);
                         root.AddComponent<PlayerObstacleOnly>();
                     }
+                }
+                else if (kind == PartKind.Joystick)
+                {
+                    // A small solid control stand: one box around the base and the
+                    // upright lever. Generous enough to aim at the stick with the
+                    // crosshair (the runtime grab ray uses this same collider).
+                    JoystickTemplate joystick = Joystick;
+                    float width = joystick != null ? joystick.Width : JoystickFallbackWidth;
+                    float depth = joystick != null ? joystick.Depth : JoystickFallbackWidth;
+                    float height = joystick != null ? joystick.Metrics.Height : JoystickFallbackHeight;
+                    var box = root.AddComponent<BoxCollider>();
+                    box.size = new Vector3(width, height, depth);
+                    box.center = new Vector3(0f, height * 0.5f, 0f);
+                    root.AddComponent<PlayerObstacleOnly>();
                 }
                 else if (kind == PartKind.Capsule)
                 {

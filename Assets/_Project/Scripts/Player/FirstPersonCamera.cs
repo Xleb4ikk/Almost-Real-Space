@@ -551,7 +551,10 @@ namespace Galilego.Universe
 
             // RMB leans in close (monitor buttons are readable and clickable
             // precisely). In build mode RMB is taken by placement/slot menu — leave it.
+            // A physically grabbed joystick owns RMB: suppress the lean-in so holding
+            // RMB to move the lever does not also pull the camera toward the base.
             bool lean = LeanMaxMeters > 0f && GameSettings.Data.lean && PlayerInput.Held(GameAction.Lean) && focusPose == null
+                && !JoystickLever.PhysicalGrabActive
                 && (Runner == null || !Runner.BuildMode);
             leanBlend = Mathf.MoveTowards(leanBlend, lean ? 1f : 0f, Time.deltaTime * 6f);
 

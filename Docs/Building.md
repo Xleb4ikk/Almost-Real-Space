@@ -63,6 +63,7 @@ The three mouse buttons do one job each (`SpacecraftBuilder.UpdatePartDrag` /
 | chair | — | — | 90° in place (global yaw — never around the ring) | — |
 | M-12 wall TV | — | — | 90° around the ring | — |
 | M-10 ladder | — | — | 90° around the aimed part's axis | — |
+| M-13 flight joystick | — | — | 90° in place (global yaw) | — |
 | M-05W glazing (empty hand, aimed at the pane) | window share, 10 % | — | — | — |
 
 **Interior furniture orientation — wall-bound vs global.** Inside a hull ring

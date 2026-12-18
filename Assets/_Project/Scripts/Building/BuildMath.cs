@@ -819,6 +819,11 @@ namespace Galilego.Building
                 return RayTv(part, rayOrigin, rayDirection, out distance);
             }
 
+            if (part.Kind == PartKind.Joystick)
+            {
+                return RayJoystick(part, rayOrigin, rayDirection, out distance);
+            }
+
             // Work in the part's own frame so a tilted (pitched) stack part is hit
             // where it is drawn, not where its upright metrics would have been.
             Quaternion inverse = Quaternion.Inverse(part.Rotation);
@@ -852,6 +857,68 @@ namespace Galilego.Building
             float half = LadderMesh.HalfWidth + 0.05f;
             var min = new Vector3(-half, part.Metrics.Bottom - 0.02f, -0.06f);
             var max = new Vector3(half, part.Metrics.Top + 0.02f, LadderMesh.FrontZ + 0.05f);
+
+            float tNear = 0f;
+            float tFar = float.MaxValue;
+            for (int axis = 0; axis < 3; axis++)
+            {
+                float origin = axis == 0 ? o.x : (axis == 1 ? o.y : o.z);
+                float dir = axis == 0 ? d.x : (axis == 1 ? d.y : d.z);
+                float lo = axis == 0 ? min.x : (axis == 1 ? min.y : min.z);
+                float hi = axis == 0 ? max.x : (axis == 1 ? max.y : max.z);
+                if (Mathf.Abs(dir) < 1e-8f)
+                {
+                    if (origin < lo || origin > hi)
+                    {
+                        return false;
+                    }
+
+                    continue;
+                }
+
+                float t0 = (lo - origin) / dir;
+                float t1 = (hi - origin) / dir;
+                if (t0 > t1)
+                {
+                    float swap = t0;
+                    t0 = t1;
+                    t1 = swap;
+                }
+
+                tNear = Mathf.Max(tNear, t0);
+                tFar = Mathf.Min(tFar, t1);
+                if (tNear > tFar)
+                {
+                    return false;
+                }
+            }
+
+            if (tNear < 1e-4f)
+            {
+                return false;
+            }
+
+            distance = tNear;
+            return true;
+        }
+
+        /// <summary>
+        /// Ray against the M-13 joystick stand: its base box (width × height ×
+        /// depth) in the part frame, slightly fat so the small stick is easy to
+        /// pick for deletion and empty-hand interactions.
+        /// </summary>
+        private static bool RayJoystick(PlacedPart part, Vector3 rayOrigin, Vector3 rayDirection,
+            out float distance)
+        {
+            distance = 0f;
+            Quaternion inverse = Quaternion.Inverse(part.Rotation);
+            Vector3 o = inverse * (rayOrigin - part.Pivot);
+            Vector3 d = inverse * rayDirection;
+            PartCatalog.JoystickTemplate joystick = PartCatalog.Joystick;
+            float halfW = ((joystick != null ? joystick.Width : PartCatalog.JoystickFallbackWidth) * 0.5f) + 0.015f;
+            float halfD = ((joystick != null ? joystick.Depth : PartCatalog.JoystickFallbackWidth) * 0.5f) + 0.015f;
+            var min = new Vector3(-halfW, -0.005f, -halfD);
+            var max = new Vector3(halfW, Mathf.Max(0.05f, part.Metrics.Height) + 0.01f, halfD);
 
             float tNear = 0f;
             float tFar = float.MaxValue;
@@ -1413,6 +1480,7 @@ namespace Galilego.Building
                 bool flat = shelf || floor || ladder || tv;
                 bool box = p.Kind == PartKind.RcsBlock;
                 bool chair = p.Kind == PartKind.Chair;
+                bool joystick = p.Kind == PartKind.Joystick;
                 Vector3 localCenter = new Vector3(0f, p.Metrics.Center, 0f) + p.PhysicsCenterLocal;
                 if (chair && PartCatalog.Chair != null)
                 {
@@ -1420,12 +1488,16 @@ namespace Galilego.Building
                     // (the backrest leans out), and that is its real mass centre.
                     localCenter.z += PartCatalog.Chair.CenterZ;
                 }
+                else if (joystick && PartCatalog.Joystick != null)
+                {
+                    localCenter.z += PartCatalog.Joystick.CenterZ;
+                }
 
                 Vector3 center = p.Pivot + p.Rotation * localCenter;
                 float centerY = center.y - bottom.y;
                 Vector3 localBottom = p.Rotation * new Vector3(0f, p.Metrics.Bottom, 0f);
                 float bottomY = p.Pivot.y + localBottom.y - bottom.y;
-                bool frustum = !box && !flat && !chair && p.Metrics.TopRadius > 0.01f
+                bool frustum = !box && !flat && !chair && !joystick && p.Metrics.TopRadius > 0.01f
                     && Mathf.Abs(p.Metrics.TopRadius - p.Metrics.Radius) > 1e-3f;
 
                 PartShape shape;
@@ -1436,6 +1508,16 @@ namespace Galilego.Building
                     // Unlike the shelf it does not wall off a cabin — it is a
                     // small obstacle, so the contact zone really builds it.
                     PartCatalog.ChairTemplate template = PartCatalog.Chair;
+                    shape = PartShape.Box;
+                    dimensions = template != null
+                        ? new Vector3(template.Width, template.Metrics.Height, template.Depth)
+                        : new Vector3(p.Metrics.Radius * 2f, p.Metrics.Height, p.Metrics.Radius * 2f);
+                }
+                else if (joystick)
+                {
+                    // A small solid control stand: the contact zone gets the real
+                    // base box, so the pilot's feet/body meet it in the cabin.
+                    PartCatalog.JoystickTemplate template = PartCatalog.Joystick;
                     shape = PartShape.Box;
                     dimensions = template != null
                         ? new Vector3(template.Width, template.Metrics.Height, template.Depth)

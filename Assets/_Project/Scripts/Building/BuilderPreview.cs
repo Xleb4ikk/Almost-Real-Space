@@ -251,6 +251,9 @@ namespace Galilego.Building
 
             // M-12 wall television: bent to a default 3 m ring's bore.
             AddIconJob(PartKind.Tv, null, PartCatalog.MeasureTv(PartCatalog.TvDefaultRadius), null);
+
+            // M-13 flight joystick: fixed model; the card shows the upright lever.
+            AddIconJob(PartKind.Joystick, null, PartCatalog.MeasureJoystick(), null);
         }
 
         /// <summary>
@@ -909,6 +912,12 @@ namespace Galilego.Building
                 // and the bent chamfered housing, never the blank back.
                 direction = Quaternion.Euler(0f, IconSpinDegrees, 0f)
                     * new Vector3(-1f, 0.34f, 0.30f).normalized;
+            }
+            else if (kind == PartKind.Joystick)
+            {
+                // A small stand-mounted lever: raise the camera a little so the
+                // base, the recessed pit and the upright grip all read on the card.
+                direction = (direction + (Vector3.up * 0.52f)).normalized;
             }
 
             return direction;

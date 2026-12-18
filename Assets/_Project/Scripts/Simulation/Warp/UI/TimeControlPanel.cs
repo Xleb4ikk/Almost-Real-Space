@@ -214,7 +214,8 @@ namespace Galilego.Universe
 
         private bool CanOpen()
         {
-            if (SettingsMenu.IsOpen || ShipTablet.AnyExpanded || BuilderUI.AnyOpen || CheatMenu.AnyOpen)
+            if (SettingsMenu.IsOpen || ShipTablet.AnyExpanded || BuilderUI.AnyOpen || CheatMenu.AnyOpen
+                || JoystickLever.SetupModeActive)
             {
                 return false;
             }
