@@ -42,6 +42,15 @@ namespace Galilego.Stand
         public double gmM3S2;
         public string gmSource;
         public double massKg;
+        /// <summary>Unnormalized zonal harmonics at j2ReferenceRadiusMeters (0 = point mass).</summary>
+        public double j2;
+        public double j4;
+        public double j6;
+        public double j2ReferenceRadiusMeters;
+        /// <summary>Unit north-pole / spin-axis vector in ecliptic J2000 (x,y,z).</summary>
+        public double[] polarAxisEcliptic;
+        public string oblatenessSource;
+        public string poleSource;
         public SolarState stateEpoch;
         public SolarCheckState[] checks;
     }
@@ -133,6 +142,33 @@ namespace Galilego.Stand
                 if (!(b.gmM3S2 > 0d) || !(b.radiusMeters > 0d))
                 {
                     throw new InvalidOperationException("Тело " + b.name + ": μ или радиус не положительны.");
+                }
+
+                if (!double.IsFinite(b.j2) || !double.IsFinite(b.j4) || !double.IsFinite(b.j6))
+                {
+                    throw new InvalidOperationException("Тело " + b.name + ": некорректные зональные коэффициенты J2/J4/J6.");
+                }
+
+                if (b.j2ReferenceRadiusMeters < 0d || !double.IsFinite(b.j2ReferenceRadiusMeters))
+                {
+                    throw new InvalidOperationException("Тело " + b.name + ": некорректный j2ReferenceRadiusMeters.");
+                }
+
+                if (b.polarAxisEcliptic != null)
+                {
+                    if (b.polarAxisEcliptic.Length != 3)
+                    {
+                        throw new InvalidOperationException("Тело " + b.name + ": polarAxisEcliptic обязан содержать 3 компоненты.");
+                    }
+
+                    double ax = b.polarAxisEcliptic[0];
+                    double ay = b.polarAxisEcliptic[1];
+                    double az = b.polarAxisEcliptic[2];
+                    if (!double.IsFinite(ax) || !double.IsFinite(ay) || !double.IsFinite(az)
+                        || !((ax * ax) + (ay * ay) + (az * az) > 0d))
+                    {
+                        throw new InvalidOperationException("Тело " + b.name + ": polarAxisEcliptic вырожден или не конечен.");
+                    }
                 }
 
                 if (b.parentIndex >= bodies.Length || b.parentIndex == i)

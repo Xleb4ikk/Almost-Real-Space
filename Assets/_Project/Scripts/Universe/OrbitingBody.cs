@@ -37,13 +37,44 @@ namespace Galilego.Universe
 
         /// <summary>
         /// Second zonal harmonic (oblateness) of the gravity field. 0 = point mass (default; old assets unchanged).
-        /// Earth 1.08263e-3, Mars 1.96e-3, Moon 2.03e-4, Jupiter 1.4736e-2, Saturn 1.6298e-2.
-        /// Acts on the ship only (the rails/baked ephemeris do not feel it). Spin axis = SpinAxis.
+        /// Acts on the ship always (SpinAxis = NorthPoleDirection) and on baked n-body bodies when
+        /// BakeConfig.UseBodyOblateness is enabled (with the reciprocal reaction on this body).
         /// </summary>
         public double J2;
 
-        /// <summary>Equatorial radius (m) that J2 is normalized to. 0 = use Radius.</summary>
+        /// <summary>Fourth zonal harmonic; 0 = not modelled.</summary>
+        public double J4;
+
+        /// <summary>Sixth zonal harmonic; 0 = not modelled.</summary>
+        public double J6;
+
+        /// <summary>Equatorial reference radius (m) that J2/J4/J6 are normalized to. 0 = use Radius.</summary>
         public double J2ReferenceRadius;
+
+        /// <summary>
+        /// True for a Horizons/JPL small-body solution (asteroid/TNO): in the extended
+        /// DE441 model it feels only the 16 massive asteroid perturbers (SB441-N16),
+        /// not the remaining DE441 asteroid/KBO/ring layer. False for planets/moons/Sun.
+        /// </summary>
+        public bool De441SmallBodySolution;
+
+        /// <summary>
+        /// True when this body is the anchor of a planetary satellite system that
+        /// DE440/DE441 integrates as a point-mass system barycentre (giant planets,
+        /// Pluto system). In the extended model the system's external Newtonian
+        /// coupling is evaluated at its barycentre, while internal/tidal dynamics is
+        /// kept. False for the Earth-Moon system (the Moon is a DE body itself).
+        /// </summary>
+        public bool De441CollapseSatelliteSystem;
+
+        /// <summary>True when any zonal harmonic is non-zero (fast path gate for the baker/ship loops).</summary>
+        public bool HasZonalHarmonics => J2 != 0d || J4 != 0d || J6 != 0d;
+
+        /// <summary>Effective equatorial reference radius for J2/J4/J6 (J2ReferenceRadius if positive, else Radius).</summary>
+        public double ResolveOblatenessReferenceRadius()
+        {
+            return J2ReferenceRadius > 0d ? J2ReferenceRadius : Radius;
+        }
 
         /// <summary>Spin axis (same normalization and fallback as in GetSurfaceState).</summary>
         public Vector3d SpinAxis

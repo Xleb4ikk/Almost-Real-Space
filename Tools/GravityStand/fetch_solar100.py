@@ -20,6 +20,7 @@ Usage:
 import argparse
 import io
 import json
+import math
 import os
 import re
 import sys
@@ -37,6 +38,60 @@ OUT = os.path.abspath(os.path.join(HERE, "..", "..", "Assets", "StreamingAssets"
 
 G = 6.67430e-11
 AU = 1.495978707e11
+OBLIQUITY_J2000_ARCSEC = 84381.412  # JPL SSD astrodynamic parameters (IAU 2006)
+
+# Oblateness and rotation-pole data added in schema 2.  Every number is sourced;
+# the exact values and references were retrieved on 2026-12-18.
+# j2/j4/j6 are UNNORMALIZED zonal harmonics at j2ReferenceRadiusMeters.
+# Pole RA/Dec are ICRF J2000 values from NAIF pck00011.tpc (IAU WGCCRE 2015;
+# Earth/Moon from IAU 2009), rotated to ecliptic J2000 below.
+OBLATENESS = {
+    "Sun": dict(
+        j2=2.0e-7, j4=0.0, j6=0.0, r=695700000.0, ra=286.13, dec=63.87,
+        src="NASA/JPL DE421 (Folkner et al. 2008) solar J2=2.0e-7; radius IAU 2015 nominal / NAIF pck00011; retrieved 2026-12-18"),
+    "Earth": dict(
+        j2=1.0826263354394277e-3, j4=-1.6199743057822201e-6, j6=5.406167899402316e-7,
+        r=6378136.3, ra=0.0, dec=90.0,
+        src="NASA/JPL D-32296 Appendix C.2 (GGM02C, normalized Jn converted to unnormalized Jn by sqrt(2n+1)); retrieved 2026-12-18"),
+    "Moon": dict(
+        j2=2.0326102753311434e-4, j4=-9.64228635084e-6, j6=-1.3574145711033257e-5,
+        r=1738000.0, ra=269.9949, dec=66.5392,
+        src="NASA/JPL D-32296 Appendix C.1 (LP150Q, normalized Jn converted to unnormalized Jn by sqrt(2n+1)); retrieved 2026-12-18"),
+    "Mars": dict(
+        j2=1.956608633534895e-3, j4=-1.53876451692e-5, j6=-4.854808220916071e-6,
+        r=3396000.0, ra=317.269202, dec=54.432516,
+        src="NASA/JPL PDS MRO120F SHADR (Konopliv et al. 2020), pds-geosciences.wustl.edu/mro/mro-m-rss-5-sdp-v1/mrors_1xxx/data/shadr/jgmro_120f_sha.tab, retrieved 2026-12-18 (normalized C20/C40/C60 converted)"),
+    "Jupiter": dict(
+        j2=0.0146965735, j4=-0.0005866085, j6=0.0000342007,
+        r=71492000.0, ra=268.056595, dec=64.495303,
+        src="Helled & Howard (2024) arXiv:2407.05853 Table 1 (NASA/JPL planetary data compilation; Juno/Cassini values), retrieved 2026-12-18"),
+    "Saturn": dict(
+        j2=0.016290573, j4=-0.000935314, j6=0.000086340,
+        r=60330000.0, ra=40.589, dec=83.537,
+        src="Helled & Howard (2024) arXiv:2407.05853 Table 1 (Cassini Grand Finale; reference radius 60,330 km), retrieved 2026-12-18"),
+    "Uranus": dict(
+        j2=0.00334129, j4=-0.00003044, j6=0.0,
+        r=26200000.0, ra=257.311, dec=-15.175,
+        src="Helled, Anderson & Schubert (2010) arXiv:1006.3840 Table 1 (JPL gravity fields database, Rref=26,200 km); J6 undetected set 0; retrieved 2026-12-18"),
+    "Neptune": dict(
+        j2=0.00340843, j4=-0.00003340, j6=0.0,
+        r=25225000.0, ra=299.36, dec=43.46,
+        src="Helled, Anderson & Schubert (2010) arXiv:1006.3840 Table 1 (JPL gravity fields database, Rref=25,225 km); J6 undetected set 0; retrieved 2026-12-18"),
+}
+
+
+def pole_ecliptic_j2000(ra_deg, dec_deg):
+    """ICRF equatorial RA/Dec -> unit vector in ecliptic J2000."""
+    eps = math.radians(OBLIQUITY_J2000_ARCSEC / 3600.0)
+    a = math.radians(ra_deg)
+    d = math.radians(dec_deg)
+    xe = math.cos(d) * math.cos(a)
+    ye = math.cos(d) * math.sin(a)
+    ze = math.sin(d)
+    x = xe
+    y = ye * math.cos(eps) + ze * math.sin(eps)
+    z = -ye * math.sin(eps) + ze * math.cos(eps)
+    return [x, y, z]
 
 PLANET_IDS = {
     "Mercury": "199", "Venus": "299", "Earth": "399", "Mars": "499",
@@ -454,6 +509,29 @@ def main():
         if parent is None and item["kind"] != "star":
             parent = "Sun"
 
+        obl = OBLATENESS.get(name)
+        if obl is not None:
+            obl_fields = {
+                "j2": obl["j2"],
+                "j4": obl["j4"],
+                "j6": obl["j6"],
+                "j2ReferenceRadiusMeters": obl["r"],
+                "polarAxisEcliptic": pole_ecliptic_j2000(obl["ra"], obl["dec"]),
+                "oblatenessSource": obl["src"],
+                "poleSource": ("NASA/JPL NAIF pck00011.tpc (IAU WGCCRE 2015; Earth/Moon from IAU 2009), "
+                               "RA=%.6f Dec=%.6f deg, rotated from ICRF equator to ecliptic J2000 with "
+                               "obliquity 84381.412 arcsec; retrieved 2026-12-18" % (obl["ra"], obl["dec"])),
+            }
+        else:
+            obl_fields = {
+                "j2": 0.0,
+                "j4": 0.0,
+                "j6": 0.0,
+                "j2ReferenceRadiusMeters": 0.0,
+                "polarAxisEcliptic": [0.0, 0.0, 1.0],
+                "oblatenessSource": "point mass (no zonal harmonics in this model)",
+                "poleSource": "default ecliptic north pole (no oblate pole required)",
+            }
         body = {
             "rank": idx + 1,
             "name": name,
@@ -468,6 +546,7 @@ def main():
             "gmM3S2": gm_km * 1e9,
             "gmSource": gm_source,
             "massKg": (gm_km * 1e9) / G,
+            **obl_fields,
             "stateEpoch": {"tdbJd": rows[0][0], "p": rows[0][1], "v": rows[0][2]},
             "checks": [
                 {"tdbJd": rows[k][0], "utc": check_meta[k]["utc"], "label": check_meta[k]["label"],
@@ -557,7 +636,7 @@ def main():
             raise RuntimeError("unknown parent %s for %s" % (p, b["name"]))
 
     data = {
-        "schema": 1,
+        "schema": 2,
         "title": "Solar System — 100 largest bodies (Gravity Stand)",
         "epochUtc": CHECK_DATES[0][0],
         "epochTdbJd": jds[0],
@@ -570,6 +649,7 @@ def main():
             "Positions/velocities are centre-of-mass states in the ecliptic J2000 frame, barycentric.",
             "Planet centres are reconstructed from DE441 system barycentres minus the mass-weighted relative moon offsets (Horizons planet-centre merged solutions for Uranus drift by hundreds of km from DE441); total system GMs match DE441.",
             "GMs: exact DE441/satellite values where published; Wikipedia mass or nominal density estimates for minor TNOs (dynamically negligible).",
+            "Schema 2 adds J2/J4/J6, reference equatorial radius, spin pole in ecliptic J2000 and provenance for the oblate bodies (Sun, Earth, Moon, Mars, Jupiter, Saturn, Uranus, Neptune); point-mass fallback is zero.",
         ],
         "checkEpochs": check_meta,
         "bodies": out_bodies,

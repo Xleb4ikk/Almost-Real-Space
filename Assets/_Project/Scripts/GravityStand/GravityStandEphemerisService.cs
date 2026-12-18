@@ -18,6 +18,8 @@ namespace Galilego.Stand
         public double quantBudgetMeters = GravityStandEphemerisPlan.DefaultQuantBudgetMeters;
         public bool solar1Pn = true;
         public bool useUniformSteps = true;
+        public bool useBodyOblateness = true;
+        public bool useDe441Perturbers = true;
 
         public BakeConfig ToBakeConfig()
         {
@@ -29,7 +31,9 @@ namespace Galilego.Stand
                 QuantBudgetMeters = quantBudgetMeters,
                 Integrator = BakeIntegrator.Dop853Fixed,
                 Solar1Pn = solar1Pn,
-                UseUniformSteps = useUniformSteps
+                UseUniformSteps = useUniformSteps,
+                UseBodyOblateness = useBodyOblateness,
+                UseDe441Perturbers = useDe441Perturbers
             };
         }
 
@@ -37,10 +41,12 @@ namespace Galilego.Stand
         {
             return string.Format(
                 CultureInfo.InvariantCulture,
-                "DOP853 fixed, шаг≤{0:F0} с, фаза/шаг {1:F2}, degree {2}, {3}, {4}, 1PN={5}, банк={6:F1} м",
+                "DOP853 fixed, шаг≤{0:F0} с, фаза/шаг {1:F2}, degree {2}, {3}, {4}, 1PN={5}, J2/J4/J6={6}, DE441={7}, банк={8:F1} м",
                 maxStepSeconds, phasePerStep, degree,
                 useUniformSteps ? "равномерный шаг + Hermite-выборка узлов" : "пошаговая выборка узлов",
-                "BE2 (float64)", solar1Pn ? "Солнце" : "выкл", quantBudgetMeters);
+                "BE2 (float64)", solar1Pn ? "Солнце" : "выкл",
+                useBodyOblateness ? "вкл" : "выкл",
+                useDe441Perturbers ? "вкл" : "выкл", quantBudgetMeters);
         }
     }
 
@@ -63,6 +69,10 @@ namespace Galilego.Stand
         public double maxStepSeconds;
         public bool solar1Pn;
         public bool useUniformSteps;
+        public bool useBodyOblateness;
+        public bool useDe441Perturbers;
+        public int perturberCount;
+        public double perturberTotalGmM3S2;
         public string directory;
     }
 
@@ -125,7 +135,8 @@ namespace Galilego.Stand
             string outputDirectory,
             GravityStandBakeSettings settings,
             Action<double, string> progress,
-            Func<bool> cancelled)
+            Func<bool> cancelled,
+            string perturberFilePath = null)
         {
             if (data == null) throw new ArgumentNullException(nameof(data));
             if (settings == null) settings = new GravityStandBakeSettings();
@@ -140,6 +151,23 @@ namespace Galilego.Stand
             BakeConfig config = settings.ToBakeConfig();
             config.Validate();
 
+            De441PerturberSet perturberSet = null;
+            if (settings.useDe441Perturbers)
+            {
+                string path = ResolvePerturberPath(perturberFilePath);
+                perturberSet = De441PerturberSet.Load(path);
+                sys.AttachDe441Perturbers(perturberSet);
+            }
+
+            string effectiveDescription = settings.Describe();
+            if (perturberSet != null)
+            {
+                effectiveDescription += string.Format(
+                    CultureInfo.InvariantCulture,
+                    ", скрытых малых тел DE441={0}, ΣGM={1:E6} м³/с²",
+                    perturberSet.Count, perturberSet.TotalGmM3S2);
+            }
+
             Directory.CreateDirectory(outputDirectory);
             foreach (string file in Directory.GetFiles(outputDirectory))
             {
@@ -151,7 +179,7 @@ namespace Galilego.Stand
             }
 
             var watch = System.Diagnostics.Stopwatch.StartNew();
-            if (progress != null) progress(0d, "Старт выпечки: " + settings.Describe());
+            if (progress != null) progress(0d, "Старт выпечки: " + effectiveDescription);
             Dictionary<OrbitingBody, BakedEphemeris> files = EphemerisBaker.BakeToFiles(
                 sys, outputDirectory, spanYears, config, selector,
                 p => { if (progress != null) progress(p, "Интеграция " + (p * 100d).ToString("F0", CultureInfo.InvariantCulture) + "%"); },
@@ -182,12 +210,16 @@ namespace Galilego.Stand
                 bytes = bytes,
                 bakeSeconds = watch.Elapsed.TotalSeconds,
                 createdAtUtc = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
-                settingsDescription = settings.Describe(),
+                settingsDescription = effectiveDescription,
                 degree = settings.degree,
                 phasePerStep = settings.phasePerStep,
                 maxStepSeconds = settings.maxStepSeconds,
                 solar1Pn = settings.solar1Pn,
                 useUniformSteps = settings.useUniformSteps,
+                useBodyOblateness = settings.useBodyOblateness,
+                useDe441Perturbers = settings.useDe441Perturbers,
+                perturberCount = perturberSet != null ? perturberSet.Count : 0,
+                perturberTotalGmM3S2 = perturberSet != null ? perturberSet.TotalGmM3S2 : 0d,
                 directory = outputDirectory
             };
 
@@ -206,7 +238,11 @@ namespace Galilego.Stand
                 + " \"phasePerStep\": " + info.phasePerStep.ToString("R", CultureInfo.InvariantCulture) + ",\n"
                 + " \"maxStepSeconds\": " + info.maxStepSeconds.ToString("R", CultureInfo.InvariantCulture) + ",\n"
                 + " \"solar1Pn\": " + (info.solar1Pn ? "true" : "false") + ",\n"
-                + " \"useUniformSteps\": " + (info.useUniformSteps ? "true" : "false") + "\n"
+                + " \"useUniformSteps\": " + (info.useUniformSteps ? "true" : "false") + ",\n"
+                + " \"useBodyOblateness\": " + (info.useBodyOblateness ? "true" : "false") + ",\n"
+                + " \"useDe441Perturbers\": " + (info.useDe441Perturbers ? "true" : "false") + ",\n"
+                + " \"perturberCount\": " + info.perturberCount + ",\n"
+                + " \"perturberTotalGmM3S2\": " + info.perturberTotalGmM3S2.ToString("R", CultureInfo.InvariantCulture) + "\n"
                 + "}\n";
             File.WriteAllText(Path.Combine(outputDirectory, "meta.json"), meta, new UTF8Encoding(false));
             if (progress != null) progress(1d, "Готово");
@@ -345,12 +381,73 @@ namespace Galilego.Stand
                 info.maxStepSeconds = ReadJsonDouble(text, "maxStepSeconds");
                 info.solar1Pn = text.Contains("\"solar1Pn\": true");
                 info.useUniformSteps = text.Contains("\"useUniformSteps\": true");
+                info.useBodyOblateness = text.Contains("\"useBodyOblateness\": true");
+                info.useDe441Perturbers = text.Contains("\"useDe441Perturbers\": true");
+                info.perturberCount = (int)ReadJsonDouble(text, "perturberCount");
+                info.perturberTotalGmM3S2 = ReadJsonDouble(text, "perturberTotalGmM3S2");
                 return info;
             }
             catch
             {
                 return null;
             }
+        }
+
+        /// <summary>
+        /// Resolves perturbers_1976.bin: explicit path, env override, next to the executable
+        /// (StreamingAssets/GravityStand), or walking up to the repository Assets folder.
+        /// </summary>
+        public static string ResolvePerturberPath(string explicitPath = null)
+        {
+            if (!string.IsNullOrEmpty(explicitPath))
+            {
+                if (File.Exists(explicitPath))
+                {
+                    return explicitPath;
+                }
+
+                throw new FileNotFoundException("Файл возмущающих тел DE441 не найден: " + explicitPath, explicitPath);
+            }
+
+            string env = Environment.GetEnvironmentVariable("GRAVITY_STAND_PERTURBERS");
+            if (!string.IsNullOrEmpty(env) && File.Exists(env))
+            {
+                return env;
+            }
+
+            const string fileName = "perturbers_1976.bin";
+            string[] direct =
+            {
+                Path.Combine(AppContext.BaseDirectory, "StreamingAssets", "GravityStand", fileName),
+                Path.Combine(Directory.GetCurrentDirectory(), "Assets", "StreamingAssets", "GravityStand", fileName)
+            };
+            foreach (string p in direct)
+            {
+                if (File.Exists(p))
+                {
+                    return p;
+                }
+            }
+
+            string[] starts = { AppContext.BaseDirectory, Directory.GetCurrentDirectory() };
+            foreach (string start in starts)
+            {
+                DirectoryInfo dir = new DirectoryInfo(start);
+                for (int i = 0; i < 10 && dir != null; i++)
+                {
+                    string candidate = Path.Combine(dir.FullName, "Assets", "StreamingAssets", "GravityStand", fileName);
+                    if (File.Exists(candidate))
+                    {
+                        return candidate;
+                    }
+
+                    dir = dir.Parent;
+                }
+            }
+
+            throw new FileNotFoundException(
+                "Не найден perturbers_1976.bin (ожидался рядом с exe в StreamingAssets\\GravityStand или в Assets\\StreamingAssets\\GravityStand). " +
+                "Запустите Tools/GravityStand/fetch_asteroid_perturbers.py или задайте GRAVITY_STAND_PERTURBERS.");
         }
 
         private static string ReadJsonString(string text, string key)

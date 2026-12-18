@@ -43,6 +43,8 @@
     <None Include="..\..\..\Assets\StreamingAssets\GravityStand\solar100_1976.json" Link="StreamingAssets\GravityStand\solar100_1976.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\Assets\StreamingAssets\GravityStand\nasa_reference.bin" Link="StreamingAssets\GravityStand\nasa_reference.bin" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\Assets\StreamingAssets\GravityStand\nasa_reference_meta.json" Link="StreamingAssets\GravityStand\nasa_reference_meta.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\Assets\StreamingAssets\GravityStand\perturbers_1976.bin" Link="StreamingAssets\GravityStand\perturbers_1976.bin" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\Assets\StreamingAssets\GravityStand\perturbers_1976.json" Link="StreamingAssets\GravityStand\perturbers_1976.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\Assets\StreamingAssets\GravityStand\Ephemerides\1976-08-20_1990-01-01_000000\*" Link="StreamingAssets\GravityStand\Ephemerides\1976-08-20_1990-01-01_000000\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

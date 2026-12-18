@@ -70,6 +70,8 @@ namespace Galilego.Universe.EditorTools
                 Field("Radius");
                 Field("CrashToleranceMps");
                 Field("J2");
+                Field("J4");
+                Field("J6");
                 Field("J2ReferenceRadius");
                 Field("SurfaceStaticFrictionMu");
                 Field("SurfaceKineticFrictionMu");

@@ -20,8 +20,20 @@ namespace Galilego.Universe
         /// <summary>Second zonal harmonic (oblateness); 0 = point mass. See OrbitingBody.J2.</summary>
         public double J2;
 
-        /// <summary>Equatorial radius (m) J2 is normalized to; 0 = Radius.</summary>
+        /// <summary>Fourth zonal harmonic; 0 = not modelled.</summary>
+        public double J4;
+
+        /// <summary>Sixth zonal harmonic; 0 = not modelled.</summary>
+        public double J6;
+
+        /// <summary>Equatorial radius (m) J2/J4/J6 are normalized to; 0 = Radius.</summary>
         public double J2ReferenceRadius;
+
+        /// <summary>Horizons small-body solution (asteroid/TNO): extended DE441 model feeds it only SB441-N16 perturbers.</summary>
+        public bool De441SmallBodySolution;
+
+        /// <summary>Collapse this body's satellite system to a point mass at its barycentre for external Newtonian coupling in the extended model.</summary>
+        public bool De441CollapseSatelliteSystem;
 
         /// <summary>Surface friction (Coulomb, see SurfaceMotion): sticks while |a_t| ≤ μ_s·|a_n|.</summary>
         public double SurfaceStaticFrictionMu = 0.7d;
@@ -118,7 +130,11 @@ namespace Galilego.Universe
                     Radius = bp.Radius,
                     CrashToleranceMps = bp.CrashToleranceMps,
                     J2 = bp.J2,
+                    J4 = bp.J4,
+                    J6 = bp.J6,
                     J2ReferenceRadius = bp.J2ReferenceRadius,
+                    De441SmallBodySolution = bp.De441SmallBodySolution,
+                    De441CollapseSatelliteSystem = bp.De441CollapseSatelliteSystem,
                     SurfaceStaticFrictionMu = bp.SurfaceStaticFrictionMu,
                     SurfaceKineticFrictionMu = bp.SurfaceKineticFrictionMu,
                     SemiMajorAxis = bp.SemiMajorAxis,

@@ -39,6 +39,43 @@ internal static class StandProbe
             + " | epoch " + Num(data.epochTdbJd, "F10"));
         Console.WriteLine("UtcJd 1990-01-01 TDB offset s = " + Num((GravityStandTime.UtcJdToTdbJd(GravityStandTime.Jd(1990, 1, 1)) - GravityStandTime.Jd(1990, 1, 1)) * 86400d, "F4"));
 
+        int serviceBakeIndex = Array.IndexOf(args, "--service-bake");
+        if (serviceBakeIndex >= 0 && serviceBakeIndex + 1 < args.Length)
+        {
+            string serviceOut = args[serviceBakeIndex + 1];
+            string endLabel = "1990-01-01T00:00:00Z";
+            int ei = Array.IndexOf(args, "--service-end");
+            if (ei >= 0 && ei + 1 < args.Length) endLabel = args[ei + 1];
+            if (!GravityStandTime.TryParseUtc(endLabel, out double endUtcJd))
+            {
+                throw new InvalidOperationException("Bad --service-end UTC: " + endLabel);
+            }
+            GravityStandClock bakeClock = data.CreateClock();
+            double endSeconds = bakeClock.UtcJdToSeconds(endUtcJd);
+            var settings = new GravityStandBakeSettings();
+            bool legacy = Array.IndexOf(args, "--service-legacy") >= 0;
+            if (legacy)
+            {
+                settings.solar1Pn = true;
+                settings.useUniformSteps = true;
+                settings.useBodyOblateness = false;
+                settings.useDe441Perturbers = false;
+            }
+            string pertPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".", "perturbers_1976.bin");
+            int pfi = Array.IndexOf(args, "--perturber-file");
+            if (pfi >= 0 && pfi + 1 < args.Length) pertPath = args[pfi + 1];
+            GravityStandBakeInfo info = GravityStandEphemerisService.Bake(
+                data, endSeconds, serviceOut, settings,
+                (p, msg) => { if (p >= 0.0) Console.WriteLine("  progress " + Num(p * 100, "F1") + "% " + msg); },
+                null,
+                File.Exists(pertPath) ? pertPath : null);
+            Console.WriteLine("Service bake done: " + info.settingsDescription);
+            Console.WriteLine("  bodies=" + info.bodyCount + " segments=" + info.segmentCount + " bytes=" + info.bytes
+                + " bakeSeconds=" + Num(info.bakeSeconds, "F2") + " dir=" + info.directory);
+            Console.WriteLine("  peak working set=" + (Process.GetCurrentProcess().PeakWorkingSet64 / 1048576d).ToString("F1", CultureInfo.InvariantCulture) + " MB");
+            return 0;
+        }
+
         SolarSystem100Build build = SolarSystem100Builder.Build(data);
         Console.WriteLine("Rail round-trip max: dr=" + Num(build.MaxRailRoundTripErrorMeters, "E3") + " m, dv=" + Num(build.MaxRailRoundTripErrorMps, "E3") + " m/s; warnings=" + build.RailWarnings.Length);
         foreach (string w in build.RailWarnings)
@@ -48,6 +85,27 @@ internal static class StandProbe
 
         StarSystem sys = build.BuildSystem();
         Console.WriteLine("StarSystem built: " + sys.AllBodies.Count + " bodies");
+        int oblateCount = 0;
+        foreach (OrbitingBody b in sys.AllBodies)
+        {
+            if (b.HasZonalHarmonics) oblateCount++;
+        }
+        Console.WriteLine("Oblate bodies in system: " + oblateCount);
+
+        bool useOblateness = Array.IndexOf(args, "--j2") >= 0;
+        bool usePerturbers = Array.IndexOf(args, "--perturbers") >= 0;
+        if (usePerturbers)
+        {
+            string pertPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".", "perturbers_1976.bin");
+            if (!File.Exists(pertPath))
+            {
+                pertPath = GravityStandEphemerisService.ResolvePerturberPath();
+            }
+            De441PerturberSet ps = De441PerturberSet.Load(pertPath);
+            sys.AttachDe441Perturbers(ps);
+            Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                "DE441 perturbers: {0} bodies, total GM = {1:E6} m^3/s^2, file = {2}", ps.Count, ps.TotalGmM3S2, pertPath));
+        }
 
         if (Array.IndexOf(args, "--no-bake") >= 0)
         {
@@ -167,7 +225,9 @@ internal static class StandProbe
             QuantBudgetMeters = 1d,
             Integrator = BakeIntegrator.Dop853Fixed,
             Solar1Pn = Array.IndexOf(args, "--pn") >= 0,
-            UseUniformSteps = Array.IndexOf(args, "--uniform") >= 0
+            UseUniformSteps = Array.IndexOf(args, "--uniform") >= 0,
+            UseBodyOblateness = useOblateness,
+            UseDe441Perturbers = usePerturbers
         };
         config.Validate();
 
@@ -194,7 +254,9 @@ internal static class StandProbe
             }
             Console.WriteLine("Bake: " + Num(watch.Elapsed.TotalSeconds, "F2") + " s, bodies=" + files.Count + ", segments=" + segTotal
                 + ", bytes=" + Num(bytes / 1048576d, "F2") + " MB, spanYears=" + Num(spanYears, "F4") + ", phase=" + Num(phase, "F3")
-                + ", maxStep=" + Num(maxStep, "F1") + ", degree=" + degree + ", compressed=" + compressed + (config.Solar1Pn ? ", 1PN" : ""));
+                + ", maxStep=" + Num(maxStep, "F1") + ", degree=" + degree + ", compressed=" + compressed
+                + (config.Solar1Pn ? ", 1PN" : "") + (config.UseBodyOblateness ? ", J2/J4/J6" : "")
+                + (config.UseDe441Perturbers ? ", DE441" : ""));
         }
 
         // Attach & error vs Horizons at check epochs inside the span.
@@ -346,6 +408,109 @@ internal static class StandProbe
                 line += string.Format(CultureInfo.InvariantCulture, " {0,8:F2}", km);
             }
             Console.WriteLine(line);
+        }
+
+        // NASA/JPL DE441 annual grid comparison (1976..2056), when the reference is present.
+        string nasaPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".", "nasa_reference.bin");
+        if (File.Exists(nasaPath))
+        {
+            GravityStandNasaReference nasaRef = GravityStandNasaReference.Load(nasaPath);
+            GravityStandNasaComparison cmp = GravityStandNasaComparison.Compute(data, sys, nasaRef, spanSeconds, clock);
+            if (cmp.Epochs.Count > 0)
+            {
+                Console.WriteLine("NASA grid errors (km): epochs=" + cmp.Epochs.Count + ", last=" + cmp.Epochs[cmp.Epochs.Count - 1].UtcDate);
+                GravityStandNasaComparisonEpoch last = cmp.Epochs[cmp.Epochs.Count - 1];
+                string[] control =
+                {
+                    "Mercury", "Venus", "Earth", "Moon", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune", "Pluto",
+                    "Mimas", "Enceladus", "Tethys", "Dione", "Rhea", "Titan", "Iapetus",
+                    "Io", "Europa", "Ganymede", "Callisto", "Triton", "Miranda", "Ariel", "Umbriel", "Titania", "Oberon", "Charon",
+                    "Ceres", "Vesta", "Pallas", "Hygiea", "Interamnia", "52 Europa",
+                    "Eris", "Haumea", "Makemake", "Sedna"
+                };
+                Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "{0,-16} {1,14} {2,14} {3,-14}", "body", "max_km", "last_km", "max_date"));
+                foreach (string name in control)
+                {
+                    int bi = data.FindIndex(name);
+                    if (bi < 0) continue;
+                    double maxKm = 0d; string maxDate = "";
+                    foreach (GravityStandNasaComparisonEpoch e in cmp.Epochs)
+                    {
+                        double km = e.BodyPosKm[bi];
+                        if (km > maxKm) { maxKm = km; maxDate = e.UtcDate; }
+                    }
+                    Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "{0,-16} {1,14:F4} {2,14:F4} {3,-14}",
+                        name, maxKm, last.BodyPosKm[bi], maxDate));
+                }
+
+                Console.WriteLine("Barycentres (km) max over NASA epochs / at last epoch:");
+                string[] baryNames = { "Earth", "Jupiter", "Saturn", "Uranus", "Neptune" };
+                for (int k = 0; k < 5; k++)
+                {
+                    double maxKm = 0d; string maxDate = "";
+                    foreach (GravityStandNasaComparisonEpoch e in cmp.Epochs)
+                    {
+                        double km = e.BaryPosKm[k];
+                        if (!double.IsNaN(km) && km > maxKm) { maxKm = km; maxDate = e.UtcDate; }
+                    }
+                    Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "  {0,-8} max={1,10:F4} at {2}  last={3,10:F4}",
+                        baryNames[k], maxKm, maxDate, last.BaryPosKm[k]));
+                }
+
+                double worst = 0d; string worstName = ""; string worstDate = "";
+                for (int bi = 0; bi < data.Count; bi++)
+                {
+                    foreach (GravityStandNasaComparisonEpoch e in cmp.Epochs)
+                    {
+                        double km = e.BodyPosKm[bi];
+                        if (km > worst) { worst = km; worstName = data.bodies[bi].name; worstDate = e.UtcDate; }
+                    }
+                }
+                Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                    "NASA grid worst body: {0} = {1:F4} km at {2}", worstName, worst, worstDate));
+            }
+        }
+
+        // Control-body residuals at the dataset JPL Horizons check epochs (includes 1990-01-01).
+        if (sunRec.checks != null && sunRec.checks.Length > 0)
+        {
+            string[] control =
+            {
+                "Mercury", "Venus", "Earth", "Moon", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune", "Pluto",
+                "Mimas", "Enceladus", "Tethys", "Dione", "Rhea", "Titan", "Iapetus",
+                "Io", "Europa", "Ganymede", "Callisto", "Triton", "Miranda", "Ariel", "Umbriel", "Titania", "Oberon", "Charon",
+                "Ceres", "Vesta", "Pallas", "Hygiea", "Interamnia", "52 Europa",
+                "Eris", "Haumea", "Makemake", "Sedna"
+            };
+            int lastJ = -1;
+            for (int j = 0; j < sunRec.checks.Length; j++)
+            {
+                double tj = (sunRec.checks[j].tdbJd - data.epochTdbJd) * 86400d;
+                if (tj >= -1d && tj <= spanSeconds + 1d) lastJ = j;
+            }
+            if (lastJ >= 0)
+            {
+                double tj = (sunRec.checks[lastJ].tdbJd - data.epochTdbJd) * 86400d;
+                sys.EvaluateBodyState(bodyByName["Sun"], tj, out Vector3d sposJ, out _);
+                SolarCheckState sunChk = sunRec.checks[lastJ];
+                string labelJ = data.checkEpochs != null && lastJ < data.checkEpochs.Length
+                    ? (data.checkEpochs[lastJ].label ?? data.checkEpochs[lastJ].utc) : ("epoch " + lastJ);
+                Console.WriteLine("Check-epoch control residuals at " + labelJ + " (t=" + Num(tj / (365d * 86400d), "F3") + " y), km:");
+                foreach (string name in control)
+                {
+                    int bi = data.FindIndex(name);
+                    if (bi < 0) continue;
+                    SolarBodyRecord rec = data.bodies[bi];
+                    if (rec.checks == null || lastJ >= rec.checks.Length) continue;
+                    SolarCheckState chk = rec.checks[lastJ];
+                    sys.EvaluateBodyState(bodyByName[name], tj, out Vector3d pos, out _);
+                    double dx = pos.X - sposJ.X - (chk.p[0] - sunChk.p[0]);
+                    double dy = pos.Y - sposJ.Y - (chk.p[1] - sunChk.p[1]);
+                    double dz = pos.Z - sposJ.Z - (chk.p[2] - sunChk.p[2]);
+                    double km = Math.Sqrt(dx * dx + dy * dy + dz * dz) / 1000d;
+                    Console.WriteLine("  " + name.PadRight(16) + " " + Num(km, "F4"));
+                }
+            }
         }
 
         BenchmarkEnergy(sys, spanSeconds);

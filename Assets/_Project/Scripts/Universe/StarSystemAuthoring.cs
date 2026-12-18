@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using UnityEngine;
 
 namespace Galilego.Universe
@@ -27,6 +28,9 @@ namespace Galilego.Universe
         [Tooltip("Кап подшага интегратора, с.")]
         public double MaxStepSeconds = 900d;
 
+        [Tooltip("Фазовый бюджет подшага: n·h <= PhasePerStep для самой быстрой орбиты.")]
+        public double PhasePerStep = 0.02d;
+
         [Tooltip("Бюджет ошибки квантования BG3, м на позицию за сегмент.")]
         public double QuantBudgetMeters = 2d;
 
@@ -37,8 +41,114 @@ namespace Galilego.Universe
             "владельцем только для консервативной гравитации N тел. Runtime корабля это не меняет.")]
         public BakeIntegrator Integrator = BakeIntegrator.Dop853Fixed;
 
+        [Tooltip("Опционально: равномерный шаг DOP853 + Hermite-выборка узлов (быстрее в ~6 раз на больших системах). " +
+            "Default false сохраняет старое поведение существующих сцен.")]
+        public bool UseUniformSteps = false;
+
+        [Tooltip("Опционально: солнечный 1PN в выпечке (Gravity Stand / реальная Солнечная система). Default false.")]
+        public bool Solar1Pn = false;
+
+        [Tooltip("Опционально: зональные гармоники J2/J4/J6 планет и Луны в силовой модели выпечки, с реакцией на тело. " +
+            "Default false: старая игра печётся точно как раньше.")]
+        public bool UseBodyOblateness = false;
+
+        [Tooltip("Опционально: скрытый слой малых тел DE441 (perturbers_1976.bin). Default false.")]
+        public bool UseDe441Perturbers = false;
+
+        [Tooltip("Файл возмущающих тел DE441 относительно StreamingAssets (или абсолютный путь). " +
+            "Пусто = StreamingAssets/GravityStand/perturbers_1976.bin.")]
+        public string De441PerturberFile = "";
+
+        [Tooltip("Валидация StarSystem: Game (правила Хилла/1e13 м) или RealSolarSystemStand (реальная Солнечная система). " +
+            "Default Game не меняет существующие сцены.")]
+        public StarSystemValidationMode ValidationMode = StarSystemValidationMode.Game;
+
+        [Tooltip("Минимальная длина сегмента, с. Default 2 суток — старое правило; для быстрых спутников с периодом < 2 суток " +
+            "уменьшите (например 0.05 суток), иначе ValidateBakeable откажется печь.")]
+        public double MinSegmentSeconds = 2d * 86400d;
+
+        [Tooltip("Максимальная длина сегмента, с.")]
+        public double MaxSegmentSeconds = 64d * 86400d;
+
+        [Tooltip("Сегмент = min(период поддерева / SegmentPeriodDivisor, MaxSegmentSeconds), не короче MinSegmentSeconds. " +
+            "Default 4 — историческое правило.")]
+        public double SegmentPeriodDivisor = 4d;
+
+        /// <summary>
+        /// Optional non-serialized override for the per-body segment length (seconds). When set,
+        /// it wins over the inspector fields; used by code-driven real-solar-system builds and tests.
+        /// </summary>
+        [NonSerialized]
+        public Func<OrbitingBody, double> SegmentLengthFor;
+
         [Tooltip("Папка внутри проекта для испечённых файлов (manifest.txt + тела).")]
         public string OutputFolder = "Assets/StreamingAssets/Ephemerides";
+
+        /// <summary>Builds the system using the inspector-selected validation mode (default Game).</summary>
+        public StarSystem BuildSystem()
+        {
+            return BuildBlueprint().Build(ValidationMode);
+        }
+
+        /// <summary>Builds BakeConfig from the inspector settings (defaults preserve old behavior).</summary>
+        public BakeConfig CreateBakeConfig()
+        {
+            return new BakeConfig
+            {
+                Degree = Degree,
+                PhasePerStep = PhasePerStep,
+                MaxStepSeconds = MaxStepSeconds,
+                QuantBudgetMeters = QuantBudgetMeters,
+                Integrator = Integrator,
+                Solar1Pn = Solar1Pn,
+                UseUniformSteps = UseUniformSteps,
+                UseBodyOblateness = UseBodyOblateness,
+                UseDe441Perturbers = UseDe441Perturbers,
+                MinSegmentSeconds = MinSegmentSeconds,
+                MaxSegmentSeconds = MaxSegmentSeconds,
+                SegmentPeriodDivisor = SegmentPeriodDivisor
+            };
+        }
+
+        /// <summary>
+        /// Segment rule used by the inspector bake: explicit SegmentLengthFor callback if set,
+        /// otherwise EphemerisBaker.DefaultSegmentLengthSeconds(body, config) (config-aware so
+        /// fast satellites can use MinSegmentSeconds < 2 days without changing old defaults).
+        /// </summary>
+        public Func<OrbitingBody, double> ResolveSegmentLengthFor(BakeConfig config)
+        {
+            if (SegmentLengthFor != null)
+            {
+                return SegmentLengthFor;
+            }
+
+            return body => EphemerisBaker.DefaultSegmentLengthSeconds(body, config);
+        }
+
+        /// <summary>Path of the hidden DE441 perturber file for this authoring.</summary>
+        public string ResolveDe441PerturberPath()
+        {
+            string file = string.IsNullOrEmpty(De441PerturberFile)
+                ? Path.Combine("GravityStand", "perturbers_1976.bin")
+                : De441PerturberFile;
+            if (Path.IsPathRooted(file))
+            {
+                return file;
+            }
+
+            return Path.Combine(Application.streamingAssetsPath, file);
+        }
+
+        /// <summary>Attaches the DE441 perturber layer to a system before baking (loud if missing).</summary>
+        public void AttachDe441Perturbers(StarSystem sys)
+        {
+            if (!UseDe441Perturbers)
+            {
+                return;
+            }
+
+            sys.AttachDe441Perturbers(Galilego.Core.De441PerturberSet.Load(ResolveDe441PerturberPath()));
+        }
 
         /// <summary>
         /// Builds the system blueprint from the GameObject hierarchy: each
@@ -90,7 +200,7 @@ namespace Galilego.Universe
         /// </summary>
         public bool BuildAndAttach()
         {
-            StarSystem sys = BuildBlueprint().Build();
+            StarSystem sys = BuildSystem();
             return EphemerisRuntime.AttachFromStreamingAssets(sys);
         }
     }

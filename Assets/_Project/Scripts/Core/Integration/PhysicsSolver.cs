@@ -33,10 +33,13 @@ namespace Galilego.Core
         public const double NumericalFloorSqrDistance = 1e-6d;
 
         /// <summary>
-        /// J2 (oblateness) is applied only closer than this many reference radii: the term falls as
-        /// 1/r⁴, so beyond ~50 R it is below 1e-6 of the point-mass pull for Earth-like J2 and is not worth the cost.
+        /// Zonal harmonics (J2/J4/J6) are applied only closer than this many reference radii:
+        /// the term falls as 1/r⁴ for J2, so beyond ~100 R it is far below 1e-6 of the point-mass
+        /// pull for Earth-like J2. 50 R used to exclude the Earth–Moon pair (60.3 R_E) and
+        /// Saturn–Iapetus (59.1 R_S) even though both satellites secularly need the quadrupole;
+        /// 100 R keeps the ship field and the n-body ephemeris field identical.
         /// </summary>
-        public const double J2CutoffRadii = 50d;
+        public const double J2CutoffRadii = 100d;
 
         /// <summary>
         /// Acceleration from the second zonal harmonic of a body (equatorial bulge), in vector form
@@ -63,6 +66,147 @@ namespace Galilego.Core
             double zc = Vector3d.Dot(relativePosition, spinAxisUnit);
             double k = -1.5d * j2 * standardGravitationalParameter * referenceRadius * referenceRadius / (r2 * r2 * r);
             return (relativePosition * ((1d - (5d * zc * zc / r2)) * k)) + (spinAxisUnit * (2d * zc * k));
+        }
+
+        /// <summary>
+        /// Acceleration from one zonal harmonic J_n (even n >= 2) of a body, added ON TOP of
+        /// the point-mass term. Vector form from the Legendre expansion of the external
+        /// potential U = -μ/r·[1 − Σ J_n·(R/r)^n·P_n(z/r)] (JPL/NASA gravity-field
+        /// convention; same form as JplAccZonal in Tools/P1bTests/Study/jpl/Jpl1Pn.cs):
+        ///   a = μ·J_n·R^n / r^(n+3) · [ (n+1)·P_n(c)·ρ − r·P'_n(c)·(s − c·ρ/r) ],
+        /// where ρ = r_body − r_center, c = (ρ·s)/r, s = unit north pole.
+        /// n = 2 delegates to the exact closed form <see cref="CalculateJ2Acceleration"/> so
+        /// that J2-only results are bit-for-bit identical to the ship field.
+        /// </summary>
+        public static Vector3d CalculateZonalAcceleration(
+            Vector3d relativePosition, Vector3d spinAxisUnit, double standardGravitationalParameter,
+            double jn, int degree, double referenceRadius)
+        {
+            if (jn == 0d || referenceRadius <= 0d || standardGravitationalParameter == 0d)
+            {
+                return Vector3d.Zero;
+            }
+
+            if (degree == 2)
+            {
+                return CalculateJ2Acceleration(relativePosition, spinAxisUnit, standardGravitationalParameter, jn, referenceRadius);
+            }
+
+            if (degree < 2 || (degree & 1) != 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(degree), degree, "Zonal harmonic degree must be an even integer >= 2.");
+            }
+
+            double ax = 0d;
+            double ay = 0d;
+            double az = 0d;
+            AddZonalAcceleration(
+                relativePosition.X, relativePosition.Y, relativePosition.Z,
+                spinAxisUnit.X, spinAxisUnit.Y, spinAxisUnit.Z,
+                standardGravitationalParameter, jn, degree, referenceRadius,
+                ref ax, ref ay, ref az);
+            return new Vector3d(ax, ay, az);
+        }
+
+        /// <summary>
+        /// Scalar hot-path version of <see cref="CalculateZonalAcceleration"/>: adds the zonal
+        /// acceleration of a center body on a target at relative vector (dx,dy,dz) to
+        /// (ax,ay,az). J2 uses the exact closed-form arithmetic of CalculateJ2Acceleration;
+        /// J4/J6 use the Legendre polynomial recurrence. Returns without touching the
+        /// accumulators outside the shared J2CutoffRadii·R cutoff or at the numerical floor.
+        /// </summary>
+        public static void AddZonalAcceleration(
+            double dx, double dy, double dz,
+            double sx, double sy, double sz,
+            double standardGravitationalParameter, double jn, int degree, double referenceRadius,
+            ref double ax, ref double ay, ref double az)
+        {
+            if (jn == 0d || referenceRadius <= 0d || standardGravitationalParameter == 0d)
+            {
+                return;
+            }
+
+            double r2 = (dx * dx) + (dy * dy) + (dz * dz);
+            double cutoff = J2CutoffRadii * referenceRadius;
+            if (r2 < NumericalFloorSqrDistance || r2 > cutoff * cutoff)
+            {
+                return;
+            }
+
+            if (degree == 2)
+            {
+                double r = Math.Sqrt(r2);
+                double zc = (dx * sx) + (dy * sy) + (dz * sz);
+                double k = -1.5d * jn * standardGravitationalParameter * referenceRadius * referenceRadius / (r2 * r2 * r);
+                double radialScale = (1d - (5d * zc * zc / r2)) * k;
+                double axialScale = 2d * zc * k;
+                ax += (dx * radialScale) + (sx * axialScale);
+                ay += (dy * radialScale) + (sy * axialScale);
+                az += (dz * radialScale) + (sz * axialScale);
+                return;
+            }
+
+            double rr = Math.Sqrt(r2);
+            double c = ((dx * sx) + (dy * sy) + (dz * sz)) / rr;
+            Legendre(degree, c, out double pn, out double dpn);
+            double rn = Math.Pow(referenceRadius / rr, degree);
+            double factor = standardGravitationalParameter * jn * rn / (r2 * rr);
+            double first = (degree + 1d) * pn;
+            double second = rr * dpn;
+            double bx = (first * dx) - (second * (sx - (c * dx / rr)));
+            double by = (first * dy) - (second * (sy - (c * dy / rr)));
+            double bz = (first * dz) - (second * (sz - (c * dz / rr)));
+            ax += factor * bx;
+            ay += factor * by;
+            az += factor * bz;
+        }
+
+        /// <summary>Sum of the J2, J4 and J6 zonal terms of one body.</summary>
+        public static Vector3d CalculateZonalAccelerations(
+            Vector3d relativePosition, Vector3d spinAxisUnit, double standardGravitationalParameter,
+            double j2, double j4, double j6, double referenceRadius)
+        {
+            double ax = 0d;
+            double ay = 0d;
+            double az = 0d;
+            AddZonalAccelerations(
+                relativePosition.X, relativePosition.Y, relativePosition.Z,
+                spinAxisUnit.X, spinAxisUnit.Y, spinAxisUnit.Z,
+                standardGravitationalParameter, j2, j4, j6, referenceRadius,
+                ref ax, ref ay, ref az);
+            return new Vector3d(ax, ay, az);
+        }
+
+        /// <summary>Scalar hot-path sum of the J2, J4 and J6 zonal terms of one body.</summary>
+        public static void AddZonalAccelerations(
+            double dx, double dy, double dz,
+            double sx, double sy, double sz,
+            double standardGravitationalParameter, double j2, double j4, double j6, double referenceRadius,
+            ref double ax, ref double ay, ref double az)
+        {
+            AddZonalAcceleration(dx, dy, dz, sx, sy, sz, standardGravitationalParameter, j2, 2, referenceRadius, ref ax, ref ay, ref az);
+            AddZonalAcceleration(dx, dy, dz, sx, sy, sz, standardGravitationalParameter, j4, 4, referenceRadius, ref ax, ref ay, ref az);
+            AddZonalAcceleration(dx, dy, dz, sx, sy, sz, standardGravitationalParameter, j6, 6, referenceRadius, ref ax, ref ay, ref az);
+        }
+
+        private static void Legendre(int degree, double c, out double pn, out double dpn)
+        {
+            double p0 = 1d;
+            double p1 = c;
+            double d0 = 0d;
+            double d1 = 1d;
+            for (int k = 2; k <= degree; k++)
+            {
+                double pk = ((((2d * k) - 1d) * c * p1) - ((k - 1d) * p0)) / k;
+                double dk = ((((2d * k) - 1d) * (p1 + (c * d1))) - ((k - 1d) * d0)) / k;
+                p0 = p1;
+                p1 = pk;
+                d0 = d1;
+                d1 = dk;
+            }
+
+            pn = p1;
+            dpn = d1;
         }
 
         /// <summary>

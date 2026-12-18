@@ -1323,7 +1323,7 @@ namespace Galilego.Universe
                 return;
             }
 
-            SystemState = System.BuildBlueprint().Build();
+            SystemState = System.BuildSystem();
             bool baked = EphemerisRuntime.AttachFromStreamingAssets(SystemState);
 
             var warp = new WarpController();

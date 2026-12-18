@@ -19,11 +19,17 @@ namespace Galilego.Universe
         public double CrashToleranceMps = 5d;
 
         [Tooltip("Сплюснутость поля тяготения (второй зональный коэффициент J2). 0 = точечная масса. " +
-            "Земля 1.08263e-3, Марс 1.96e-3, Луна 2.03e-4, Юпитер 1.4736e-2, Сатурн 1.6298e-2. " +
-            "Действует на корабль (прецессия орбит), рельсы и эфемерида тел его не чувствуют.")]
+            "Действует на корабль всегда и на тела испечённой эфемериды, если в StarSystemAuthoring включён UseBodyOblateness " +
+            "(с реакцией на тело P, чтобы сохранялся барицентр).")]
         public double J2;
 
-        [Tooltip("Экваториальный радиус (м), к которому нормирован J2. 0 = взять Radius.")]
+        [Tooltip("Четвёртый зональный коэффициент J4. 0 = не учитывается.")]
+        public double J4;
+
+        [Tooltip("Шестой зональный коэффициент J6. 0 = не учитывается.")]
+        public double J6;
+
+        [Tooltip("Экваториальный радиус (м), к которому нормированы J2/J4/J6. 0 = взять Radius.")]
         public double J2ReferenceRadius;
 
         [Header("Трение поверхности (см. SurfaceMotion)")]
@@ -82,6 +88,8 @@ namespace Galilego.Universe
                 Radius = Radius,
                 CrashToleranceMps = CrashToleranceMps,
                 J2 = J2,
+                J4 = J4,
+                J6 = J6,
                 J2ReferenceRadius = J2ReferenceRadius,
                 SurfaceStaticFrictionMu = SurfaceStaticFrictionMu,
                 SurfaceKineticFrictionMu = SurfaceKineticFrictionMu,

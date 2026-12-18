@@ -54,6 +54,8 @@ namespace GravityStand.Win
 
         public static string NasaReferencePath => Path.Combine(FindStreamingGravityStand(), "nasa_reference.bin");
 
+        public static string PerturberPath => Path.Combine(FindStreamingGravityStand(), "perturbers_1976.bin");
+
         public static string PrebakedDirectory => Path.Combine(FindStreamingGravityStand(), "Ephemerides", PrebakedFolderName);
 
         public static string CacheRoot

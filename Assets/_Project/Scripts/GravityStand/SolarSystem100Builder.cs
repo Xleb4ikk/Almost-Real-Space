@@ -132,9 +132,46 @@ namespace Galilego.Stand
                     Name = rec.name,
                     StandardGravitationalParameter = rec.gmM3S2,
                     Radius = rec.radiusMeters,
+                    J2 = rec.j2,
+                    J4 = rec.j4,
+                    J6 = rec.j6,
+                    J2ReferenceRadius = rec.j2ReferenceRadiusMeters > 0d ? rec.j2ReferenceRadiusMeters : rec.radiusMeters,
+                    De441SmallBodySolution = rec.kind == "asteroid" || rec.kind == "tno"
+                        || (rec.kind == "dwarf" && rec.name != "Pluto"),
+                    De441CollapseSatelliteSystem = (rec.kind == "planet" && rec.name != "Earth")
+                        || rec.name == "Pluto",
                     ParentIndex = rec.parentIndex,
                     EpochTimeSeconds = 0d
                 };
+
+                if (rec.polarAxisEcliptic != null && rec.polarAxisEcliptic.Length == 3)
+                {
+                    double px = rec.polarAxisEcliptic[0];
+                    double py = rec.polarAxisEcliptic[1];
+                    double pz = rec.polarAxisEcliptic[2];
+                    double pn = Math.Sqrt((px * px) + (py * py) + (pz * pz));
+                    if (pn > 0d)
+                    {
+                        bp.NorthPoleX = px / pn;
+                        bp.NorthPoleY = py / pn;
+                        bp.NorthPoleZ = pz / pn;
+                    }
+                    else
+                    {
+                        bp.NorthPoleX = 0d;
+                        bp.NorthPoleY = 0d;
+                        bp.NorthPoleZ = 1d;
+                    }
+                }
+                else
+                {
+                    // Physical convention of OrbitingBody: +Z is the north pole in the
+                    // astrodynamics frame. Old BodyBlueprint default (0,1,0) is not used
+                    // for bodies without a dataset pole.
+                    bp.NorthPoleX = 0d;
+                    bp.NorthPoleY = 0d;
+                    bp.NorthPoleZ = 1d;
+                }
 
                 if (rec.parentIndex >= 0)
                 {
@@ -225,6 +262,11 @@ namespace Galilego.Stand
                 Name = bp.Name,
                 StandardGravitationalParameter = bp.StandardGravitationalParameter,
                 Radius = bp.Radius,
+                J2 = bp.J2,
+                J4 = bp.J4,
+                J6 = bp.J6,
+                J2ReferenceRadius = bp.J2ReferenceRadius,
+                NorthPoleDirection = new Vector3d(bp.NorthPoleX, bp.NorthPoleY, bp.NorthPoleZ),
                 SemiMajorAxis = bp.SemiMajorAxis,
                 Eccentricity = bp.Eccentricity,
                 InclinationDegrees = bp.InclinationDegrees,

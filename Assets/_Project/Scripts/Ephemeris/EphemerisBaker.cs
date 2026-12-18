@@ -80,6 +80,25 @@ namespace Galilego.Universe
         /// </summary>
         public bool UseUniformSteps;
 
+        /// <summary>
+        /// Opt-in zonal harmonics of the main bodies in the n-body force: every body P
+        /// with J2/J4/J6 != 0 acts on every other body j within PhysicsSolver.J2CutoffRadii
+        /// (not just its direct children), with the reciprocal reaction on P
+        /// a_P -= (μ_j/μ_P)·a_j so total momentum and the barycentre are preserved.
+        /// Default false keeps the game's old Newtonian + optional Sun-only 1PN bake
+        /// byte-for-byte; the Gravity Stand turns it on.
+        /// </summary>
+        public bool UseBodyOblateness;
+
+        /// <summary>
+        /// Opt-in hidden DE441 small-body layer attached to StarSystem.De441Perturbers:
+        /// main bodies feel the perturbers' masses and the perturbers feel all main
+        /// bodies, but perturbers do not interact with each other (the JPL dossier
+        /// headline one-way small-body model). Default false. Requires the system to
+        /// carry a De441PerturberSet when enabled (fails loudly otherwise).
+        /// </summary>
+        public bool UseDe441Perturbers;
+
         /// <summary>Validates the ranges; throws loudly on garbage.</summary>
         public void Validate()
         {
@@ -279,6 +298,28 @@ namespace Galilego.Universe
         /// </summary>
         public static double DefaultSegmentLengthSeconds(OrbitingBody body)
         {
+            return DefaultSegmentLengthSeconds(body, 4d, 2d * 86400d, 64d * 86400d);
+        }
+
+        /// <summary>
+        /// Configurable form of the default segment rule, using BakeConfig's
+        /// SegmentPeriodDivisor / MinSegmentSeconds / MaxSegmentSeconds. Existing scenes keep
+        /// the historical defaults (4, 2 days, 64 days) through the one-argument overload;
+        /// real-solar-system systems with sub-2-day satellites lower MinSegmentSeconds
+        /// (e.g. 0.05 day) so a fast moon's period/4 segment is not clamped above its period.
+        /// </summary>
+        public static double DefaultSegmentLengthSeconds(OrbitingBody body, BakeConfig config)
+        {
+            if (config == null)
+            {
+                return DefaultSegmentLengthSeconds(body);
+            }
+
+            return DefaultSegmentLengthSeconds(body, config.SegmentPeriodDivisor, config.MinSegmentSeconds, config.MaxSegmentSeconds);
+        }
+
+        private static double DefaultSegmentLengthSeconds(OrbitingBody body, double divisor, double minSeconds, double maxSeconds)
+        {
             double best = double.PositiveInfinity;
             AccumulatePeriod(body, ref best);
             for (int i = 0; i < body.Children.Count; i++)
@@ -291,15 +332,15 @@ namespace Galilego.Universe
                 return 32d * 86400d;
             }
 
-            double seg = best / 4d;
-            if (seg < 2d * 86400d)
+            double seg = best / divisor;
+            if (seg < minSeconds)
             {
-                seg = 2d * 86400d;
+                seg = minSeconds;
             }
 
-            if (seg > 64d * 86400d)
+            if (seg > maxSeconds)
             {
-                seg = 64d * 86400d;
+                seg = maxSeconds;
             }
 
             return seg;
@@ -809,6 +850,8 @@ namespace Galilego.Universe
             double span = spanYears * YearSeconds;
             ValidateBakeable(sys, span, config, segmentLengthFor);
 
+            De441PerturberSet perturberSet = ResolvePerturberSet(sys, config.UseDe441Perturbers);
+
             if (config.UseUniformSteps)
             {
                 RunBakeUniform(sys, span, config, segmentLengthFor, sink, progress, cancelled);
@@ -816,11 +859,14 @@ namespace Galilego.Universe
             }
 
             var bodies = sys.AllBodies;
-            int n = bodies.Count;
+            int n = bodies.Count; // main (visible) bodies
+            int nPert = perturberSet != null ? perturberSet.Count : 0;
+            int nTot = n + nPert;
+            bool useExtendedMaterial = config.UseBodyOblateness || config.UseDe441Perturbers;
             double g = PhysicsSolver.GravitationalConstant;
-            double[] m = new double[n];
-            double[] p = new double[3 * n];
-            double[] v = new double[3 * n];
+            double[] m = new double[nTot];
+            double[] p = new double[3 * nTot];
+            double[] v = new double[3 * nTot];
             for (int i = 0; i < n; i++)
             {
                 bodies[i].EvaluateWorldState(0d, out Vector3d bp, out Vector3d bv);
@@ -880,7 +926,25 @@ namespace Galilego.Universe
                 ShiftSubtree(bodies, n, i, p, v, -sx / mSub, -sy / mSub, -sz / mSub, -svx / mSub, -svy / mSub, -svz / mSub);
             }
 
-            int[] parentIdx = new int[n];
+            // Hidden DE441 perturbers are already in the same barycentric ecliptic J2000
+            // frame as the corrected main bodies (Horizons 500@0). They exist only in the
+            // force state, never in AllBodies / the display / the baked files.
+            if (nPert > 0)
+            {
+                for (int k = 0; k < nPert; k++)
+                {
+                    int idx = n + k;
+                    m[idx] = perturberSet.GmM3S2[k] / g;
+                    p[3 * idx] = perturberSet.Positions[3 * k];
+                    p[3 * idx + 1] = perturberSet.Positions[3 * k + 1];
+                    p[3 * idx + 2] = perturberSet.Positions[3 * k + 2];
+                    v[3 * idx] = perturberSet.Velocities[3 * k];
+                    v[3 * idx + 1] = perturberSet.Velocities[3 * k + 1];
+                    v[3 * idx + 2] = perturberSet.Velocities[3 * k + 2];
+                }
+            }
+
+            int[] parentIdx = new int[nTot];
             for (int i = 0; i < n; i++)
             {
                 parentIdx[i] = -1;
@@ -888,6 +952,13 @@ namespace Galilego.Universe
                 {
                     parentIdx[i] = IndexOf(bodies, n, bodies[i].Parent);
                 }
+            }
+
+            // Perturbers use the root as their RKN error-control reference only; they are
+            // not integrated into the Chebyshev output.
+            for (int k = n; k < nTot; k++)
+            {
+                parentIdx[k] = 0;
             }
 
             // Substep cap from the fastest period (n·h &lt;= PhasePerStep), not a hard
@@ -1006,15 +1077,16 @@ namespace Galilego.Universe
                 }
             }
 
+        int dim = 3 * nTot;
         var stageP = new double[12][];
         var stageV = new double[12][];
         for (int s = 0; s < 12; s++)
         {
-            stageP[s] = new double[3 * n];
-            stageV[s] = new double[3 * n];
+            stageP[s] = new double[dim];
+            stageV[s] = new double[dim];
         }
-        var tp = new double[3 * n];
-        var tv = new double[3 * n];
+        var tp = new double[dim];
+        var tv = new double[dim];
         var coeffs = new double[BakedEphemeris.AxisStride(degreeN)];
 
         // Parallel Accel pays off only for large n: scheduler overhead exceeds the
@@ -1023,7 +1095,18 @@ namespace Galilego.Universe
         // persistent spin-worker pool replaces a per-stage Parallel.For: the
         // arithmetic per row is identical (same j order, same expression), only
         // the dispatch overhead disappears (Gravity Stand: 100 bodies).
-        AccelPool accelPool = n >= ParallelAccelBodies ? new AccelPool(n) : null;
+        AccelPool accelPool = null;
+        ExtendedAccelPool extPool = null;
+        ForceModel forceModel = null;
+        if (useExtendedMaterial)
+        {
+            forceModel = BuildForceModel(bodies, m, g, n, nTot, config.Solar1Pn, config.UseBodyOblateness, perturberSet);
+            extPool = nTot >= ParallelAccelBodies ? new ExtendedAccelPool(nTot, forceModel) : null;
+        }
+        else
+        {
+            accelPool = n >= ParallelAccelBodies ? new AccelPool(n) : null;
+        }
 
         bool solar1Pn = config.Solar1Pn;
         // RKN12(10) branch: the stepper is created once per bake; its callback calls
@@ -1037,17 +1120,24 @@ namespace Galilego.Universe
         if (config.Integrator == BakeIntegrator.Rkn1210Adaptive)
         {
             rknStepper = new Rkn1210Stepper(
-                n,
+                nTot,
                 parentIdx,
                 Rkn12RelativeTolerance,
                 Rkn12AbsolutePositionTolerance,
                 Rkn12AbsoluteVelocityTolerance,
                 delegate (double attemptTime, double[] attemptPositions, double[] attemptAccelerations)
                 {
-                    Accel(attemptPositions, null, attemptAccelerations, m, g, n, accelPool, false);
+                    if (useExtendedMaterial)
+                    {
+                        AccelExtended(attemptPositions, null, attemptAccelerations, forceModel, extPool);
+                    }
+                    else
+                    {
+                        Accel(attemptPositions, null, attemptAccelerations, m, g, n, accelPool, false);
+                    }
                 });
-            rknPNew = new double[3 * n];
-            rknVNew = new double[3 * n];
+            rknPNew = new double[dim];
+            rknVNew = new double[dim];
             rknStepper.Begin(0d, p, v);
         }
 
@@ -1098,12 +1188,20 @@ namespace Galilego.Universe
                     while (t < nextT - 1e-9d)
                     {
                         double h = Math.Min(dtMax, nextT - t);
-                        Array.Copy(v, stageP[0], 3 * n);
-                        Accel(p, v, stageV[0], m, g, n, accelPool, solar1Pn);
+                        Array.Copy(v, stageP[0], dim);
+                        if (useExtendedMaterial)
+                        {
+                            AccelExtended(p, v, stageV[0], forceModel, extPool);
+                        }
+                        else
+                        {
+                            Accel(p, v, stageV[0], m, g, n, accelPool, solar1Pn);
+                        }
+
                         for (int s = 1; s < 12; s++)
                         {
-                            Array.Copy(p, tp, 3 * n);
-                            Array.Copy(v, tv, 3 * n);
+                            Array.Copy(p, tp, dim);
+                            Array.Copy(v, tv, dim);
                             double[] row = DOP853Coefficients.A[s];
                             for (int j = 0; j < s; j++)
                             {
@@ -1115,16 +1213,23 @@ namespace Galilego.Universe
                                 double ha = h * a;
                                 double[] kp = stageP[j];
                                 double[] kv = stageV[j];
-                                for (int i = 0; i < 3 * n; i++)
+                                for (int i = 0; i < dim; i++)
                                 {
                                     tp[i] += ha * kp[i];
                                     tv[i] += ha * kv[i];
                                 }
                             }
-                            Accel(tp, tv, stageV[s], m, g, n, accelPool, solar1Pn);
-                            Array.Copy(tv, stageP[s], 3 * n);
+                            if (useExtendedMaterial)
+                            {
+                                AccelExtended(tp, tv, stageV[s], forceModel, extPool);
+                            }
+                            else
+                            {
+                                Accel(tp, tv, stageV[s], m, g, n, accelPool, solar1Pn);
+                            }
+                            Array.Copy(tv, stageP[s], dim);
                         }
-                        for (int i = 0; i < 3 * n; i++)
+                        for (int i = 0; i < dim; i++)
                         {
                             double dp = 0d;
                             double dv = 0d;
@@ -1174,8 +1279,8 @@ namespace Galilego.Universe
                         {
                             double tNew = clipped ? nextT : currentTime + hTry;
                             rknStepper.Accept(tNew, rknPNew, rknVNew);
-                            Array.Copy(rknPNew, p, 3 * n);
-                            Array.Copy(rknVNew, v, 3 * n);
+                            Array.Copy(rknPNew, p, dim);
+                            Array.Copy(rknVNew, v, dim);
 
                             double y = hTry - rknTimeComp;
                             double tComp = rknTime + y;
@@ -1272,6 +1377,11 @@ namespace Galilego.Universe
                 {
                     accelPool.Dispose();
                 }
+
+                if (extPool != null)
+                {
+                    extPool.Dispose();
+                }
             }
 
             // Keplerian continuation: final integration states (each body reached its
@@ -1324,11 +1434,15 @@ namespace Galilego.Universe
             Func<bool> cancelled)
         {
             var bodies = sys.AllBodies;
-            int n = bodies.Count;
+            int n = bodies.Count; // main (visible) bodies
+            De441PerturberSet perturberSet = ResolvePerturberSet(sys, config.UseDe441Perturbers);
+            int nPert = perturberSet != null ? perturberSet.Count : 0;
+            int nTot = n + nPert;
+            bool useExtendedMaterial = config.UseBodyOblateness || config.UseDe441Perturbers;
             double g = PhysicsSolver.GravitationalConstant;
-            double[] m = new double[n];
-            double[] p = new double[3 * n];
-            double[] v = new double[3 * n];
+            double[] m = new double[nTot];
+            double[] p = new double[3 * nTot];
+            double[] v = new double[3 * nTot];
             for (int i = 0; i < n; i++)
             {
                 bodies[i].EvaluateWorldState(0d, out Vector3d bp, out Vector3d bv);
@@ -1375,10 +1489,30 @@ namespace Galilego.Universe
                 ShiftSubtree(bodies, n, i, p, v, -sx / mSub, -sy / mSub, -sz / mSub, -svx / mSub, -svy / mSub, -svz / mSub);
             }
 
-            int[] parentIdx = new int[n];
+            if (nPert > 0)
+            {
+                for (int k = 0; k < nPert; k++)
+                {
+                    int idx = n + k;
+                    m[idx] = perturberSet.GmM3S2[k] / g;
+                    p[3 * idx] = perturberSet.Positions[3 * k];
+                    p[3 * idx + 1] = perturberSet.Positions[3 * k + 1];
+                    p[3 * idx + 2] = perturberSet.Positions[3 * k + 2];
+                    v[3 * idx] = perturberSet.Velocities[3 * k];
+                    v[3 * idx + 1] = perturberSet.Velocities[3 * k + 1];
+                    v[3 * idx + 2] = perturberSet.Velocities[3 * k + 2];
+                }
+            }
+
+            int[] parentIdx = new int[nTot];
             for (int i = 0; i < n; i++)
             {
                 parentIdx[i] = bodies[i].Parent == null ? -1 : IndexOf(bodies, n, bodies[i].Parent);
+            }
+
+            for (int k = n; k < nTot; k++)
+            {
+                parentIdx[k] = 0;
             }
 
             double dtMax = config.MaxStepSeconds;
@@ -1474,29 +1608,50 @@ namespace Galilego.Universe
                 }
             }
 
+            int dim = 3 * nTot;
             var stageP = new double[12][];
             var stageV = new double[12][];
             for (int s = 0; s < 12; s++)
             {
-                stageP[s] = new double[3 * n];
-                stageV[s] = new double[3 * n];
+                stageP[s] = new double[dim];
+                stageV[s] = new double[dim];
             }
 
-            var tp = new double[3 * n];
-            var tv = new double[3 * n];
-            var pNew = new double[3 * n];
-            var vNew = new double[3 * n];
-            var accStart = new double[3 * n];
-            var accEnd = new double[3 * n];
-            var prevP = new double[3 * n];
-            var prevV = new double[3 * n];
+            var tp = new double[dim];
+            var tv = new double[dim];
+            var pNew = new double[dim];
+            var vNew = new double[dim];
+            var accStart = new double[dim];
+            var accEnd = new double[dim];
+            var prevP = new double[dim];
+            var prevV = new double[dim];
             var coeffs = new double[BakedEphemeris.AxisStride(degree)];
 
-            AccelPool accelPool = n >= ParallelAccelBodies ? new AccelPool(n) : null;
+            AccelPool accelPool = null;
+            ExtendedAccelPool extPool = null;
+            ForceModel forceModel = null;
+            if (useExtendedMaterial)
+            {
+                forceModel = BuildForceModel(bodies, m, g, n, nTot, config.Solar1Pn, config.UseBodyOblateness, perturberSet);
+                extPool = nTot >= ParallelAccelBodies ? new ExtendedAccelPool(nTot, forceModel) : null;
+            }
+            else
+            {
+                accelPool = n >= ParallelAccelBodies ? new AccelPool(n) : null;
+            }
+
             bool solar1Pn = config.Solar1Pn;
             try
             {
-                Accel(p, v, accStart, m, g, n, accelPool, solar1Pn);
+                if (useExtendedMaterial)
+                {
+                    AccelExtended(p, v, accStart, forceModel, extPool);
+                }
+                else
+                {
+                    Accel(p, v, accStart, m, g, n, accelPool, solar1Pn);
+                }
+
                 double t = 0d;
                 double nextProgress = 0d;
                 const double nodeTolerance = 1e-6d;
@@ -1508,14 +1663,14 @@ namespace Galilego.Universe
                     }
 
                     double h = Math.Min(dtMax, maxEnd - t);
-                    Array.Copy(p, prevP, 3 * n);
-                    Array.Copy(v, prevV, 3 * n);
-                    Array.Copy(v, stageP[0], 3 * n);
-                    Array.Copy(accStart, stageV[0], 3 * n);
+                    Array.Copy(p, prevP, dim);
+                    Array.Copy(v, prevV, dim);
+                    Array.Copy(v, stageP[0], dim);
+                    Array.Copy(accStart, stageV[0], dim);
                     for (int s = 1; s < 12; s++)
                     {
-                        Array.Copy(prevP, tp, 3 * n);
-                        Array.Copy(prevV, tv, 3 * n);
+                        Array.Copy(prevP, tp, dim);
+                        Array.Copy(prevV, tv, dim);
                         double[] row = DOP853Coefficients.A[s];
                         for (int j = 0; j < s; j++)
                         {
@@ -1528,18 +1683,26 @@ namespace Galilego.Universe
                             double ha = h * a;
                             double[] kp = stageP[j];
                             double[] kv = stageV[j];
-                            for (int i = 0; i < 3 * n; i++)
+                            for (int i = 0; i < dim; i++)
                             {
                                 tp[i] += ha * kp[i];
                                 tv[i] += ha * kv[i];
                             }
                         }
 
-                        Accel(tp, tv, stageV[s], m, g, n, accelPool, solar1Pn);
-                        Array.Copy(tv, stageP[s], 3 * n);
+                        if (useExtendedMaterial)
+                        {
+                            AccelExtended(tp, tv, stageV[s], forceModel, extPool);
+                        }
+                        else
+                        {
+                            Accel(tp, tv, stageV[s], m, g, n, accelPool, solar1Pn);
+                        }
+
+                        Array.Copy(tv, stageP[s], dim);
                     }
 
-                    for (int i = 0; i < 3 * n; i++)
+                    for (int i = 0; i < dim; i++)
                     {
                         double dp = 0d;
                         double dv = 0d;
@@ -1554,7 +1717,14 @@ namespace Galilego.Universe
                     }
 
                     double t1 = t + h;
-                    Accel(pNew, vNew, accEnd, m, g, n, accelPool, solar1Pn);
+                    if (useExtendedMaterial)
+                    {
+                        AccelExtended(pNew, vNew, accEnd, forceModel, extPool);
+                    }
+                    else
+                    {
+                        Accel(pNew, vNew, accEnd, m, g, n, accelPool, solar1Pn);
+                    }
 
                     // Sample every Lobatto node that falls in [t, t1] via quintic Hermite.
                     for (int bi = 0; bi < n; bi++)
@@ -1603,9 +1773,9 @@ namespace Galilego.Universe
                         }
                     }
 
-                    Array.Copy(pNew, p, 3 * n);
-                    Array.Copy(vNew, v, 3 * n);
-                    Array.Copy(accEnd, accStart, 3 * n);
+                    Array.Copy(pNew, p, dim);
+                    Array.Copy(vNew, v, dim);
+                    Array.Copy(accEnd, accStart, dim);
                     t = t1;
 
                     if (progress != null && t >= nextProgress)
@@ -1679,7 +1849,38 @@ namespace Galilego.Universe
                 {
                     accelPool.Dispose();
                 }
+
+                if (extPool != null)
+                {
+                    extPool.Dispose();
+                }
             }
+        }
+
+        private static De441PerturberSet ResolvePerturberSet(StarSystem sys, bool enabled)
+        {
+            if (!enabled)
+            {
+                return null;
+            }
+
+            De441PerturberSet set = sys.De441Perturbers;
+            if (set == null || set.Count <= 0)
+            {
+                throw new InvalidOperationException(
+                    "BakeConfig.UseDe441Perturbers включён, но к StarSystem не подключён слой возмущающих тел DE441 " +
+                    "(De441PerturberSet: perturbers_1976.bin). Подключите sys.AttachDe441Perturbers(De441PerturberSet.Load(...)).");
+            }
+
+            if (set.GmM3S2 == null || set.Positions == null || set.Velocities == null
+                || set.GmM3S2.Length != set.Count
+                || set.Positions.Length != 3 * set.Count
+                || set.Velocities.Length != 3 * set.Count)
+            {
+                throw new InvalidOperationException("De441PerturberSet: неконсистентные массивы (Count=" + set.Count + ").");
+            }
+
+            return set;
         }
 
         private static void HermitePos(
@@ -1886,6 +2087,765 @@ namespace Galilego.Universe
             a[3 * i] += f * ((k * dx) + (4d * rv * dvx));
             a[3 * i + 1] += f * ((k * dy) + (4d * rv * dvy));
             a[3 * i + 2] += f * ((k * dz) + (4d * rv * dvz));
+        }
+
+        // ════════════════════════════════════════════════════════════════════
+        // Extended force model (opt-in): zonal harmonics with reaction on the
+        // oblate body + hidden DE441 small-body layer. Used ONLY when
+        // UseBodyOblateness or UseDe441Perturbers is true; the legacy Accel /
+        // AccelPool above stay untouched for default (old) bakes.
+        // ════════════════════════════════════════════════════════════════════
+
+        private struct ZonalSource
+        {
+            public int Body;
+            public double Mu;
+            public double J2;
+            public double J4;
+            public double J6;
+            public double ReferenceRadius;
+            public double CutoffRadiusSquared;
+            public double Sx;
+            public double Sy;
+            public double Sz;
+        }
+
+        private sealed class ForceModel
+        {
+            public int MainCount;
+            public int TotalCount;
+            public double G;
+            public double[] M;
+            public bool Solar1Pn;
+            public ZonalSource[] Zonal; // only bodies with J2/J4/J6 != 0 (main bodies)
+            public int[] BodyZonalIndex; // length TotalCount: index into Zonal or -1
+            public bool[] MainIsSmallBody; // Horizons SB441-N16 small-body solutions (asteroids/TNOs)
+            public bool[] PerturberIsN16; // length TotalCount; hidden entries that are part of SB441-N16
+            public int GroupMacroCount; // leading Macros entries are collapsed satellite systems (size >= 2)
+            public int MainMacroCount; // leading Macros entries are main bodies (groups + ungrouped main singletons); hidden macros follow
+            public int[][] Macros; // collapsed systems first, then singleton main bodies and hidden perturbers
+            public double[] MacroMass; // kg (sum of M entries), same order as Macros
+            public double[] MacroCenterScratch; // 3 * Macros.Length, single-threaded post-pass
+        }
+
+        private static bool IsMainBodyDescendant(
+            System.Collections.Generic.IReadOnlyList<OrbitingBody> bodies, int index, int ancestorIndex)
+        {
+            OrbitingBody ancestor = bodies[ancestorIndex];
+            OrbitingBody b = bodies[index].Parent;
+            while (b != null)
+            {
+                if (ReferenceEquals(b, ancestor))
+                {
+                    return true;
+                }
+
+                b = b.Parent;
+            }
+
+            return false;
+        }
+
+        private static ForceModel BuildForceModel(
+            System.Collections.Generic.IReadOnlyList<OrbitingBody> bodies, double[] m, double g,
+            int mainCount, int totalCount, bool solar1Pn, bool useOblateness,
+            De441PerturberSet perturberSet)
+        {
+            var model = new ForceModel
+            {
+                MainCount = mainCount,
+                TotalCount = totalCount,
+                G = g,
+                M = m,
+                Solar1Pn = solar1Pn,
+                BodyZonalIndex = new int[totalCount],
+                MainIsSmallBody = new bool[mainCount],
+                PerturberIsN16 = new bool[totalCount]
+            };
+            for (int i = 0; i < totalCount; i++)
+            {
+                model.BodyZonalIndex[i] = -1;
+            }
+
+            for (int i = 0; i < mainCount; i++)
+            {
+                model.MainIsSmallBody[i] = bodies[i].De441SmallBodySolution;
+            }
+
+            if (perturberSet != null)
+            {
+                int count = Math.Min(perturberSet.Count, totalCount - mainCount);
+                for (int k = 0; k < count; k++)
+                {
+                    model.PerturberIsN16[mainCount + k] = perturberSet.IsSb441N16 != null
+                        && k < perturberSet.IsSb441N16.Length
+                        && perturberSet.IsSb441N16[k];
+                }
+            }
+
+            // Collapsed satellite systems: DE440/DE441 integrate planetary system barycentres
+            // as point masses (Earth's Moon is a DE body itself and stays explicit).
+            var groups = new List<int[]>();
+            var inGroup = new bool[mainCount];
+            for (int i = 0; i < mainCount; i++)
+            {
+                if (!bodies[i].De441CollapseSatelliteSystem)
+                {
+                    continue;
+                }
+
+                var members = new List<int>();
+                for (int j = 0; j < mainCount; j++)
+                {
+                    if (j == i || IsMainBodyDescendant(bodies, j, i))
+                    {
+                        members.Add(j);
+                    }
+                }
+
+                if (members.Count < 2)
+                {
+                    continue;
+                }
+
+                for (int k = 0; k < members.Count; k++)
+                {
+                    inGroup[members[k]] = true;
+                }
+
+                groups.Add(members.ToArray());
+            }
+
+            var macros = new List<int[]>(totalCount);
+            for (int i = 0; i < groups.Count; i++)
+            {
+                macros.Add(groups[i]);
+            }
+
+            for (int i = 0; i < mainCount; i++)
+            {
+                if (!inGroup[i])
+                {
+                    macros.Add(new[] { i });
+                }
+            }
+
+            for (int i = mainCount; i < totalCount; i++)
+            {
+                macros.Add(new[] { i });
+            }
+
+            model.GroupMacroCount = groups.Count;
+            int groupedMain = 0;
+            for (int i = 0; i < mainCount; i++)
+            {
+                if (inGroup[i])
+                {
+                    groupedMain++;
+                }
+            }
+
+            model.MainMacroCount = groups.Count + (mainCount - groupedMain);
+            model.Macros = macros.ToArray();
+            model.MacroMass = new double[model.Macros.Length];
+            model.MacroCenterScratch = new double[3 * model.Macros.Length];
+            for (int i = 0; i < model.Macros.Length; i++)
+            {
+                double sum = 0d;
+                int[] members = model.Macros[i];
+                for (int k = 0; k < members.Length; k++)
+                {
+                    sum += m[members[k]];
+                }
+
+                model.MacroMass[i] = sum;
+            }
+
+            if (!useOblateness)
+            {
+                model.Zonal = new ZonalSource[0];
+                return model;
+            }
+
+            var sources = new List<ZonalSource>();
+            for (int i = 0; i < mainCount; i++)
+            {
+                OrbitingBody b = bodies[i];
+                if (!b.HasZonalHarmonics)
+                {
+                    continue;
+                }
+
+                double mu = b.ResolveStandardGravitationalParameter();
+                double rref = b.ResolveOblatenessReferenceRadius();
+                if (!(mu > 0d) || !(rref > 0d))
+                {
+                    continue;
+                }
+
+                Vector3d axis = b.SpinAxis;
+                double cutoff = PhysicsSolver.J2CutoffRadii * rref;
+                var src = new ZonalSource
+                {
+                    Body = i,
+                    Mu = mu,
+                    J2 = b.J2,
+                    J4 = b.J4,
+                    J6 = b.J6,
+                    ReferenceRadius = rref,
+                    CutoffRadiusSquared = cutoff * cutoff,
+                    Sx = axis.X,
+                    Sy = axis.Y,
+                    Sz = axis.Z
+                };
+                model.BodyZonalIndex[i] = sources.Count;
+                sources.Add(src);
+            }
+
+            model.Zonal = sources.ToArray();
+            return model;
+        }
+
+        private static void ComputeRowExtended(int i, double[] p, double[] v, double[] a, ForceModel fm)
+        {
+            int nMain = fm.MainCount;
+            int nTot = fm.TotalCount;
+            double[] m = fm.M;
+            double g = fm.G;
+            int i3 = 3 * i;
+            double pxi = p[i3];
+            double pyi = p[i3 + 1];
+            double pzi = p[i3 + 2];
+            double ax = 0d;
+            double ay = 0d;
+            double az = 0d;
+
+            if (i < nMain)
+            {
+                // Main body: Newtonian attraction from every other main body and
+                // hidden perturbers. JCoupling: planetary bodies feel all hidden
+                // bodies; small-body solutions (SB441-N16) feel only the hidden
+                // SB441-N16 asteroids (the rest of the 16 are main bodies here).
+                bool mainSmall = fm.MainIsSmallBody[i];
+                for (int j = 0; j < i; j++)
+                {
+                    int j3 = 3 * j;
+                    double dx = p[j3] - pxi;
+                    double dy = p[j3 + 1] - pyi;
+                    double dz = p[j3 + 2] - pzi;
+                    double r2 = (dx * dx) + (dy * dy) + (dz * dz);
+                    double r = Math.Sqrt(r2);
+                    double f = (g / (r2 * r)) * m[j];
+                    ax += f * dx;
+                    ay += f * dy;
+                    az += f * dz;
+                }
+
+                for (int j = i + 1; j < nTot; j++)
+                {
+                    if (j >= nMain && mainSmall && !fm.PerturberIsN16[j])
+                    {
+                        continue;
+                    }
+
+                    int j3 = 3 * j;
+                    double dx = p[j3] - pxi;
+                    double dy = p[j3 + 1] - pyi;
+                    double dz = p[j3 + 2] - pzi;
+                    double r2 = (dx * dx) + (dy * dy) + (dz * dz);
+                    double r = Math.Sqrt(r2);
+                    double f = (g / (r2 * r)) * m[j];
+                    ax += f * dx;
+                    ay += f * dy;
+                    az += f * dz;
+                }
+
+                // Direct zonal field of every oblate main body P != i.
+                ZonalSource[] zonals = fm.Zonal;
+                for (int z = 0; z < zonals.Length; z++)
+                {
+                    ZonalSource src = zonals[z];
+                    if (src.Body == i)
+                    {
+                        continue;
+                    }
+
+                    int s3 = 3 * src.Body;
+                    PhysicsSolver.AddZonalAccelerations(
+                        pxi - p[s3], pyi - p[s3 + 1], pzi - p[s3 + 2],
+                        src.Sx, src.Sy, src.Sz,
+                        src.Mu, src.J2, src.J4, src.J6, src.ReferenceRadius,
+                        ref ax, ref ay, ref az);
+                }
+
+                // Reaction on oblate body i from all bodies j it attracts:
+                // a_i -= (m_j / m_i) · a_zonal(P=i on j). This keeps total
+                // momentum and the system barycentre invariant.
+                int ownZonal = fm.BodyZonalIndex[i];
+                if (ownZonal >= 0)
+                {
+                    ZonalSource src = zonals[ownZonal];
+                    double invMi = 1d / m[i];
+                    for (int j = 0; j < nTot; j++)
+                    {
+                        if (j == i)
+                        {
+                            continue;
+                        }
+
+                        int j3 = 3 * j;
+                        double dx = p[j3] - pxi;
+                        double dy = p[j3 + 1] - pyi;
+                        double dz = p[j3 + 2] - pzi;
+                        double r2 = (dx * dx) + (dy * dy) + (dz * dz);
+                        if (r2 < PhysicsSolver.NumericalFloorSqrDistance || r2 > src.CutoffRadiusSquared)
+                        {
+                            continue;
+                        }
+
+                        double rxj = 0d;
+                        double ryj = 0d;
+                        double rzj = 0d;
+                        PhysicsSolver.AddZonalAccelerations(
+                            dx, dy, dz, src.Sx, src.Sy, src.Sz,
+                            src.Mu, src.J2, src.J4, src.J6, src.ReferenceRadius,
+                            ref rxj, ref ryj, ref rzj);
+                        double ratio = m[j] * invMi;
+                        ax -= ratio * rxj;
+                        ay -= ratio * ryj;
+                        az -= ratio * rzj;
+                    }
+                }
+
+                if (fm.Solar1Pn && v != null && i > 0)
+                {
+                    double dx = pxi - p[0];
+                    double dy = pyi - p[1];
+                    double dz = pzi - p[2];
+                    double r2 = (dx * dx) + (dy * dy) + (dz * dz);
+                    double r = Math.Sqrt(r2);
+                    if (r2 > 0d)
+                    {
+                        double dvx = v[i3] - v[0];
+                        double dvy = v[i3 + 1] - v[1];
+                        double dvz = v[i3 + 2] - v[2];
+                        double rv = (dx * dvx) + (dy * dvy) + (dz * dvz);
+                        double v2 = (dvx * dvx) + (dvy * dvy) + (dvz * dvz);
+                        double muSun = g * m[0];
+                        double f = muSun / (SpeedOfLightSquared * r2 * r);
+                        double k = (4d * muSun / r) - v2;
+                        ax += f * ((k * dx) + (4d * rv * dvx));
+                        ay += f * ((k * dy) + (4d * rv * dvy));
+                        az += f * ((k * dz) + (4d * rv * dvz));
+                    }
+                }
+            }
+            else
+            {
+                // Hidden perturber: SB441-N16 asteroids feel all main bodies;
+                // the remaining DE441 layer (other asteroids, KBOs, ring) only
+                // couples to the planetary bodies (DE441 planet ephemeris does
+                // not feed them into Horizons SB441-N16 small-body solutions).
+                bool isN16 = fm.PerturberIsN16[i];
+                for (int j = 0; j < nMain; j++)
+                {
+                    if (!isN16 && fm.MainIsSmallBody[j])
+                    {
+                        continue;
+                    }
+
+                    int j3 = 3 * j;
+                    double dx = p[j3] - pxi;
+                    double dy = p[j3 + 1] - pyi;
+                    double dz = p[j3 + 2] - pzi;
+                    double r2 = (dx * dx) + (dy * dy) + (dz * dz);
+                    double r = Math.Sqrt(r2);
+                    double f = (g / (r2 * r)) * m[j];
+                    ax += f * dx;
+                    ay += f * dy;
+                    az += f * dz;
+                }
+
+                ZonalSource[] zonals = fm.Zonal;
+                for (int z = 0; z < zonals.Length; z++)
+                {
+                    ZonalSource src = zonals[z];
+                    int s3 = 3 * src.Body;
+                    PhysicsSolver.AddZonalAccelerations(
+                        pxi - p[s3], pyi - p[s3 + 1], pzi - p[s3 + 2],
+                        src.Sx, src.Sy, src.Sz,
+                        src.Mu, src.J2, src.J4, src.J6, src.ReferenceRadius,
+                        ref ax, ref ay, ref az);
+                }
+            }
+
+            a[i3] = ax;
+            a[i3 + 1] = ay;
+            a[i3 + 2] = az;
+        }
+
+        private static bool NewtonianPairAllowed(int i, int j, ForceModel fm)
+        {
+            if (i >= fm.MainCount && j >= fm.MainCount)
+            {
+                return false;
+            }
+
+            if (i < fm.MainCount && j < fm.MainCount)
+            {
+                return true;
+            }
+
+            int main = i < fm.MainCount ? i : j;
+            int other = i < fm.MainCount ? j : i;
+            return !fm.MainIsSmallBody[main] || fm.PerturberIsN16[other];
+        }
+
+        /// <summary>
+        /// DE440/DE441 integrate planetary system barycentres as point masses (the
+        /// giant-planet/Pluto satellites are not separate DE bodies). The game keeps
+        /// satellites separate so their orbits stay physical; this post-pass removes
+        /// the satellite-system quadrupole from the external Newtonian coupling of a
+        /// collapsed system while adding the same correction to every member (so all
+        /// internal and tidal relative accelerations are untouched). Reactions are
+        /// applied to the partner macro-body, keeping total momentum conserved.
+        /// </summary>
+        private static void AddSystemBarycentreCouplings(double[] p, double[] a, ForceModel fm)
+        {
+            int groupCount = fm.GroupMacroCount;
+            if (groupCount <= 0)
+            {
+                return;
+            }
+
+            int[][] macros = fm.Macros;
+            int mainMacroCount = fm.MainMacroCount;
+            double[] macroMass = fm.MacroMass;
+            double[] m = fm.M;
+            double g = fm.G;
+            double[] center = fm.MacroCenterScratch;
+            for (int mi = 0; mi < mainMacroCount; mi++)
+            {
+                int[] members = macros[mi];
+                double invMass = 1d / macroMass[mi];
+                double cx = 0d;
+                double cy = 0d;
+                double cz = 0d;
+                for (int k = 0; k < members.Length; k++)
+                {
+                    int idx = members[k];
+                    int i3 = 3 * idx;
+                    double w = m[idx] * invMass;
+                    cx += w * p[i3];
+                    cy += w * p[i3 + 1];
+                    cz += w * p[i3 + 2];
+                }
+
+                center[3 * mi] = cx;
+                center[3 * mi + 1] = cy;
+                center[3 * mi + 2] = cz;
+            }
+
+            for (int ga = 0; ga < groupCount; ga++)
+            {
+                int[] la = macros[ga];
+                double massA = macroMass[ga];
+                double invMassA = 1d / massA;
+                double rax = center[3 * ga];
+                double ray = center[3 * ga + 1];
+                double raz = center[3 * ga + 2];
+
+                // Main-body macros only: collapsed-system multipole corrections from the
+                // hidden layer are ~1e-24 m/s^2 (and their reactions ~1e-21 m/s^2), far
+                // below double-precision interest, so the O(N_hidden) pass is skipped.
+                for (int gb = ga + 1; gb < mainMacroCount; gb++)
+                {
+                    int[] lb = macros[gb];
+                    double massB = macroMass[gb];
+
+                    // True mass-weighted acceleration of A's barycentre due to B.
+                    double trueX = 0d;
+                    double trueY = 0d;
+                    double trueZ = 0d;
+                    double allowedMuB = 0d;
+                    for (int kb = 0; kb < lb.Length; kb++)
+                    {
+                        int j = lb[kb];
+                        if (NewtonianPairAllowed(la[0], j, fm))
+                        {
+                            allowedMuB += g * m[j];
+                        }
+                    }
+
+                    if (!(allowedMuB > 0d))
+                    {
+                        continue;
+                    }
+
+                    for (int ka = 0; ka < la.Length; ka++)
+                    {
+                        int i = la[ka];
+                        int i3 = 3 * i;
+                        double pxi = p[i3];
+                        double pyi = p[i3 + 1];
+                        double pzi = p[i3 + 2];
+                        double axi = 0d;
+                        double ayi = 0d;
+                        double azi = 0d;
+                        for (int kb = 0; kb < lb.Length; kb++)
+                        {
+                            int j = lb[kb];
+                            if (!NewtonianPairAllowed(i, j, fm))
+                            {
+                                continue;
+                            }
+
+                            int j3 = 3 * j;
+                            double dx = p[j3] - pxi;
+                            double dy = p[j3 + 1] - pyi;
+                            double dz = p[j3 + 2] - pzi;
+                            double r2 = (dx * dx) + (dy * dy) + (dz * dz);
+                            double r = Math.Sqrt(r2);
+                            double f = (g / (r2 * r)) * m[j];
+                            axi += f * dx;
+                            ayi += f * dy;
+                            azi += f * dz;
+                        }
+
+                        double wi = m[i];
+                        trueX += wi * axi;
+                        trueY += wi * ayi;
+                        trueZ += wi * azi;
+                    }
+
+                    double invMassB = 1d / massB;
+                    trueX *= invMassA;
+                    trueY *= invMassA;
+                    trueZ *= invMassA;
+
+                    double dxc = center[3 * gb] - rax;
+                    double dyc = center[3 * gb + 1] - ray;
+                    double dzc = center[3 * gb + 2] - raz;
+                    double dc2 = (dxc * dxc) + (dyc * dyc) + (dzc * dzc);
+                    double dc = Math.Sqrt(dc2);
+                    double pf = allowedMuB / (dc2 * dc);
+                    double cx = pf * dxc - trueX;
+                    double cy = pf * dyc - trueY;
+                    double cz = pf * dzc - trueZ;
+
+                    for (int ka = 0; ka < la.Length; ka++)
+                    {
+                        int i3 = 3 * la[ka];
+                        a[i3] += cx;
+                        a[i3 + 1] += cy;
+                        a[i3 + 2] += cz;
+                    }
+
+                    double ratio = -massA * invMassB;
+                    double rx = ratio * cx;
+                    double ry = ratio * cy;
+                    double rz = ratio * cz;
+                    for (int kb = 0; kb < lb.Length; kb++)
+                    {
+                        int j3 = 3 * lb[kb];
+                        a[j3] += rx;
+                        a[j3 + 1] += ry;
+                        a[j3 + 2] += rz;
+                    }
+                }
+            }
+        }
+
+        private static void AccelExtended(double[] p, double[] v, double[] a, ForceModel fm, ExtendedAccelPool pool)
+        {
+            if (pool != null)
+            {
+                pool.Compute(p, v, a, fm);
+            }
+            else
+            {
+                for (int i = 0; i < fm.TotalCount; i++)
+                {
+                    ComputeRowExtended(i, p, v, a, fm);
+                }
+            }
+
+            if (fm.GroupMacroCount > 0)
+            {
+                AddSystemBarycentreCouplings(p, a, fm);
+            }
+        }
+
+        /// <summary>
+        /// Persistent spin-worker pool for the extended force model (n >= 64). Rows are
+        /// assigned round-robin separately over main rows (expensive: all main+perturbers)
+        /// and perturber rows (cheap: main only), which keeps per-worker cost balanced.
+        /// Each row writes only its own 3 accelerations; the caller waits for all acks.
+        /// </summary>
+        private sealed class ExtendedAccelPool : IDisposable
+        {
+            private readonly int totalCount;
+            private readonly int count;
+            private readonly Thread[] threads;
+            private readonly int[][] rows;
+            private readonly int[] acks;
+            private const int AckStride = 16;
+            private double[] p;
+            private double[] v;
+            private double[] a;
+            private ForceModel model;
+            private int generation;
+            private volatile bool stopping;
+
+            public ExtendedAccelPool(int totalBodies, ForceModel forceModel)
+            {
+                totalCount = totalBodies;
+                model = forceModel;
+                int logical = Environment.ProcessorCount;
+                int overrideWorkers = 0;
+                string env = Environment.GetEnvironmentVariable("GRAVITY_STAND_ACCEL_WORKERS");
+                if (!string.IsNullOrEmpty(env))
+                {
+                    int.TryParse(env, out overrideWorkers);
+                }
+
+                // Hyper-threaded logical CPUs beyond ~16 slow down the spin barrier
+                // more than the extra workers help for a 100+378-body force call
+                // (measured: 16 logical workers 1.64 s vs 32 logical 2.18 s per 0.05 y).
+                int maxWorkers = logical > 16 ? 16 : logical;
+                count = overrideWorkers > 0 ? Math.Min(overrideWorkers, logical) : Math.Min(maxWorkers, totalCount);
+                if (count < 1)
+                {
+                    count = 1;
+                }
+
+                if (count > totalCount)
+                {
+                    count = totalCount;
+                }
+
+                var lists = new List<int>[count];
+                for (int w = 0; w < count; w++)
+                {
+                    lists[w] = new List<int>();
+                }
+
+                int mainCount = forceModel.MainCount;
+                for (int i = 0; i < mainCount; i++)
+                {
+                    lists[i % count].Add(i);
+                }
+
+                for (int i = mainCount; i < totalCount; i++)
+                {
+                    lists[i % count].Add(i);
+                }
+
+                rows = new int[count][];
+                for (int w = 0; w < count; w++)
+                {
+                    rows[w] = lists[w].ToArray();
+                }
+
+                acks = new int[count * AckStride];
+                threads = new Thread[Math.Max(0, count - 1)];
+                for (int w = 1; w < count; w++)
+                {
+                    int worker = w;
+                    var thread = new Thread(() => WorkerLoop(worker))
+                    {
+                        IsBackground = true,
+                        Name = "EphemerisAccelExt-" + w
+                    };
+                    threads[w - 1] = thread;
+                    thread.Start();
+                }
+            }
+
+            public void Compute(double[] positions, double[] velocities, double[] accelerations, ForceModel forceModel)
+            {
+                p = positions;
+                v = velocities;
+                a = accelerations;
+                model = forceModel;
+                int next = Volatile.Read(ref generation) + 1;
+                Volatile.Write(ref generation, next);
+
+                RunRows(0);
+
+                for (int w = 1; w < count; w++)
+                {
+                    int spin = 0;
+                    int slot = w * AckStride;
+                    while (Volatile.Read(ref acks[slot]) != next)
+                    {
+                        if (spin < 64)
+                        {
+                            Thread.SpinWait(8);
+                            spin++;
+                        }
+                        else
+                        {
+                            Thread.Yield();
+                            spin = 0;
+                        }
+                    }
+                }
+            }
+
+            private void WorkerLoop(int w)
+            {
+                int seen = 0;
+                int slot = w * AckStride;
+                while (true)
+                {
+                    int gen;
+                    while ((gen = Volatile.Read(ref generation)) == seen)
+                    {
+                        if (stopping)
+                        {
+                            return;
+                        }
+
+                        Thread.SpinWait(32);
+                    }
+
+                    if (stopping)
+                    {
+                        return;
+                    }
+
+                    seen = gen;
+                    RunRows(w);
+                    Volatile.Write(ref acks[slot], gen);
+                }
+            }
+
+            private void RunRows(int w)
+            {
+                int[] myRows = rows[w];
+                double[] pos = p;
+                double[] vel = v;
+                double[] acc = a;
+                ForceModel fm = model;
+                for (int k = 0; k < myRows.Length; k++)
+                {
+                    ComputeRowExtended(myRows[k], pos, vel, acc, fm);
+                }
+            }
+
+            public void Dispose()
+            {
+                stopping = true;
+                Volatile.Write(ref generation, Volatile.Read(ref generation) + 1);
+                for (int i = 0; i < threads.Length; i++)
+                {
+                    if (threads[i] != null)
+                    {
+                        threads[i].Join(2000);
+                    }
+                }
+            }
         }
 
         /// <summary>

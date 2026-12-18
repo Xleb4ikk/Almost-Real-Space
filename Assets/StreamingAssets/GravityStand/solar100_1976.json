@@ -1,5 +1,5 @@
 {
- "schema": 1,
+ "schema": 2,
  "title": "Solar System — 100 largest bodies (Gravity Stand)",
  "epochUtc": "1976-08-20T00:00:00Z",
  "epochTdbJd": 2443010.5005460978,
@@ -11,7 +11,8 @@
   "List = top 100 by mean radius; five TNO satellites without pre-2000 Horizons ephemerides were replaced by the next largest bodies: Interamnia, 2007 OC10, 52 Europa, 1999 CD158, 2023 KQ14.",
   "Positions/velocities are centre-of-mass states in the ecliptic J2000 frame, barycentric.",
   "Planet centres are reconstructed from DE441 system barycentres minus the mass-weighted relative moon offsets (Horizons planet-centre merged solutions for Uranus drift by hundreds of km from DE441); total system GMs match DE441.",
-  "GMs: exact DE441/satellite values where published; Wikipedia mass or nominal density estimates for minor TNOs (dynamically negligible)."
+  "GMs: exact DE441/satellite values where published; Wikipedia mass or nominal density estimates for minor TNOs (dynamically negligible).",
+  "Schema 2 adds J2/J4/J6, reference equatorial radius, spin pole in ecliptic J2000 and provenance for the oblate bodies (Sun, Earth, Moon, Mars, Jupiter, Saturn, Uranus, Neptune); point-mass fallback is zero."
  ],
  "checkEpochs": [
   {
@@ -245,7 +246,18 @@
      ]
     }
    ],
-   "parentIndex": -1
+   "parentIndex": -1,
+   "j2": 2e-07,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 695700000.0,
+   "polarAxisEcliptic": [
+    0.12235349347232782,
+    -0.031038043381928393,
+    0.9920011403713902
+   ],
+   "oblatenessSource": "NASA/JPL DE421 (Folkner et al. 2008) solar J2=2.0e-7; radius IAU 2015 nominal / NAIF pck00011; retrieved 2026-12-18",
+   "poleSource": "NASA/JPL NAIF pck00011.tpc (IAU WGCCRE 2015; Earth/Moon from IAU 2009), RA=286.130000 Dec=63.870000 deg, rotated from ICRF equator to ecliptic J2000 with obliquity 84381.412 arcsec; retrieved 2026-12-18"
   },
   {
    "rank": 2,
@@ -428,7 +440,18 @@
    ],
    "systemGmKm3S2": 126712761.6438,
    "systemBarycenterId": "5",
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0146965735,
+   "j4": -0.0005866085,
+   "j6": 3.42007e-05,
+   "j2ReferenceRadiusMeters": 71492000.0,
+   "polarAxisEcliptic": [
+    -0.014602136035502304,
+    -0.0358132704983406,
+    0.9992518137483731
+   ],
+   "oblatenessSource": "Helled & Howard (2024) arXiv:2407.05853 Table 1 (NASA/JPL planetary data compilation; Juno/Cassini values), retrieved 2026-12-18",
+   "poleSource": "NASA/JPL NAIF pck00011.tpc (IAU WGCCRE 2015; Earth/Moon from IAU 2009), RA=268.056595 Dec=64.495303 deg, rotated from ICRF equator to ecliptic J2000 with obliquity 84381.412 arcsec; retrieved 2026-12-18"
   },
   {
    "rank": 3,
@@ -611,7 +634,18 @@
    ],
    "systemGmKm3S2": 37940583.244356,
    "systemBarycenterId": "6",
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.016290573,
+   "j4": -0.000935314,
+   "j6": 8.634e-05,
+   "j2ReferenceRadiusMeters": 60330000.0,
+   "polarAxisEcliptic": [
+    0.08547883186107172,
+    0.46244152356205914,
+    0.8825198052107772
+   ],
+   "oblatenessSource": "Helled & Howard (2024) arXiv:2407.05853 Table 1 (Cassini Grand Finale; reference radius 60,330 km), retrieved 2026-12-18",
+   "poleSource": "NASA/JPL NAIF pck00011.tpc (IAU WGCCRE 2015; Earth/Moon from IAU 2009), RA=40.589000 Dec=83.537000 deg, rotated from ICRF equator to ecliptic J2000 with obliquity 84381.412 arcsec; retrieved 2026-12-18"
   },
   {
    "rank": 4,
@@ -794,7 +828,18 @@
    ],
    "systemGmKm3S2": 5794551.8803,
    "systemBarycenterId": "7",
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.00334129,
+   "j4": -3.044e-05,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 26200000.0,
+   "polarAxisEcliptic": [
+    -0.21199958153779858,
+    -0.9679890253307397,
+    0.13436303162344548
+   ],
+   "oblatenessSource": "Helled, Anderson & Schubert (2010) arXiv:1006.3840 Table 1 (JPL gravity fields database, Rref=26,200 km); J6 undetected set 0; retrieved 2026-12-18",
+   "poleSource": "NASA/JPL NAIF pck00011.tpc (IAU WGCCRE 2015; Earth/Moon from IAU 2009), RA=257.311000 Dec=-15.175000 deg, rotated from ICRF equator to ecliptic J2000 with obliquity 84381.412 arcsec; retrieved 2026-12-18"
   },
   {
    "rank": 5,
@@ -977,7 +1022,18 @@
    ],
    "systemGmKm3S2": 6836528.465,
    "systemBarycenterId": "8",
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.00340843,
+   "j4": -3.34e-05,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 25225000.0,
+   "polarAxisEcliptic": [
+    0.355883256858649,
+    -0.3068104587064541,
+    0.8827312444430729
+   ],
+   "oblatenessSource": "Helled, Anderson & Schubert (2010) arXiv:1006.3840 Table 1 (JPL gravity fields database, Rref=25,225 km); J6 undetected set 0; retrieved 2026-12-18",
+   "poleSource": "NASA/JPL NAIF pck00011.tpc (IAU WGCCRE 2015; Earth/Moon from IAU 2009), RA=299.360000 Dec=43.460000 deg, rotated from ICRF equator to ecliptic J2000 with obliquity 84381.412 arcsec; retrieved 2026-12-18"
   },
   {
    "rank": 6,
@@ -1160,7 +1216,18 @@
    ],
    "systemGmKm3S2": 403503.235502,
    "systemBarycenterId": "3",
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0010826263354394277,
+   "j4": -1.6199743057822201e-06,
+   "j6": 5.406167899402316e-07,
+   "j2ReferenceRadiusMeters": 6378136.3,
+   "polarAxisEcliptic": [
+    6.123233995736767e-17,
+    0.3977769958010796,
+    0.9174821314943785
+   ],
+   "oblatenessSource": "NASA/JPL D-32296 Appendix C.2 (GGM02C, normalized Jn converted to unnormalized Jn by sqrt(2n+1)); retrieved 2026-12-18",
+   "poleSource": "NASA/JPL NAIF pck00011.tpc (IAU WGCCRE 2015; Earth/Moon from IAU 2009), RA=0.000000 Dec=90.000000 deg, rotated from ICRF equator to ecliptic J2000 with obliquity 84381.412 arcsec; retrieved 2026-12-18"
   },
   {
    "rank": 7,
@@ -1341,7 +1408,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 8,
@@ -1524,7 +1602,18 @@
    ],
    "systemGmKm3S2": 42828.375662,
    "systemBarycenterId": "4",
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.001956608633534895,
+   "j4": -1.53876451692e-05,
+   "j6": -4.854808220916071e-06,
+   "j2ReferenceRadiusMeters": 3396000.0,
+   "polarAxisEcliptic": [
+    0.4272593821687755,
+    -0.0385560105504238,
+    0.9033066225812761
+   ],
+   "oblatenessSource": "NASA/JPL PDS MRO120F SHADR (Konopliv et al. 2020), pds-geosciences.wustl.edu/mro/mro-m-rss-5-sdp-v1/mrors_1xxx/data/shadr/jgmro_120f_sha.tab, retrieved 2026-12-18 (normalized C20/C40/C60 converted)",
+   "poleSource": "NASA/JPL NAIF pck00011.tpc (IAU WGCCRE 2015; Earth/Moon from IAU 2009), RA=317.269202 Dec=54.432516 deg, rotated from ICRF equator to ecliptic J2000 with obliquity 84381.412 arcsec; retrieved 2026-12-18"
   },
   {
    "rank": 9,
@@ -1705,7 +1794,18 @@
      ]
     }
    ],
-   "parentIndex": 1
+   "parentIndex": 1,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 10,
@@ -1886,7 +1986,18 @@
      ]
     }
    ],
-   "parentIndex": 2
+   "parentIndex": 2,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 11,
@@ -2067,7 +2178,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 12,
@@ -2248,7 +2370,18 @@
      ]
     }
    ],
-   "parentIndex": 1
+   "parentIndex": 1,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 13,
@@ -2429,7 +2562,18 @@
      ]
     }
    ],
-   "parentIndex": 1
+   "parentIndex": 1,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 14,
@@ -2610,7 +2754,18 @@
      ]
     }
    ],
-   "parentIndex": 5
+   "parentIndex": 5,
+   "j2": 0.00020326102753311434,
+   "j4": -9.64228635084e-06,
+   "j6": -1.3574145711033257e-05,
+   "j2ReferenceRadiusMeters": 1738000.0,
+   "polarAxisEcliptic": [
+    -3.543751262843568e-05,
+    -0.0003755740066195279,
+    0.9999999288441715
+   ],
+   "oblatenessSource": "NASA/JPL D-32296 Appendix C.1 (LP150Q, normalized Jn converted to unnormalized Jn by sqrt(2n+1)); retrieved 2026-12-18",
+   "poleSource": "NASA/JPL NAIF pck00011.tpc (IAU WGCCRE 2015; Earth/Moon from IAU 2009), RA=269.994900 Dec=66.539200 deg, rotated from ICRF equator to ecliptic J2000 with obliquity 84381.412 arcsec; retrieved 2026-12-18"
   },
   {
    "rank": 15,
@@ -2791,7 +2946,18 @@
      ]
     }
    ],
-   "parentIndex": 1
+   "parentIndex": 1,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 16,
@@ -2972,7 +3138,18 @@
      ]
     }
    ],
-   "parentIndex": 4
+   "parentIndex": 4,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 17,
@@ -3155,7 +3332,18 @@
    ],
    "systemGmKm3S2": 975.426,
    "systemBarycenterId": "9",
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 18,
@@ -3336,7 +3524,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 19,
@@ -3517,7 +3716,18 @@
      ]
     }
    ],
-   "parentIndex": 3
+   "parentIndex": 3,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 20,
@@ -3698,7 +3908,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 21,
@@ -3879,7 +4100,18 @@
      ]
     }
    ],
-   "parentIndex": 2
+   "parentIndex": 2,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 22,
@@ -4060,7 +4292,18 @@
      ]
     }
    ],
-   "parentIndex": 3
+   "parentIndex": 3,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 23,
@@ -4241,7 +4484,18 @@
      ]
     }
    ],
-   "parentIndex": 2
+   "parentIndex": 2,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 24,
@@ -4422,7 +4676,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 25,
@@ -4603,7 +4868,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 26,
@@ -4784,7 +5060,18 @@
      ]
     }
    ],
-   "parentIndex": 16
+   "parentIndex": 16,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 27,
@@ -4965,7 +5252,18 @@
      ]
     }
    ],
-   "parentIndex": 3
+   "parentIndex": 3,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 28,
@@ -5146,7 +5444,18 @@
      ]
     }
    ],
-   "parentIndex": 3
+   "parentIndex": 3,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 29,
@@ -5327,7 +5636,18 @@
      ]
     }
    ],
-   "parentIndex": 2
+   "parentIndex": 2,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 30,
@@ -5508,7 +5828,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 31,
@@ -5689,7 +6020,18 @@
      ]
     }
    ],
-   "parentIndex": 2
+   "parentIndex": 2,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 32,
@@ -5870,7 +6212,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 33,
@@ -6051,7 +6404,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 34,
@@ -6232,7 +6596,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 35,
@@ -6413,7 +6788,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 36,
@@ -6594,7 +6980,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 37,
@@ -6775,7 +7172,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 38,
@@ -6956,7 +7364,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 39,
@@ -7137,7 +7556,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 40,
@@ -7318,7 +7748,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 41,
@@ -7499,7 +7940,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 42,
@@ -7680,7 +8132,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 43,
@@ -7861,7 +8324,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 44,
@@ -8042,7 +8516,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 45,
@@ -8223,7 +8708,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 46,
@@ -8404,7 +8900,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 47,
@@ -8585,7 +9092,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 48,
@@ -8766,7 +9284,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 49,
@@ -8947,7 +9476,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 50,
@@ -9128,7 +9668,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 51,
@@ -9309,7 +9860,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 52,
@@ -9490,7 +10052,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 53,
@@ -9671,7 +10244,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 54,
@@ -9852,7 +10436,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 55,
@@ -10033,7 +10628,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 56,
@@ -10214,7 +10820,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 57,
@@ -10395,7 +11012,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 58,
@@ -10576,7 +11204,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 59,
@@ -10757,7 +11396,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 60,
@@ -10938,7 +11588,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 61,
@@ -11119,7 +11780,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 62,
@@ -11300,7 +11972,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 63,
@@ -11481,7 +12164,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 64,
@@ -11662,7 +12356,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 65,
@@ -11843,7 +12548,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 66,
@@ -12024,7 +12740,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 67,
@@ -12205,7 +12932,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 68,
@@ -12386,7 +13124,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 69,
@@ -12567,7 +13316,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 70,
@@ -12748,7 +13508,18 @@
      ]
     }
    ],
-   "parentIndex": 2
+   "parentIndex": 2,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 71,
@@ -12929,7 +13700,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 72,
@@ -13110,7 +13892,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 73,
@@ -13291,7 +14084,18 @@
      ]
     }
    ],
-   "parentIndex": 3
+   "parentIndex": 3,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 74,
@@ -13472,7 +14276,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 75,
@@ -13653,7 +14468,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 76,
@@ -13834,7 +14660,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 77,
@@ -14015,7 +14852,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 78,
@@ -14196,7 +15044,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 79,
@@ -14377,7 +15236,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 80,
@@ -14558,7 +15428,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 81,
@@ -14739,7 +15620,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 82,
@@ -14920,7 +15812,18 @@
      ]
     }
    ],
-   "parentIndex": 4
+   "parentIndex": 4,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 83,
@@ -15101,7 +16004,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 84,
@@ -15282,7 +16196,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 85,
@@ -15463,7 +16388,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 86,
@@ -15644,7 +16580,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 87,
@@ -15825,7 +16772,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 88,
@@ -16006,7 +16964,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 89,
@@ -16187,7 +17156,18 @@
      ]
     }
    ],
-   "parentIndex": 2
+   "parentIndex": 2,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 90,
@@ -16368,7 +17348,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 91,
@@ -16549,7 +17540,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 92,
@@ -16730,7 +17732,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 93,
@@ -16911,7 +17924,18 @@
      ]
     }
    ],
-   "parentIndex": 4
+   "parentIndex": 4,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 94,
@@ -17092,7 +18116,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 95,
@@ -17273,7 +18308,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 96,
@@ -17454,7 +18500,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 97,
@@ -17635,7 +18692,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 98,
@@ -17816,7 +18884,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 99,
@@ -17997,7 +19076,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   },
   {
    "rank": 100,
@@ -18178,7 +19268,18 @@
      ]
     }
    ],
-   "parentIndex": 0
+   "parentIndex": 0,
+   "j2": 0.0,
+   "j4": 0.0,
+   "j6": 0.0,
+   "j2ReferenceRadiusMeters": 0.0,
+   "polarAxisEcliptic": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "oblatenessSource": "point mass (no zonal harmonics in this model)",
+   "poleSource": "default ecliptic north pole (no oblate pole required)"
   }
  ]
 }

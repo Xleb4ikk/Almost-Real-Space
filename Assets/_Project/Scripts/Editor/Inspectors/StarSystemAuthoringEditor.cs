@@ -95,21 +95,22 @@ namespace Galilego.Universe.EditorTools
             StarSystem sys;
             try
             {
-                sys = blueprint.Build();
+                sys = blueprint.Build(auth.ValidationMode);
+                auth.AttachDe441Perturbers(sys);
             }
             catch (InvalidOperationException ex)
             {
                 EditorUtility.DisplayDialog("Система нестабильна/некорректна", ex.Message, "OK");
                 return;
             }
-
-            var config = new BakeConfig
+            catch (System.IO.FileNotFoundException ex)
             {
-                Degree = auth.Degree,
-                MaxStepSeconds = auth.MaxStepSeconds,
-                QuantBudgetMeters = auth.QuantBudgetMeters,
-                Integrator = auth.Integrator
-            };
+                EditorUtility.DisplayDialog("Нет файла возмущающих тел DE441", ex.Message, "OK");
+                return;
+            }
+
+            BakeConfig config = auth.CreateBakeConfig();
+            Func<OrbitingBody, double> segmentLengthFor = auth.ResolveSegmentLengthFor(config);
 
             string folder = auth.OutputFolder ?? "Assets/StreamingAssets/Ephemerides";
             string absolute = ResolveProjectPath(folder);
@@ -129,7 +130,7 @@ namespace Galilego.Universe.EditorTools
                 {
                     var files = EphemerisBaker.BakeToFiles(
                         sys, absolute, spanYears, config,
-                        null,
+                        segmentLengthFor,
                         f => Volatile.Write(ref progress, f),
                         () => cancelRequested,
                         compress);

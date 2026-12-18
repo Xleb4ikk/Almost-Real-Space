@@ -120,7 +120,7 @@ namespace Galilego.Universe
                 // would leak a few kilobytes. Rebuilds are rare, so waiting until end
                 // of frame is safer than keeping a second system: it is unused anyway.
                 DisposeTerrainModifiers(cached);
-                cached = blueprint.Build();
+                cached = roots[0].BuildSystem();
                 cachedSignature = signature;
             }
             catch (Exception e)

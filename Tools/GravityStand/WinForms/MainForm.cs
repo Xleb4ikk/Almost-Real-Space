@@ -70,6 +70,7 @@ namespace GravityStand.Win
         private SolarSystemDataset dataset;
         private GravityStandClock clock;
         private GravityStandEphemerisService.LoadedEphemeris loaded;
+        private GravityStandBakeInfo loadedInfo;
         private GravityStandVerificationSummary verification;
         private StarSystem system;
         private int selectedIndex;
@@ -676,12 +677,28 @@ namespace GravityStand.Win
             string dirCopy = directory;
             double endCopy = endSeconds;
             AddLog("Старт выпечки эфемерид до " + clock.FormatUtc(endCopy) + " UTC → " + dirCopy);
-            AddLog("Параметры: " + new GravityStandBakeSettings().Describe());
+            var settings = new GravityStandBakeSettings();
+            AddLog("Параметры: " + settings.Describe());
+            if (settings.useDe441Perturbers)
+            {
+                try
+                {
+                    De441PerturberSet ps = De441PerturberSet.Load(DataPaths.PerturberPath);
+                    AddLog(string.Format(CultureInfo.InvariantCulture,
+                        "Скрытый слой DE441: {0} малых тел, суммарная GM = {1:E6} м³/с² (в список 100 тел не входит).",
+                        ps.Count, ps.TotalGmM3S2));
+                }
+                catch (Exception ex)
+                {
+                    AddLog("ОШИБКА загрузки слоя DE441: " + ex.Message);
+                }
+            }
+
+            string perturberPath = DataPaths.PerturberPath;
             workerThread = new Thread(() =>
             {
                 try
                 {
-                    var settings = new GravityStandBakeSettings();
                     GravityStandBakeInfo info = GravityStandEphemerisService.Bake(
                         dataset, endCopy, dirCopy, settings,
                         (progress, message) =>
@@ -692,7 +709,8 @@ namespace GravityStand.Win
                                 workerMessage = message;
                             }
                         },
-                        () => cancelRequested);
+                        () => cancelRequested,
+                        perturberPath);
                     lock (jobLock)
                     {
                         workerInfo = info;
@@ -939,6 +957,7 @@ namespace GravityStand.Win
         {
             DisposeSystem();
             loaded = loadedResult;
+            loadedInfo = info;
             system = loadedResult.System;
             verification = verifyResult;
             spanSeconds = info.spanSeconds > 0d ? info.spanSeconds : loadedResult.SpanSeconds;
@@ -953,7 +972,8 @@ namespace GravityStand.Win
                 + (info.bakeSeconds > 0d ? " · выпечка " + info.bakeSeconds.ToString("F1", CultureInfo.InvariantCulture) + " с" : "");
             statusMain.Text = "загружено: " + info.endUtc + " · " + loadedResult.BodyCount + " тел · "
                 + (loadedResult.InMemory ? "коэффициенты в RAM" : "файлы");
-            statusRight.Text = "DOP853 · шаг 900 с · 1PN Солнце · BE2";
+            statusRight.Text = "DOP853 · шаг 900 с · 1PN Солнце · J2/J4/J6 · DE441" +
+                (info.perturberCount > 0 ? "(" + info.perturberCount + ")" : "") + " · BE2";
             Text = "Gravity Stand — Солнечная система · 100 тел · " + dataset.epochUtc + " → " + info.endUtc;
 
             map.SetSystem(dataset, loadedResult.Build, system, spanSeconds);
@@ -966,6 +986,10 @@ namespace GravityStand.Win
             AddLog("Эфемериды активны: " + loadedResult.BodyCount + " тел, " + loadedResult.SegmentCount + " сегментов, "
                 + (loadedResult.Bytes / 1048576d).ToString("F2", CultureInfo.InvariantCulture) + " МБ; интервал "
                 + dataset.epochUtc + " → " + info.endUtc + " (" + info.spanYears.ToString("F3", CultureInfo.InvariantCulture) + " лет).");
+            if (!string.IsNullOrEmpty(info.settingsDescription))
+            {
+                AddLog("Модель: " + info.settingsDescription);
+            }
             if (verifyResult != null)
             {
                 AddLog("Старт t=0: макс Δ = " + verifyResult.initialMaxBodyMeters.ToString("F2", CultureInfo.InvariantCulture)
@@ -1063,6 +1087,17 @@ namespace GravityStand.Win
                         .Append(" лет): Земля ").Append(Cell(near.BaryPosKm[0])).Append(" · Юп ").Append(Cell(near.BaryPosKm[1]))
                         .Append(" · Сат ").Append(Cell(near.BaryPosKm[2])).Append(" · Ур ").Append(Cell(near.BaryPosKm[3]))
                         .Append(" · Неп ").Append(Cell(near.BaryPosKm[4])).Append(" км");
+                }
+
+                if (loadedInfo != null)
+                {
+                    sb.Append("\nМодель: J2/J4/J6=").Append(loadedInfo.useBodyOblateness ? "вкл" : "выкл")
+                        .Append(" · DE441=").Append(loadedInfo.useDe441Perturbers ? "вкл" : "выкл");
+                    if (loadedInfo.perturberCount > 0)
+                    {
+                        sb.Append(" (").Append(loadedInfo.perturberCount).Append(" тел, ΣGM ")
+                            .Append(loadedInfo.perturberTotalGmM3S2.ToString("E2", CultureInfo.InvariantCulture)).Append(" м³/с²)");
+                    }
                 }
 
                 return sb.ToString();
@@ -1450,6 +1485,18 @@ namespace GravityStand.Win
                 sb.AppendLine("GM: " + rec.gmKm3S2.ToString("G8", CultureInfo.InvariantCulture) + " км³/с²");
                 sb.AppendLine("Масса: " + (rec.gmM3S2 / 6.67430e-11).ToString("E6", CultureInfo.InvariantCulture) + " кг");
                 sb.AppendLine("GM источник: " + rec.gmSource);
+                sb.AppendLine("J2 / J4 / J6: " + rec.j2.ToString("G8", CultureInfo.InvariantCulture) + " / "
+                    + rec.j4.ToString("G8", CultureInfo.InvariantCulture) + " / "
+                    + rec.j6.ToString("G8", CultureInfo.InvariantCulture));
+                sb.AppendLine("R_ref (J2/J4/J6): " + rec.j2ReferenceRadiusMeters.ToString("N0", CultureInfo.InvariantCulture) + " м");
+                if (rec.polarAxisEcliptic != null && rec.polarAxisEcliptic.Length == 3)
+                {
+                    sb.AppendLine("Полюс (эклиптика J2000): [" + rec.polarAxisEcliptic[0].ToString("F9", CultureInfo.InvariantCulture) + ", "
+                        + rec.polarAxisEcliptic[1].ToString("F9", CultureInfo.InvariantCulture) + ", "
+                        + rec.polarAxisEcliptic[2].ToString("F9", CultureInfo.InvariantCulture) + "]");
+                }
+                if (!string.IsNullOrEmpty(rec.oblatenessSource)) sb.AppendLine("J2 источник: " + rec.oblatenessSource);
+                if (!string.IsNullOrEmpty(rec.poleSource)) sb.AppendLine("Полюс источник: " + rec.poleSource);
                 sb.AppendLine("Горизонты ID: " + rec.horizonsId + (string.IsNullOrEmpty(rec.wikiType) ? "" : " · " + rec.wikiType));
                 sb.AppendLine();
                 if (rec.parentIndex >= 0)

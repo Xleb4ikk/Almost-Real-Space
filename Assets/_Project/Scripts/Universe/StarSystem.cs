@@ -30,6 +30,14 @@ namespace Galilego.Universe
         public OrbitingBody Root => root;
         public IReadOnlyList<OrbitingBody> AllBodies => allBodies;
 
+        /// <summary>
+        /// Optional hidden DE441 small-body perturbation layer used by the ephemeris baker
+        /// when BakeConfig.UseDe441Perturbers is enabled. It is NOT part of AllBodies, the
+        /// display lists, or the ship runtime gravity field: it only enters the bake force
+        /// model and is baked through its effect on the main bodies. Null in old scenes.
+        /// </summary>
+        public De441PerturberSet De441Perturbers;
+
         private readonly Dictionary<OrbitingBody, int> bodyIndex = new Dictionary<OrbitingBody, int>();
 
         private Vector3d[] cachedPositions;
@@ -451,6 +459,12 @@ namespace Galilego.Universe
 
         private readonly HashSet<OrbitingBody> visitSet = new HashSet<OrbitingBody>();
 
+        /// <summary>Attaches (or clears with null) the hidden DE441 perturber layer for baking.</summary>
+        public void AttachDe441Perturbers(De441PerturberSet set)
+        {
+            De441Perturbers = set;
+        }
+
         /// <summary>
         /// Gravitational acceleration at shipPosition at time t from ALL bodies of the
         /// system at once. This is the function passed to OrbitIntegrator.StepForward
@@ -487,16 +501,25 @@ namespace Galilego.Universe
             return totalAcceleration - rootAcceleration;
         }
 
-        /// <summary>J2 (oblateness) term of one body; zero for point masses (J2 == 0) and beyond the cutoff radius.</summary>
+        /// <summary>
+        /// Zonal harmonics (J2/J4/J6) term of one body on the ship; zero for point masses
+        /// and beyond the cutoff radius. J2-only bodies keep the exact old CalculateJ2Acceleration path.
+        /// </summary>
         private static Vector3d BodyJ2Acceleration(OrbitingBody body, Vector3d shipPosition, Vector3d bodyPosition, double bodyMu)
         {
-            if (body.J2 == 0d)
+            if (!body.HasZonalHarmonics)
             {
                 return Vector3d.Zero;
             }
 
-            double referenceRadius = body.J2ReferenceRadius > 0d ? body.J2ReferenceRadius : body.Radius;
-            return PhysicsSolver.CalculateJ2Acceleration(shipPosition - bodyPosition, body.SpinAxis, bodyMu, body.J2, referenceRadius);
+            double referenceRadius = body.ResolveOblatenessReferenceRadius();
+            if (body.J4 == 0d && body.J6 == 0d)
+            {
+                return PhysicsSolver.CalculateJ2Acceleration(shipPosition - bodyPosition, body.SpinAxis, bodyMu, body.J2, referenceRadius);
+            }
+
+            return PhysicsSolver.CalculateZonalAccelerations(
+                shipPosition - bodyPosition, body.SpinAxis, bodyMu, body.J2, body.J4, body.J6, referenceRadius);
         }
 
         /// <summary>
@@ -635,15 +658,23 @@ namespace Galilego.Universe
                     dc + relativePosition, Vector3d.Zero, bodyMu);
                 total -= PhysicsSolver.CalculateAccelerationFromStandardGravitationalParameter(
                     dc, Vector3d.Zero, bodyMu);
-                if (body.J2 != 0d)
+                if (body.HasZonalHarmonics)
                 {
-                    double referenceRadius = body.J2ReferenceRadius > 0d
-                        ? body.J2ReferenceRadius
-                        : body.Radius;
-                    total += PhysicsSolver.CalculateJ2Acceleration(
-                        dc + relativePosition, body.SpinAxis, bodyMu, body.J2, referenceRadius);
-                    total -= PhysicsSolver.CalculateJ2Acceleration(
-                        dc, body.SpinAxis, bodyMu, body.J2, referenceRadius);
+                    double referenceRadius = body.ResolveOblatenessReferenceRadius();
+                    if (body.J4 == 0d && body.J6 == 0d)
+                    {
+                        total += PhysicsSolver.CalculateJ2Acceleration(
+                            dc + relativePosition, body.SpinAxis, bodyMu, body.J2, referenceRadius);
+                        total -= PhysicsSolver.CalculateJ2Acceleration(
+                            dc, body.SpinAxis, bodyMu, body.J2, referenceRadius);
+                    }
+                    else
+                    {
+                        total += PhysicsSolver.CalculateZonalAccelerations(
+                            dc + relativePosition, body.SpinAxis, bodyMu, body.J2, body.J4, body.J6, referenceRadius);
+                        total -= PhysicsSolver.CalculateZonalAccelerations(
+                            dc, body.SpinAxis, bodyMu, body.J2, body.J4, body.J6, referenceRadius);
+                    }
                 }
             }
 

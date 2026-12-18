@@ -6,12 +6,16 @@
  "bodyCount": 99,
  "segmentCount": 92867,
  "bytes": 28981929,
- "bakeSeconds": 56.52,
- "createdAtUtc": "2026-12-17T21:35:00Z",
- "settingsDescription": "DOP853 fixed, шаг≤900 с, фаза/шаг 0.08, degree 12, равномерный шаг + Hermite-выборка узлов, BE2 (float64), 1PN=Солнце, банк=1.0 м",
+ "bakeSeconds": 360.404451,
+ "createdAtUtc": "2026-12-18T10:26:26Z",
+ "settingsDescription": "DOP853 fixed, шаг≤900 с, фаза/шаг 0.08, degree 12, равномерный шаг + Hermite-выборка узлов, BE2 (float64), 1PN=Солнце, J2/J4/J6=вкл, DE441=вкл, банк=1.0 м, скрытых малых тел DE441=378, ΣGM=9.056193E+012 м³/с²",
  "degree": 12,
  "phasePerStep": 0.08,
- "maxStepSeconds": 900.0,
+ "maxStepSeconds": 900,
  "solar1Pn": true,
- "useUniformSteps": true
+ "useUniformSteps": true,
+ "useBodyOblateness": true,
+ "useDe441Perturbers": true,
+ "perturberCount": 378,
+ "perturberTotalGmM3S2": 9056193191603.402
 }

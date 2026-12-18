@@ -29,5 +29,6 @@
     <Compile Include="$(GalilegoScripts)GravityStand\SolarSystem100Builder.cs" />
     <Compile Include="$(GalilegoScripts)GravityStand\GravityStandEphemerisPlan.cs" />
     <Compile Include="$(GalilegoScripts)GravityStand\GravityStandEphemerisService.cs" />
+    <Compile Include="$(GalilegoScripts)GravityStand\GravityStandNasaReference.cs" />
   </ItemGroup>
 </Project>
