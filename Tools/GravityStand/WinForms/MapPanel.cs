@@ -14,7 +14,10 @@ namespace GravityStand.Win
     internal sealed class MapPanel : Control
     {
         public const double AuMeters = 1.495978707e11;
-        private const int OrbitPoints = 96;
+        private const int OrbitBaseSegments = 16;
+        private const int OrbitMaxSubdiv = 22;
+        private const double OrbitTolerancePx = 0.2d;
+        private const double OrbitCullMarginPx = 4d;
         private const int TrailMinPoints = 128;
         private const int TrailPointsPerTurn = 96;
         private const int TrailMaxPoints = 8192;
@@ -34,17 +37,41 @@ namespace GravityStand.Win
         private OrbitingBody[] bodyByRank;
         private int sunIndex;
 
-        private double[][] orbitX;
-        private double[][] orbitY;
         private double[][] trailX;
         private double[][] trailY;
+        private OrbitCurve[] orbitCurves;
+        private readonly OrbitDraw orbitDraw = new OrbitDraw();
 
         private double[] worldXAu;
         private double[] worldYAu;
         private float[] screenX;
         private float[] screenY;
         private float[] orbitRadiusPx;
-        private readonly PointF[] polyScratch = new PointF[OrbitPoints + 1];
+
+        /// <summary>
+        /// Kepler ellipse in ecliptic AU relative to the parent: (X,Y)(E) = O + A·cosE + B·sinE.
+        /// Rendering flattens this parametrisation in screen space, so eccentric orbits stay smooth.
+        /// </summary>
+        private struct OrbitCurve
+        {
+            public bool Valid;
+            public double OxAu, OyAu;
+            public double AxAu, BxAu;
+            public double AyAu, ByAu;
+        }
+
+        private sealed class OrbitDraw
+        {
+            public readonly PointF[] Points = new PointF[4096];
+            public Graphics G;
+            public Pen Pen;
+            public int Count;
+            public int Width;
+            public int Height;
+            public double Ppa;
+            public double ParentX;
+            public double ParentY;
+        }
 
         public double SpanSeconds;
         public double CurrentSeconds;
@@ -94,8 +121,7 @@ namespace GravityStand.Win
                 bodyByRank[i] = ob;
             }
 
-            orbitX = new double[n][];
-            orbitY = new double[n][];
+            orbitCurves = new OrbitCurve[n];
             trailX = new double[n][];
             trailY = new double[n][];
 
@@ -103,27 +129,32 @@ namespace GravityStand.Win
             {
                 BodyBlueprint bp = buildResult.Blueprint.Bodies[i];
                 if (data.bodies[i].parentIndex < 0 || bp.SemiMajorAxis <= 0d) continue;
-                double aAu = bp.SemiMajorAxis / AuMeters;
                 double e = bp.Eccentricity;
+                if (!(e >= 0d) || e >= 1d) continue;
+                double aAu = bp.SemiMajorAxis / AuMeters;
+                double bAu = aAu * Math.Sqrt(Math.Max(0d, 1d - e * e));
                 double inc = KeplerMath.DegreesToRadians(bp.InclinationDegrees);
                 double node = KeplerMath.DegreesToRadians(bp.LongitudeOfAscendingNodeDegrees);
                 double argp = KeplerMath.DegreesToRadians(bp.ArgumentOfPeriapsisDegrees);
-                double m0 = KeplerMath.DegreesToRadians(bp.MeanAnomalyAtEpochDegrees);
-                double bScale = Math.Sqrt(Math.Max(0d, 1d - e * e));
-                var ox = new double[OrbitPoints + 1];
-                var oy = new double[OrbitPoints + 1];
-                for (int k = 0; k <= OrbitPoints; k++)
+                double cosO = Math.Cos(node), sinO = Math.Sin(node);
+                double cosI = Math.Cos(inc), sinI = Math.Sin(inc);
+                double cosW = Math.Cos(argp), sinW = Math.Sin(argp);
+                // Same R3(-Ω)·R1(-i)·R3(-ω) rotation as KeplerMath.RotateOrbitalToWorld.
+                double r00 = cosO * cosW - sinO * sinW * cosI;
+                double r01 = -cosO * sinW - sinO * cosW * cosI;
+                double r10 = sinO * cosW + cosO * sinW * cosI;
+                double r11 = -sinO * sinW + cosO * cosW * cosI;
+                double shift = -aAu * e; // perifocal x = a·(cos E − e)
+                orbitCurves[i] = new OrbitCurve
                 {
-                    double m = m0 + 2d * Math.PI * k / OrbitPoints;
-                    double eccA = KeplerMath.SolveEccentricAnomaly(KeplerMath.NormalizeAngle(m), e);
-                    var local = new Vector3d(aAu * (Math.Cos(eccA) - e), aAu * bScale * Math.Sin(eccA), 0d);
-                    Vector3d w = KeplerMath.RotateOrbitalToWorld(local, node, inc, argp);
-                    ox[k] = w.X;
-                    oy[k] = w.Y;
-                }
-
-                orbitX[i] = ox;
-                orbitY[i] = oy;
+                    Valid = true,
+                    OxAu = r00 * shift,
+                    OyAu = r10 * shift,
+                    AxAu = r00 * aAu,
+                    BxAu = r01 * bAu,
+                    AyAu = r10 * aAu,
+                    ByAu = r11 * bAu
+                };
             }
 
             for (int i = 0; i < n; i++)
@@ -321,6 +352,147 @@ namespace GravityStand.Win
                 (float)(ClientSize.Height * 0.5 - (yAu - viewCenterY) * pixelsPerAu));
         }
 
+        // ------------------------------------------------------- smooth orbit curves
+
+        private static PointF OrbitPoint(in OrbitCurve c, double ppa, double parentX, double parentY, double e)
+        {
+            double ce = Math.Cos(e);
+            double se = Math.Sin(e);
+            double x = c.OxAu + c.AxAu * ce + c.BxAu * se;
+            double y = c.OyAu + c.AyAu * ce + c.ByAu * se;
+            return new PointF((float)(parentX + x * ppa), (float)(parentY - y * ppa));
+        }
+
+        /// <summary>Range of a·cos(e)+b·sin(e) on [e0,e1], including interior extrema.</summary>
+        private static void SinusoidRange(double a, double b, double e0, double e1, out double lo, out double hi)
+        {
+            double f0 = a * Math.Cos(e0) + b * Math.Sin(e0);
+            double f1 = a * Math.Cos(e1) + b * Math.Sin(e1);
+            if (f0 <= f1) { lo = f0; hi = f1; }
+            else { lo = f1; hi = f0; }
+            double amp = Math.Sqrt(a * a + b * b);
+            if (!(amp > 0d)) return;
+            double phase = Math.Atan2(b, a);
+            double k0 = Math.Ceiling((e0 - phase) / Math.PI);
+            double k1 = Math.Floor((e1 - phase) / Math.PI + 1e-12d);
+            for (double k = k0; k <= k1; k += 1d)
+            {
+                double e = phase + k * Math.PI;
+                if (e < e0) e = e0;
+                else if (e > e1) e = e1;
+                double v = a * Math.Cos(e) + b * Math.Sin(e);
+                if (v < lo) lo = v;
+                if (v > hi) hi = v;
+            }
+        }
+
+        /// <summary>0 = arc bounding box is off-screen, 1 = partially visible, 2 = fully inside view+margin.</summary>
+        private static int OrbitArcVisibility(OrbitDraw oc, in OrbitCurve c, double e0, double e1)
+        {
+            double xLo, xHi, yLo, yHi;
+            SinusoidRange(c.AxAu, c.BxAu, e0, e1, out xLo, out xHi);
+            xLo = oc.ParentX + (xLo + c.OxAu) * oc.Ppa;
+            xHi = oc.ParentX + (xHi + c.OxAu) * oc.Ppa;
+            SinusoidRange(c.AyAu, c.ByAu, e0, e1, out yLo, out yHi);
+            // Screen Y is flipped: screenY = parentY − (ellipseY + OyAu) · ppa.
+            double syLo = oc.ParentY - (yHi + c.OyAu) * oc.Ppa;
+            double syHi = oc.ParentY - (yLo + c.OyAu) * oc.Ppa;
+            const double margin = OrbitCullMarginPx;
+            if (xHi < -margin || xLo > oc.Width + margin || syHi < -margin || syLo > oc.Height + margin) return 0;
+            if (xLo >= -margin && xHi <= oc.Width + margin && syLo >= -margin && syHi <= oc.Height + margin) return 2;
+            return 1;
+        }
+
+        private static double OrbitChordSagitta(PointF pm, PointF p0, PointF p1)
+        {
+            double dx = (double)p1.X - p0.X;
+            double dy = (double)p1.Y - p0.Y;
+            double px = (double)pm.X - p0.X;
+            double py = (double)pm.Y - p0.Y;
+            double len2 = dx * dx + dy * dy;
+            double ex, ey;
+            if (len2 < 1e-12d)
+            {
+                ex = px;
+                ey = py;
+            }
+            else
+            {
+                double t = (px * dx + py * dy) / len2;
+                if (t < 0d) t = 0d;
+                else if (t > 1d) t = 1d;
+                ex = px - t * dx;
+                ey = py - t * dy;
+            }
+
+            return Math.Sqrt(ex * ex + ey * ey);
+        }
+
+        private static void FlushOrbitRun(OrbitDraw oc)
+        {
+            if (oc.Count >= 2)
+            {
+                PointF[] run = oc.Count == oc.Points.Length ? oc.Points : new PointF[oc.Count];
+                if (!ReferenceEquals(run, oc.Points))
+                {
+                    Array.Copy(oc.Points, run, oc.Count);
+                }
+
+                oc.G.DrawLines(oc.Pen, run);
+            }
+
+            oc.Count = 0;
+        }
+
+        private static void EmitOrbitSegment(OrbitDraw oc, PointF p0, PointF p1)
+        {
+            if (oc.Count == 0)
+            {
+                oc.Points[oc.Count++] = p0;
+            }
+            else
+            {
+                PointF last = oc.Points[oc.Count - 1];
+                if (last.X != p0.X || last.Y != p0.Y)
+                {
+                    FlushOrbitRun(oc);
+                    oc.Points[oc.Count++] = p0;
+                }
+            }
+
+            if (oc.Count >= oc.Points.Length)
+            {
+                PointF last = oc.Points[oc.Count - 1];
+                FlushOrbitRun(oc);
+                oc.Points[oc.Count++] = last;
+            }
+
+            oc.Points[oc.Count++] = p1;
+        }
+
+        private void SubdivideOrbitArc(OrbitDraw oc, in OrbitCurve c, double e0, PointF p0, double e1, PointF p1, int depth, int vis)
+        {
+            if (vis == 0) return;
+            double em = 0.5d * (e0 + e1);
+            PointF pm = OrbitPoint(in c, oc.Ppa, oc.ParentX, oc.ParentY, em);
+            if (depth >= OrbitMaxSubdiv || OrbitChordSagitta(pm, p0, p1) <= OrbitTolerancePx)
+            {
+                EmitOrbitSegment(oc, p0, p1);
+                return;
+            }
+
+            int visL = vis;
+            int visR = vis;
+            if (vis == 1)
+            {
+                visL = OrbitArcVisibility(oc, in c, e0, em);
+                visR = OrbitArcVisibility(oc, in c, em, e1);
+            }
+
+            SubdivideOrbitArc(oc, in c, e0, p0, em, pm, depth + 1, visL);
+            SubdivideOrbitArc(oc, in c, em, pm, e1, p1, depth + 1, visR);
+        }
+
         // ------------------------------------------------------------- painting
 
         private Color BodyColor(SolarBodyRecord r)
@@ -447,35 +619,57 @@ namespace GravityStand.Win
 
             int n = data.Count;
 
-            // Orbit ellipses
+            // Orbit ellipses — adaptive screen-space flattening (Kepler mean-anomaly
+            // sampling bunches points at apoapsis and leaves giant chords at periapsis).
             for (int i = 0; i < n; i++)
             {
-                if (orbitX[i] == null) continue;
+                OrbitCurve c = orbitCurves[i];
+                if (!c.Valid) continue;
                 SolarBodyRecord r = data.bodies[i];
                 int par = r.parentIndex;
-                double px = par >= 0 ? worldXAu[par] : 0d;
-                double py = par >= 0 ? worldYAu[par] : 0d;
-                double[] ox = orbitX[i];
-                double[] oy = orbitY[i];
-                float minX = float.MaxValue, maxX = float.MinValue, minY = float.MaxValue, maxY = float.MinValue;
-                for (int k = 0; k <= OrbitPoints; k++)
+                if (par < 0) continue;
+                double psx = screenX[par];
+                double psy = screenY[par];
+                double xAmpPx = Math.Sqrt(c.AxAu * c.AxAu + c.BxAu * c.BxAu) * pixelsPerAu;
+                double yAmpPx = Math.Sqrt(c.AyAu * c.AyAu + c.ByAu * c.ByAu) * pixelsPerAu;
+                double xCenterPx = psx + c.OxAu * pixelsPerAu;
+                double yCenterPx = psy - c.OyAu * pixelsPerAu;
+                double minX = xCenterPx - xAmpPx, maxX = xCenterPx + xAmpPx;
+                double minY = yCenterPx - yAmpPx, maxY = yCenterPx + yAmpPx;
+                if (maxX < -20d || minX > w + 20d || maxY < -20d || minY > h + 20d) continue;
+                bool selected = i == SelectedIndex;
+                if (r.kind == "moon" && !selected && Math.Max(maxX - minX, maxY - minY) < 5d) continue;
+                Color c0 = BodyColor(r);
+                int alpha = selected ? 230 : r.kind == "planet" ? 118 : r.kind == "moon" ? 60 : 46;
+                OrbitDraw oc = orbitDraw;
+                oc.G = g;
+                oc.Pen = GetPen(Color.FromArgb(alpha, c0), selected ? 1.6f : 1f);
+                oc.Width = w;
+                oc.Height = h;
+                oc.Count = 0;
+                oc.Ppa = pixelsPerAu;
+                oc.ParentX = psx;
+                oc.ParentY = psy;
+
+                PointF start = OrbitPoint(in c, oc.Ppa, oc.ParentX, oc.ParentY, 0d);
+                PointF prev = start;
+                for (int k = 0; k < OrbitBaseSegments; k++)
                 {
-                    PointF s = WorldToScreen(px + ox[k], py + oy[k]);
-                    polyScratch[k] = s;
-                    if (s.X < minX) minX = s.X;
-                    if (s.X > maxX) maxX = s.X;
-                    if (s.Y < minY) minY = s.Y;
-                    if (s.Y > maxY) maxY = s.Y;
+                    double e0 = 2d * Math.PI * k / OrbitBaseSegments;
+                    double e1 = 2d * Math.PI * (k + 1) / OrbitBaseSegments;
+                    PointF next = k == OrbitBaseSegments - 1
+                        ? start
+                        : OrbitPoint(in c, oc.Ppa, oc.ParentX, oc.ParentY, e1);
+                    int vis = OrbitArcVisibility(oc, in c, e0, e1);
+                    if (vis != 0)
+                    {
+                        SubdivideOrbitArc(oc, in c, e0, prev, e1, next, 0, vis);
+                    }
+
+                    prev = next;
                 }
 
-                if (maxX < -20f || minX > w + 20f || maxY < -20f || minY > h + 20f) continue;
-                bool selected = i == SelectedIndex;
-                if (r.kind == "moon" && !selected && Math.Max(maxX - minX, maxY - minY) < 5f) continue;
-                Color c = BodyColor(r);
-                int alpha = selected ? 230 : r.kind == "planet" ? 118 : r.kind == "moon" ? 60 : 46;
-                var arr = new PointF[OrbitPoints + 1];
-                Array.Copy(polyScratch, arr, OrbitPoints + 1);
-                g.DrawLines(GetPen(Color.FromArgb(alpha, c), selected ? 1.6f : 1f), arr);
+                FlushOrbitRun(oc);
             }
 
             // Ephemeris trails (past bright / future dim)
