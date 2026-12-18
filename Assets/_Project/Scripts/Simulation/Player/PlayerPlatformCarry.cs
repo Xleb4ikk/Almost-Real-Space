@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Galilego.Core;
+using Galilego.Simulation.ContactZone;
 using UnityEngine;
 
 namespace Galilego.Simulation.Player
@@ -31,7 +32,6 @@ namespace Galilego.Simulation.Player
         // Platform kinematics in zone-root axes (Unity: x north, y up, z east).
         private Transform kinematicsPlatform;
         private bool kinematicsValid;
-        private Vector3 lastOriginZone;
         private double lastKinematicsTime;
         private Vector3 velocityZone;
         private Vector3 accelerationZone;
@@ -165,55 +165,68 @@ namespace Galilego.Simulation.Player
         }
 
         /// <summary>
-        /// Zone mode, once per frame: platform velocity and acceleration from its origin's motion
-        /// in the (body-fixed) zone-root space. time — the time the colliders' poses belong to.
+        /// Zone mode, once per frame: platform velocity and acceleration from the PhysX
+        /// rigid body at the platform's point, in the zone-root (body-fixed) axes.
+        /// The mirrored visual pose cannot be used for this: it is filtered and snaps
+        /// (5 cm deadband), so a finite difference of it spiked felt gravity between 0
+        /// and ~300 m/s² under thrust. The body's point velocity (linear + ω×r) is the
+        /// smooth physical quantity; its change over the frame is the acceleration.
         /// </summary>
-        public void UpdateZoneKinematics(Transform zone, double time)
+        public void UpdateZoneKinematics(ContactZoneProxy proxy, Transform zone, double time)
         {
             if (platform == null || zone == null)
             {
                 return;
             }
 
-            Vector3 originZone = zone.InverseTransformPoint(platform.position);
+            Vector3 pointVelocity = Vector3.zero;
+            bool haveVelocity = proxy != null
+                && proxy.TryGetPointVelocity(platform, platform.position, out pointVelocity);
+            Vector3 velocity = haveVelocity ? zone.InverseTransformDirection(pointVelocity) : Vector3.zero;
             double dt = time - lastKinematicsTime;
-            if (kinematicsValid && kinematicsPlatform == platform && dt > 1e-4d && dt < 0.5d)
+            bool samePlatform = kinematicsPlatform == platform;
+            if (haveVelocity && kinematicsValid && samePlatform && dt > 1e-4d && dt < 0.5d)
             {
-                Vector3 v = (originZone - lastOriginZone) / (float)dt;
-                Vector3 a = (v - velocityZone) / (float)dt;
+                Vector3 a = (velocity - velocityZone) / (float)dt;
                 float k = (float)Math.Min(1d, dt / AccelerationFilterSeconds);
                 accelerationZone = Vector3.Lerp(accelerationZone, a, k);
-                velocityZone = v;
+                velocityZone = velocity;
             }
-            else if (!(kinematicsValid && kinematicsPlatform == platform))
+            else
             {
-                velocityZone = Vector3.zero;
+                velocityZone = velocity;
                 accelerationZone = Vector3.zero;
             }
 
-            lastOriginZone = originZone;
             lastKinematicsTime = time;
             kinematicsPlatform = platform;
-            kinematicsValid = true;
+            kinematicsValid = haveVelocity;
         }
 
-        /// <summary>The render point is inside the platform's collider bounds (airborne inside the cabin).</summary>
-        public bool InsideBounds(Vector3 point)
+        /// <summary>
+        /// The render point is inside the VESSEL's collider bounds (airborne inside the cabin).
+        /// The whole vessel root is measured, not the platform part alone: a floor plate's
+        /// own collider bounds end ~0.4 m above the deck, so a jump inside the hull dropped
+        /// out of the cabin on the first frames. vesselRoot is the vessel visual root (parts
+        /// are its children in build, zone and free flight); null falls back to the scene root.
+        /// </summary>
+        public bool InsideBounds(Vector3 point, Transform vesselRoot = null)
         {
             if (platform == null)
             {
                 return false;
             }
 
-            if (!colliderCache.TryGetValue(platform, out Collider[] colliders) || colliders == null || colliders.Length == 0)
+            Transform boundsRoot = vesselRoot != null ? vesselRoot : (platform.root != null ? platform.root : platform);
+            if (!colliderCache.TryGetValue(boundsRoot, out Collider[] colliders) || colliders == null || colliders.Length == 0)
             {
                 if (colliderCache.Count > 32)
                 {
                     colliderCache.Clear();
                 }
 
-                colliders = platform.GetComponentsInChildren<Collider>(false);
-                colliderCache[platform] = colliders;
+                colliders = boundsRoot.GetComponentsInChildren<Collider>(false);
+                colliderCache[boundsRoot] = colliders;
             }
 
             bool any = false;

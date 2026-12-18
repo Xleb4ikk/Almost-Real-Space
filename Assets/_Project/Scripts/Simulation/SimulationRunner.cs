@@ -3185,7 +3185,7 @@ namespace Galilego.Universe
             ContactZoneHost host = CarryZone();
             if (host != null)
             {
-                platformCarry.UpdateZoneKinematics(host.Proxy.transform, poseTime);
+                platformCarry.UpdateZoneKinematics(host.Proxy, host.Proxy.transform, poseTime);
             }
             else
             {
@@ -3356,7 +3356,7 @@ namespace Galilego.Universe
                     vesselSupport.TryGetPlatform(id, out next);
                 }
             }
-            else if (platformCarry.InsideBounds(render))
+            else if (platformCarry.InsideBounds(render, VesselRoot))
             {
                 next = platformCarry.Platform;
             }
@@ -3939,7 +3939,7 @@ namespace Galilego.Universe
             }
 
             Galilego.Building.VesselPartCollider part = VesselSupport.ResolvePart(collider);
-            if (part == null || (part.VisualCovered && ContactZoneHost.Active))
+            if (part == null)
             {
                 return false;
             }

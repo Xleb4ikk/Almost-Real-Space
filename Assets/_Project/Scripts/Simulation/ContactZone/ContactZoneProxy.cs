@@ -204,15 +204,13 @@ namespace Galilego.Simulation.ContactZone
                 // (capsule/adapter) the centroid is off the middle, and HandoffOut jumps.
                 rb.automaticCenterOfMass = false;
                 rb.centerOfMass = Vector3.zero;
-                // Vessel part marker: the player support (VesselSupport) does not let
-                // the player through the proxy bodies while in flight. A part with
-                // exact colliders (the capsule) is skipped: the player walks on the
-                // visual's own colliders, and the solid prism would push them out of
-                // the volume.
-                if (!d.PlayerPassthrough)
-                {
-                    go.AddComponent<Galilego.Building.VesselPartCollider>();
-                }
+                // Proxy bodies are SHIP PHYSICS ONLY and carry no VesselPartCollider marker:
+                // the player's support (VesselSupport) always uses the visual colliders. The
+                // proxy bodies advance in FixedUpdate before the player's Update step, while
+                // the visuals (the player's frame) are synced in LateUpdate — mixing them put
+                // them one frame of vessel motion apart (metres per second of ascent) and the
+                // player was dropped out of the cabin. The mirrored visuals move in lockstep
+                // with the frame the player lives in.
                 bodies.Add(rb);
             }
 

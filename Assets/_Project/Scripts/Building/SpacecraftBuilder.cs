@@ -1421,11 +1421,10 @@ namespace Galilego.Building
             Galilego.Effects.PlumeRig.Attach(parts, flight, Runner);
 
             // In flight the visual colliders are excluded from PhysX CONTACTS (otherwise the
-            // proxy bodies would collide with their own visuals) but stay visible to the
-            // player's queries: outside the contact zone there are no proxy bodies at all,
-            // and the visuals are the only thing the player can stand on or bump into.
-            // Inside the zone the support switches to the proxy bodies (VisualCovered),
-            // except for the capsule, whose exact colliders are always the support.
+            // proxy bodies would collide with their own visuals) but stay enabled and remain
+            // the player's ONLY support, both inside and outside the contact zone: the visuals
+            // move in the player's frame, the PhysX proxy bodies are ship physics only (no
+            // VesselPartCollider marker) — they run a frame ahead of the visuals in Update.
             SetPartColliders(false);
 
             // The mirror filter starts fresh with the flight: the smoothed pose must
@@ -2577,10 +2576,11 @@ namespace Galilego.Building
         /// Build mode (enabled = true): visual colliders take part in everything. Flight
         /// (enabled = false): they are excluded from PhysX CONTACTS only (excludeLayers is a
         /// contact filter, see CheckCapsuleQueries) so they do not fight the proxy bodies, but
-        /// they are never switched off: outside the contact zone no proxy bodies exist, and
-        /// switching them off left the tanks and engines without any collision for the player.
-        /// The Collider.enabled flag is not touched: the model manages its own (the open
-        /// Orion door is disabled on purpose and must stay so).
+        /// they stay enabled and are the ONLY player support (VesselSupport) both inside and
+        /// outside the contact zone: the visual mirror moves in the player's frame, while the
+        /// PhysX proxy bodies advance a frame ahead of it in Update. The Collider.enabled flag
+        /// is not touched: the model manages its own (the open Orion door is disabled on
+        /// purpose and must stay so).
         /// </summary>
         private void SetPartColliders(bool enabled)
         {
@@ -2592,28 +2592,13 @@ namespace Galilego.Building
                     continue;
                 }
 
-                // All part colliders, including the MODEL's own ones (the Orion
-                // capsule has dozens: shell, cabin floor, open door) — proxy bodies
-                // take their place in flight.
+                // All part colliders, including the MODEL's own ones (the Orion capsule
+                // has dozens: shell, cabin floor, open door) — excluded from contacts
+                // in flight, never switched off.
                 Collider[] colliders = part.Visual.Root.GetComponentsInChildren<Collider>(true);
                 for (int c = 0; c < colliders.Length; c++)
                 {
                     colliders[c].excludeLayers = enabled ? 0 : ~0;
-                }
-
-                // Inside the zone a proxy body represents every stack part except the
-                // capsule and the hull ring: their hollow interiors keep the exact
-                // visual colliders (PlayerPassthrough in BuildMath).
-                VesselPartCollider marker = part.Visual.Root.GetComponentInParent<VesselPartCollider>();
-                if (marker != null)
-                {
-                    marker.VisualCovered = !enabled
-                        && part.Kind != PartKind.Capsule
-                        && part.Kind != PartKind.Shelf
-                        && part.Kind != PartKind.Floor
-                        && part.Kind != PartKind.Ladder
-                        && part.Kind != PartKind.Tv
-                        && !PartCatalog.IsHullRing(part.Kind);
                 }
 
                 // Fairing petals: no colliders in build mode (the player walks through), solid in physics.

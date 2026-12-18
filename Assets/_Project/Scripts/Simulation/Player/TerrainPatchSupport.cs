@@ -16,7 +16,13 @@ namespace Galilego.Simulation.Player
 
         protected override bool IsSupportCollider(Collider collider)
         {
-            return collider != null && collider.GetComponentInParent<TerrainPatch>() != null;
+            // Only the patch's OWN MeshCollider is terrain. The contact-zone proxy bodies are
+            // children of the same ContactZone object that carries TerrainPatch, so
+            // GetComponentInParent<TerrainPatch>() matched every proxy part collider too: the
+            // solid cap/tank prisms then read as "terrain" (id 50) one frame ahead of the
+            // visual frame, the cabin detached under thrust and the player fell out of the
+            // rocket. GetComponent (same GameObject) accepts the patch and nothing else.
+            return collider != null && collider.GetComponent<TerrainPatch>() != null;
         }
 
         protected override int SourceIdFor(Collider collider)

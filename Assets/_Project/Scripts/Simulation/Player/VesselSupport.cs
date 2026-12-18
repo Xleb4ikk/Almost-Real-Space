@@ -1,15 +1,15 @@
 using Galilego.Building;
 using Galilego.Core;
-using Galilego.Simulation.ContactZone;
 using UnityEngine;
 
 namespace Galilego.Simulation.Player
 {
     /// <summary>
-    /// Support — vessel parts: capsule colliders of the build-time visuals and
-    /// contact-zone proxy body colliders in flight (both tagged VesselPartCollider).
-    /// Floor/Ceiling/Sweep mechanics are in MeshSupportBase; here only part
-    /// recognition and their sourceId.
+    /// Support — vessel parts: the colliders of the placed-part VISUALS (both in build mode
+    /// and in flight; the contact-zone proxy bodies are ship physics only and carry no
+    /// VesselPartCollider marker, so their live poses never enter the player's visual frame).
+    /// Floor/Ceiling/Sweep mechanics are in MeshSupportBase; here only part recognition and
+    /// their sourceId.
     /// </summary>
     public sealed class VesselSupport : MeshSupportBase
     {
@@ -44,8 +44,7 @@ namespace Galilego.Simulation.Player
 
         protected override bool IsSupportCollider(Collider collider)
         {
-            VesselPartCollider part = ResolvePart(collider);
-            return part != null && !(part.VisualCovered && ContactZoneHost.Active);
+            return ResolvePart(collider) != null;
         }
 
         protected override int SourceIdFor(Collider collider)
