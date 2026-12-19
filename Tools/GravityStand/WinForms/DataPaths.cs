@@ -62,6 +62,10 @@ namespace GravityStand.Win
 
         public static string VoyagerTrajectoryMetaPath => Path.Combine(FindStreamingGravityStand(), "voyager2_trajectory_meta.json");
 
+        public static string VoyagerParkingOrbitPath => Path.Combine(FindStreamingGravityStand(), "voyager2_parking_orbit.bin");
+
+        public static string VoyagerParkingOrbitMetaPath => Path.Combine(FindStreamingGravityStand(), "voyager2_parking_orbit_meta.json");
+
         public static string PrebakedDirectory => Path.Combine(FindStreamingGravityStand(), "Ephemerides", PrebakedFolderName);
 
         public static string CacheRoot

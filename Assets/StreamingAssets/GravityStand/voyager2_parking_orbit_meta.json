@@ -1,0 +1,61 @@
+{
+ "schema": 1,
+ "format": "GSVGPK01: magic(8) | int32 version=1 | int32 count | count * double[7] tdbJd,xKm,yKm,zKm,vxKmS,vyKmS,vzKmS",
+ "frame": "Earth-centred ecliptic J2000; velocities relative to Earth centre",
+ "units": "km, km/s",
+ "body": "Earth",
+ "altitudeNmi": 90.0,
+ "altitudeKm": 166.68,
+ "refRadiusKm": 6378.137,
+ "semiMajorAxisKm": 6544.817,
+ "eccentricity": 0.0,
+ "inclinationDeg": 41.712078800897935,
+ "raanDeg": 332.20279314754043,
+ "obliquityJ2000Arcsec": 84381.412,
+ "periodSeconds": 5269.35237693423,
+ "periodMinutes": 87.8225396155705,
+ "meanMotionRadS": 0.001192401809126156,
+ "speedKmS": 7.80405163119962,
+ "uInsertionDeg": 149.25013838503176,
+ "uManeuverDeg": 324.77,
+ "arcDegrees": 175.51986161496825,
+ "coastSeconds": 2569.1,
+ "sampleCount": 2571,
+ "stepSeconds": 0.9996498054474707,
+ "epochInsertionUtc": "1977-08-20T14:39:24.900Z",
+ "epochManeuverUtc": "1977-08-20T15:22:14Z",
+ "epochMeco2Utc": "1977-08-20T15:27:52Z",
+ "insertionTdbJd": 2443376.1112625324,
+ "maneuverTdbJd": 2443376.140997486,
+ "groundPointInsertion": {
+  "latDeg": 19.889472175786914,
+  "lonDeg": -60.41420326784811
+ },
+ "groundPointManeuver": {
+  "latDeg": -22.57147406649162,
+  "lonDeg": 105.00134448395721
+ },
+ "planeSource": {
+  "target": "JPL Horizons -32 (Voyager 2), center 500@399 (Earth), ecliptic J2000",
+  "epoch": "1977-08-20 15:33:00 TDB (first post-boost geocentric state)",
+  "tdbJd": 2443376.147916667,
+  "rKm": [
+   7319.701593554809,
+   -754.8319684330831,
+   2271.741331288375
+  ],
+  "vKmS": [
+   6.120957566729589,
+   11.894621637378,
+   5.212925301397595
+  ]
+ },
+ "phaseAnchor": "Аргумент широты в момент MES 2 выбран так, чтобы подспутниковая долгота была 105,0° в.д. (Индийский океан к западу от Австралии — по NASA-CR-174571 / DSN PR 42-44).",
+ "model": "Модель, а не восстановленная телеметрия: круговая орбита 90 мор. миль (166,68 км) над экваториальным радиусом Земли по WGS-84; плоскость взята из геоцентрического состояния JPL Horizons после выведения; фаза привязана к MES 2 над Индийским океаном к западу от Австралии. В Horizons нет эфемериды «Вояджера-2» раньше 1977-08-20 15:32:32 TDB.",
+ "sources": [
+  "NASA-CR-174571 (1983), Table 3-1 Launch Mark Events for Voyager 2 (14:29:44.256 launch, MES 1 14:37:44.3, MECO 1 14:39:24.9, MES 2 15:22:14, MECO 2 15:27:52, SIC sep 15:30:42)",
+  "NASA-CR-174571 section 3: circular ~90 nautical mile parking orbit, ~42 minute coast, second Centaur burn above the Indian Ocean west of Australia",
+  "DSN Progress Report 42-44 (JPL, 1978), Tracking Operations During the Voyager 2 Launch Phase: launch azimuth 124.09 deg, 14:29:44.27 GMT liftoff",
+  "JPL Horizons API, target -32, center 500@399, 1977-08-20 15:33 TDB (geocentric plane orientation)"
+ ]
+}

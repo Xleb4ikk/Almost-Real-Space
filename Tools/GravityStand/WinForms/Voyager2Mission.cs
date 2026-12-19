@@ -71,6 +71,44 @@ namespace GravityStand.Win
             public string[] notFound;
             public EventRecord[] events;
         }
+
+        public sealed class ParkingOrbitMeta
+        {
+            public int schema;
+            public string format;
+            public string frame;
+            public string units;
+            public string body;
+            public double altitudeNmi;
+            public double altitudeKm;
+            public double refRadiusKm;
+            public double semiMajorAxisKm;
+            public double eccentricity;
+            public double inclinationDeg;
+            public double raanDeg;
+            public double obliquityJ2000Arcsec;
+            public double periodSeconds;
+            public double periodMinutes;
+            public double meanMotionRadS;
+            public double speedKmS;
+            public double uInsertionDeg;
+            public double uManeuverDeg;
+            public double arcDegrees;
+            public double coastSeconds;
+            public int sampleCount;
+            public double stepSeconds;
+            public string epochInsertionUtc;
+            public string epochManeuverUtc;
+            public string epochMeco2Utc;
+            public double insertionTdbJd;
+            public double maneuverTdbJd;
+            public string model;
+            public string phaseAnchor;
+            public string[] sources;
+
+            [JsonIgnore] public double InsertionSeconds;
+            [JsonIgnore] public double ManeuverSeconds;
+        }
 #pragma warning restore CS0649
 
         private readonly double[] timesSeconds;
@@ -81,12 +119,24 @@ namespace GravityStand.Win
         private readonly double[] vyKmS;
         private readonly double[] vzKmS;
 
+        private double[] parkingTimesSeconds;
+        private double[] parkingPxKm;
+        private double[] parkingPyKm;
+        private double[] parkingPzKm;
+        private double[] parkingVxKmS;
+        private double[] parkingVyKmS;
+        private double[] parkingVzKmS;
+        private GravityStandClock clockRef;
+
         public MissionFile File { get; private set; }
         public EventRecord[] Events { get; private set; }
+        public ParkingOrbitMeta ParkingOrbit { get; private set; }
         public int SampleCount => timesSeconds != null ? timesSeconds.Length : 0;
         public double StartSeconds => SampleCount > 0 ? timesSeconds[0] : 0d;
         public double EndSeconds => SampleCount > 0 ? timesSeconds[timesSeconds.Length - 1] : 0d;
         public string TrajectoryPath { get; private set; }
+        public bool HasParkingOrbit => ParkingOrbit != null && parkingTimesSeconds != null && parkingTimesSeconds.Length >= 2;
+        public int ParkingSampleCount => parkingTimesSeconds != null ? parkingTimesSeconds.Length : 0;
 
         private Voyager2Mission(MissionFile file, EventRecord[] events, double[] times, double[] px, double[] py, double[] pz,
             double[] vx, double[] vy, double[] vz)
@@ -102,7 +152,8 @@ namespace GravityStand.Win
             vzKmS = vz;
         }
 
-        public static Voyager2Mission Load(string missionJsonPath, string trajectoryPath, GravityStandClock clock)
+        public static Voyager2Mission Load(string missionJsonPath, string trajectoryPath, GravityStandClock clock,
+            string parkingOrbitPath = null, string parkingOrbitMetaPath = null)
         {
             if (clock == null) throw new ArgumentNullException(nameof(clock));
             if (!System.IO.File.Exists(missionJsonPath))
@@ -161,9 +212,40 @@ namespace GravityStand.Win
 
             var mission = new Voyager2Mission(file, events.ToArray(), times, px, py, pz, vx, vy, vz)
             {
-                TrajectoryPath = trajectoryPath
+                TrajectoryPath = trajectoryPath,
+                clockRef = clock
             };
+            if (!string.IsNullOrEmpty(parkingOrbitPath) && !string.IsNullOrEmpty(parkingOrbitMetaPath)
+                && System.IO.File.Exists(parkingOrbitPath) && System.IO.File.Exists(parkingOrbitMetaPath))
+            {
+                mission.LoadParkingOrbit(parkingOrbitPath, parkingOrbitMetaPath, clock, options);
+            }
+
             return mission;
+        }
+
+        private void LoadParkingOrbit(string binPath, string metaPath, GravityStandClock clock, JsonSerializerOptions options)
+        {
+            ParkingOrbitMeta meta = JsonSerializer.Deserialize<ParkingOrbitMeta>(
+                System.IO.File.ReadAllText(metaPath, Encoding.UTF8), options);
+            if (meta == null || !(meta.semiMajorAxisKm > 0d) || !(meta.inclinationDeg >= 0d))
+                throw new InvalidOperationException("Файл метаданных парковочной орбиты «Вояджер-2» пуст или некорректен.");
+            meta.InsertionSeconds = (meta.insertionTdbJd - clock.EpochTdbJd) * GravityStandTime.SecondsPerDay;
+            meta.ManeuverSeconds = (meta.maneuverTdbJd - clock.EpochTdbJd) * GravityStandTime.SecondsPerDay;
+            ReadTrajectoryFile(binPath, "GSVGPK01", "Файл парковочной орбиты «Вояджер-2»", clock,
+                out double[] ptimes, out double[] ppx, out double[] ppy, out double[] ppz,
+                out double[] pvx, out double[] pvy, out double[] pvz);
+            ParkingOrbit = meta;
+            parkingTimesSeconds = ptimes;
+            parkingPxKm = ppx;
+            parkingPyKm = ppy;
+            parkingPzKm = ppz;
+            parkingVxKmS = pvx;
+            parkingVyKmS = pvy;
+            parkingVzKmS = pvz;
+            if (Math.Abs(parkingTimesSeconds[0] - meta.InsertionSeconds) > 1d
+                || Math.Abs(parkingTimesSeconds[parkingTimesSeconds.Length - 1] - meta.ManeuverSeconds) > 1d)
+                throw new InvalidOperationException("Парковочная орбита «Вояджер-2»: время точек не совпадает с метаданными.");
         }
 
         private static string CategoryLabel(string category)
@@ -171,6 +253,7 @@ namespace GravityStand.Win
             switch (category)
             {
                 case "launch": return "Старт";
+                case "orbit": return "Орбита";
                 case "flyby": return "Пролёт";
                 case "maneuver": return "Коррекция";
                 case "stage": return "Этап";
@@ -195,18 +278,30 @@ namespace GravityStand.Win
             out double[] times, out double[] px, out double[] py, out double[] pz,
             out double[] vx, out double[] vy, out double[] vz)
         {
+            ReadTrajectoryFile(path, "GSVGR201", "Файл трассы «Вояджер-2»", clock,
+                out times, out px, out py, out pz, out vx, out vy, out vz);
+        }
+
+        private static void ReadTrajectoryFile(string path, string expectedMagic, string what, GravityStandClock clock,
+            out double[] times, out double[] px, out double[] py, out double[] pz,
+            out double[] vx, out double[] vy, out double[] vz)
+        {
             using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
             using (var br = new BinaryReader(fs, Encoding.ASCII))
             {
+                if (fs.Length < 16) throw new InvalidOperationException(what + ": файл слишком короткий.");
                 string magic = Encoding.ASCII.GetString(br.ReadBytes(8));
-                if (magic != "GSVGR201")
-                    throw new InvalidOperationException("Файл трассы «Вояджер-2»: неверный формат («" + magic + "»).");
+                if (magic != expectedMagic)
+                    throw new InvalidOperationException(what + ": неверный формат («" + magic + "»).");
                 int version = br.ReadInt32();
                 if (version != 1)
-                    throw new InvalidOperationException("Файл трассы «Вояджер-2»: неподдерживаемая версия " + version + ".");
+                    throw new InvalidOperationException(what + ": неподдерживаемая версия " + version + ".");
                 int count = br.ReadInt32();
                 if (count < 2 || count > 200000)
-                    throw new InvalidOperationException("Файл трассы «Вояджер-2»: некорректное число точек " + count + ".");
+                    throw new InvalidOperationException(what + ": некорректное число точек " + count + ".");
+                long expectedBytes = 16L + (long)count * 56L;
+                if (fs.Length < expectedBytes)
+                    throw new InvalidOperationException(what + ": файл обрезан (" + fs.Length + " из " + expectedBytes + " байт).");
 
                 times = new double[count];
                 px = new double[count];
@@ -227,10 +322,10 @@ namespace GravityStand.Win
                     double vZ = br.ReadDouble();
                     if (!double.IsFinite(tdbJd) || !double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(z)
                         || !double.IsFinite(vX) || !double.IsFinite(vY) || !double.IsFinite(vZ))
-                        throw new InvalidOperationException("Файл трассы «Вояджер-2»: нечисловые данные в точке " + i + ".");
+                        throw new InvalidOperationException(what + ": нечисловые данные в точке " + i + ".");
                     double sec = (tdbJd - epochTdbJd) * GravityStandTime.SecondsPerDay;
                     if (i > 0 && !(sec > times[i - 1]))
-                        throw new InvalidOperationException("Файл трассы «Вояджер-2»: время не возрастает в точке " + i + ".");
+                        throw new InvalidOperationException(what + ": время не возрастает в точке " + i + ".");
                     times[i] = sec;
                     px[i] = x;
                     py[i] = y;
@@ -329,6 +424,138 @@ namespace GravityStand.Win
             if (!TryEvaluate(t, out Vector3d p, out _)) return false;
             xAu = p.X / AuKm;
             yAu = p.Y / AuKm;
+            return true;
+        }
+
+        // ------------------------------------------------------------ parking orbit prelude
+
+        public bool IsInParkingOrbit(double seconds)
+        {
+            if (!HasParkingOrbit) return false;
+            return seconds >= ParkingOrbit.InsertionSeconds - 0.05d && seconds <= ParkingOrbit.ManeuverSeconds + 0.05d;
+        }
+
+        public double ParkingSampleTime(int index) => parkingTimesSeconds[index];
+
+        public void GetParkingSample(int index, out Vector3d positionKm, out Vector3d velocityKmS)
+        {
+            positionKm = new Vector3d(parkingPxKm[index], parkingPyKm[index], parkingPzKm[index]);
+            velocityKmS = new Vector3d(parkingVxKmS[index], parkingVyKmS[index], parkingVzKmS[index]);
+        }
+
+        /// <summary>Geocentric state (Earth-centred ecliptic J2000, km and km/s) on the temporary parking orbit.</summary>
+        public bool TryEvaluateParkingGeocentric(double seconds, out Vector3d positionKm, out Vector3d velocityKmS)
+        {
+            positionKm = Vector3d.Zero;
+            velocityKmS = Vector3d.Zero;
+            if (!HasParkingOrbit) return false;
+            double t = seconds;
+            if (t < parkingTimesSeconds[0] && parkingTimesSeconds[0] - t <= 0.06d) t = parkingTimesSeconds[0];
+            if (t > parkingTimesSeconds[parkingTimesSeconds.Length - 1]
+                && t - parkingTimesSeconds[parkingTimesSeconds.Length - 1] <= 0.06d)
+                t = parkingTimesSeconds[parkingTimesSeconds.Length - 1];
+            int i = FindInterval(parkingTimesSeconds, t);
+            if (i < 0) return false;
+            return HermiteEvaluate(parkingTimesSeconds, parkingPxKm, parkingPyKm, parkingPzKm,
+                parkingVxKmS, parkingVyKmS, parkingVzKmS, i, t, out positionKm, out velocityKmS);
+        }
+
+        private static int FindInterval(double[] times, double seconds)
+        {
+            int n = times.Length;
+            if (double.IsNaN(seconds) || seconds < times[0] || seconds > times[n - 1]) return -1;
+            int a = 0, b = n - 1;
+            while (b - a > 1)
+            {
+                int mid = (a + b) >> 1;
+                if (times[mid] <= seconds) a = mid;
+                else b = mid;
+            }
+
+            return a;
+        }
+
+        private static bool HermiteEvaluate(double[] times, double[] px, double[] py, double[] pz,
+            double[] vx, double[] vy, double[] vz, int i, double seconds, out Vector3d positionKm, out Vector3d velocityKmS)
+        {
+            positionKm = Vector3d.Zero;
+            velocityKmS = Vector3d.Zero;
+            int j = i + 1;
+            double dt = times[j] - times[i];
+            if (!(dt > 0d)) return false;
+            double u = (seconds - times[i]) / dt;
+            double u2 = u * u;
+            double u3 = u2 * u;
+            double h00 = 2d * u3 - 3d * u2 + 1d;
+            double h10 = u3 - 2d * u2 + u;
+            double h01 = -2d * u3 + 3d * u2;
+            double h11 = u3 - u2;
+            positionKm = new Vector3d(
+                h00 * px[i] + h10 * dt * vx[i] + h01 * px[j] + h11 * dt * vx[j],
+                h00 * py[i] + h10 * dt * vy[i] + h01 * py[j] + h11 * dt * vy[j],
+                h00 * pz[i] + h10 * dt * vz[i] + h01 * pz[j] + h11 * dt * vz[j]);
+            double dh00 = 6d * u2 - 6d * u;
+            double dh10 = 3d * u2 - 4d * u + 1d;
+            double dh01 = -6d * u2 + 6d * u;
+            double dh11 = 3d * u2 - 2d * u;
+            velocityKmS = new Vector3d(
+                (dh00 * px[i] + dh01 * px[j]) / dt + dh10 * vx[i] + dh11 * vx[j],
+                (dh00 * py[i] + dh01 * py[j]) / dt + dh10 * vy[i] + dh11 * vy[j],
+                (dh00 * pz[i] + dh01 * pz[j]) / dt + dh10 * vz[i] + dh11 * vz[j]);
+            return true;
+        }
+
+        private static Vector3d EclToEq(Vector3d w, double epsRad)
+        {
+            double ce = Math.Cos(epsRad), se = Math.Sin(epsRad);
+            return new Vector3d(w.X, w.Y * ce - w.Z * se, w.Y * se + w.Z * ce);
+        }
+
+        private static Vector3d EqToEcl(Vector3d w, double epsRad)
+        {
+            double ce = Math.Cos(epsRad), se = Math.Sin(epsRad);
+            return new Vector3d(w.X, w.Y * ce + w.Z * se, -w.Y * se + w.Z * ce);
+        }
+
+        /// <summary>Orbit-plane basis in geocentric ecliptic J2000: ascending-node direction, in-plane direction 90° ahead, normal.</summary>
+        public bool GetParkingPlaneBasisEcliptic(out Vector3d nodeEcl, out Vector3d mEcl, out Vector3d normalEcl)
+        {
+            nodeEcl = new Vector3d(1d, 0d, 0d);
+            mEcl = new Vector3d(0d, 1d, 0d);
+            normalEcl = new Vector3d(0d, 0d, 1d);
+            if (!HasParkingOrbit) return false;
+            double raan = ParkingOrbit.raanDeg * Math.PI / 180d;
+            double inc = ParkingOrbit.inclinationDeg * Math.PI / 180d;
+            double eps = ParkingOrbit.obliquityJ2000Arcsec / 3600d * Math.PI / 180d;
+            var nodeEq = new Vector3d(Math.Cos(raan), Math.Sin(raan), 0d);
+            var hEq = new Vector3d(Math.Sin(inc) * Math.Sin(raan), -Math.Sin(inc) * Math.Cos(raan), Math.Cos(inc));
+            var mEq = new Vector3d(-Math.Cos(inc) * Math.Sin(raan), Math.Cos(inc) * Math.Cos(raan), Math.Sin(inc));
+            nodeEcl = EqToEcl(nodeEq, eps);
+            mEcl = EqToEcl(mEq, eps);
+            normalEcl = EqToEcl(hEq, eps);
+            return true;
+        }
+
+        /// <summary>Sub-spacecraft point on Earth for the modelled parking orbit (geocentric lat/lon, WGS-84/UTC GMST).</summary>
+        public bool GetParkingSubpoint(double seconds, out double latDeg, out double lonDeg)
+        {
+            latDeg = lonDeg = 0d;
+            if (!HasParkingOrbit || clockRef == null) return false;
+            if (!TryEvaluateParkingGeocentric(seconds, out Vector3d pe, out _)) return false;
+            double eps = ParkingOrbit.obliquityJ2000Arcsec / 3600d * Math.PI / 180d;
+            Vector3d pq = EclToEq(pe, eps);
+            double r = pq.Magnitude;
+            if (!(r > 0d)) return false;
+            latDeg = Math.Asin(Math.Max(-1d, Math.Min(1d, pq.Z / r))) * 180d / Math.PI;
+            double utcJd = clockRef.SecondsToUtcJd(seconds);
+            double T = (utcJd - GravityStandTime.J2000Jd) / 36525d;
+            double gmst = 280.46061837d + 360.98564736629d * (utcJd - GravityStandTime.J2000Jd)
+                + 0.000387933d * T * T - T * T * T / 38710000d;
+            gmst %= 360d;
+            if (gmst < 0d) gmst += 360d;
+            lonDeg = Math.Atan2(pq.Y, pq.X) * 180d / Math.PI - gmst;
+            while (lonDeg > 180d) lonDeg -= 360d;
+            while (lonDeg < -180d) lonDeg += 360d;
             return true;
         }
 
