@@ -60,6 +60,9 @@ namespace GravityStand.Win
         private MapPanel map;
         private FlowLayoutPanel mapTools;
         private Button voyagerToggleButton;
+        private Button plannerToggleButton;
+        private bool plannerOverlayEnabled = true;
+        private PlannerTab plannerTab;
         private TabPage voyagerTab;
         private ListView voyagerEventList;
         private ComboBox voyagerFilterCombo;
@@ -306,7 +309,7 @@ namespace GravityStand.Win
             // Main area: map left + tabs right
             var main = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(0) };
             main.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            main.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 480f));
+            main.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 540f));
             main.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
             Controls.Add(main);
             Controls.Add(top);
@@ -314,7 +317,7 @@ namespace GravityStand.Win
             var mapHost = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
             main.Controls.Add(mapHost, 0, 0);
 
-            mapTools = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 30, WrapContents = false, BackColor = SystemColors.Control, Padding = new Padding(4, 2, 4, 2) };
+            mapTools = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 56, WrapContents = true, BackColor = SystemColors.Control, Padding = new Padding(4, 2, 4, 2) };
             mapHost.Controls.Add(mapTools);
             AddToolButton("Вся система", () => map.FitAll());
             AddToolButton("Планеты", () => map.FitPlanets());
@@ -340,16 +343,25 @@ namespace GravityStand.Win
                 if (map.HasVoyager) map.CenterOnVoyager();
                 else AddLog("Трасса «Вояджер-2» не загружена.");
             });
+            plannerToggleButton = new Button
+            {
+                Text = "План маршрута", AutoSize = true, Margin = new Padding(4, 1, 2, 1), Padding = new Padding(4, 0, 4, 0),
+                Enabled = false
+            };
+            plannerToggleButton.Click += (s, e) => TogglePlannerOverlay();
+            mapTools.Controls.Add(plannerToggleButton);
 
             map = new MapPanel { Dock = DockStyle.Fill };
             map.BodyClicked += idx => SelectBody(idx, false);
             map.VoyagerEventClicked += idx => OnVoyagerEventPickedFromMap(idx);
+            map.PlannerNodeClicked += idx => { if (plannerTab != null) plannerTab.OnMapNodeClicked(idx); };
             mapHost.Controls.Add(map);
             map.BringToFront();
 
             var tabs = new TabControl { Dock = DockStyle.Fill };
             mainTabs = tabs;
             main.Controls.Add(tabs, 1, 0);
+            plannerTab = new PlannerTab(this, map);
 
             // Tab: bodies
             var bodiesTab = new TabPage("Тела (100)");
@@ -373,6 +385,9 @@ namespace GravityStand.Win
             };
             bodiesSorter = new ListViewTableSorter(bodiesList, new[] { true, false, false, true, true, true });
             bodiesTab.Controls.Add(bodiesList);
+
+            // Tab: game maneuver planner (the same engine files as the tablet planner)
+            tabs.TabPages.Add(plannerTab.Page);
 
             // Tab: details
             var dataTab = new TabPage("Данные");
@@ -1106,6 +1121,65 @@ namespace GravityStand.Win
             voyagerToggleButton.BackColor = on ? Color.FromArgb(255, 235, 210) : SystemColors.Control;
         }
 
+        private void TogglePlannerOverlay()
+        {
+            if (map == null || !map.HasPlannerRoute)
+            {
+                AddLog("Маршрут плана ещё не построен: откройте вкладку «Планировщик».");
+                return;
+            }
+
+            plannerOverlayEnabled = !plannerOverlayEnabled;
+            map.ShowPlannerRoute = plannerOverlayEnabled;
+            UpdatePlannerToggleButton();
+            AddLog("Отображение маршрута плана на карте: " + (plannerOverlayEnabled ? "включено" : "выключено") + ".");
+        }
+
+        private void UpdatePlannerToggleButton()
+        {
+            if (plannerToggleButton == null) return;
+            bool available = map != null && map.HasPlannerRoute;
+            plannerToggleButton.Enabled = available;
+            bool on = available && plannerOverlayEnabled;
+            plannerToggleButton.Text = on ? "План маршрута ✓" : "План маршрута";
+            plannerToggleButton.UseVisualStyleBackColor = false;
+            plannerToggleButton.BackColor = on ? Color.FromArgb(210, 236, 255) : SystemColors.Control;
+        }
+
+        internal void NotifyPlannerOverlayChanged(bool hasRoute)
+        {
+            if (!hasRoute)
+            {
+                plannerOverlayEnabled = true;
+            }
+
+            if (map != null) map.ShowPlannerRoute = hasRoute && plannerOverlayEnabled;
+            UpdatePlannerToggleButton();
+        }
+
+        internal double PlannerStandSeconds => currentSeconds;
+
+        internal void PlannerLog(string message)
+        {
+            AddLog(message);
+        }
+
+        internal void PlannerCopyToClipboard(string text, string what)
+        {
+            CopyToClipboard(text, what);
+        }
+
+        internal void PlannerJumpTo(double time, string reason)
+        {
+            if (clock == null || system == null) return;
+            JumpTo(time, reason);
+        }
+
+        internal void AttachCopyMenuTo(TextBox box, string what)
+        {
+            AttachCopyMenu(box, what);
+        }
+
         private void UpdateVoyagerLive()
         {
             if (voyagerStateBox == null || voyagerStateBox.IsDisposed) return;
@@ -1747,6 +1821,7 @@ namespace GravityStand.Win
         private void UiTimerTick()
         {
             DrainWorkerLogs();
+            if (plannerTab != null) plannerTab.Tick();
             if (jobRunning)
             {
                 double progress;
@@ -1859,6 +1934,7 @@ namespace GravityStand.Win
 
         private void DisposeSystem()
         {
+            if (plannerTab != null) plannerTab.OnSystemDisposed();
             if (system == null) return;
             foreach (OrbitingBody b in system.AllBodies)
             {
@@ -1902,10 +1978,13 @@ namespace GravityStand.Win
             map.SetVoyagerMission(voyager);
             map.ShowVoyager = voyager != null && voyagerOverlayEnabled;
             UpdateVoyagerToggleButton();
+            plannerOverlayEnabled = true;
+            UpdatePlannerToggleButton();
             BuildComparison();
             ApplyTime(0d, true);
             SelectBody(selectedIndex, false);
             bodiesList.Enabled = true;
+            if (plannerTab != null) plannerTab.OnSystemLoaded(system, clock, spanSeconds);
 
             AddLog("Эфемериды активны: " + loadedResult.BodyCount + " тел, " + loadedResult.SegmentCount + " сегментов, "
                 + (loadedResult.Bytes / 1048576d).ToString("F2", CultureInfo.InvariantCulture) + " МБ; интервал "
@@ -2711,6 +2790,51 @@ namespace GravityStand.Win
 
         // ------------------------------------------------------------ smoke mode
 
+        private void SelectMainTab(string text)
+        {
+            if (mainTabs == null) return;
+            for (int ti = 0; ti < mainTabs.TabPages.Count; ti++)
+            {
+                if (mainTabs.TabPages[ti].Text.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    mainTabs.SelectedIndex = ti;
+                    return;
+                }
+            }
+        }
+
+        private async Task WaitPlannerIdle(int timeoutMs)
+        {
+            Stopwatch sw = Stopwatch.StartNew();
+            while (plannerTab != null && plannerTab.SmokeBusy && sw.ElapsedMilliseconds < timeoutMs)
+            {
+                await Task.Delay(40);
+            }
+
+            await Task.Delay(200);
+            Application.DoEvents();
+        }
+
+        private async Task RunSmokePlanner()
+        {
+            AddLog("SMOKE планировщик: " + smokePlan);
+            plannerTab.ApplySmokeSpec(smokePlan);
+            Application.DoEvents();
+            plannerTab.SmokeSearch();
+            await WaitPlannerIdle(180000);
+            AddLog("SMOKE планировщик: поиск завершён, results=" + plannerTab.SmokeHasResults + ", status=" + plannerTab.SmokeStatus);
+            if (plannerTab.SmokeHasResults && !plannerTab.SmokeSkipBuild)
+            {
+                plannerTab.SmokeBuild();
+                await WaitPlannerIdle(300000);
+                AddLog("SMOKE планировщик: черновик готов=" + plannerTab.SmokeHasDraft + ", status=" + plannerTab.SmokeStatus
+                    + ", overlay=" + map.HasPlannerRoute);
+            }
+
+            await Task.Delay(250);
+            Application.DoEvents();
+        }
+
         public async void RunSmoke(string imagePath)
         {
             try
@@ -2774,14 +2898,13 @@ namespace GravityStand.Win
 
                 if (ProductReadyTask.IsCompleted && !string.IsNullOrEmpty(smokeTab) && mainTabs != null)
                 {
-                    for (int ti = 0; ti < mainTabs.TabPages.Count; ti++)
-                    {
-                        if (mainTabs.TabPages[ti].Text.IndexOf(smokeTab, StringComparison.OrdinalIgnoreCase) >= 0)
-                        {
-                            mainTabs.SelectedIndex = ti;
-                            break;
-                        }
-                    }
+                    SelectMainTab(smokeTab);
+                }
+
+                if (ProductReadyTask.IsCompleted && !string.IsNullOrEmpty(smokePlan) && plannerTab != null)
+                {
+                    SelectMainTab("Планировщик");
+                    await RunSmokePlanner();
                 }
 
                 if (ProductReadyTask.IsCompleted && !string.IsNullOrEmpty(smokeEvent) && voyager != null)
@@ -2813,7 +2936,10 @@ namespace GravityStand.Win
                     + "voyagerSamples=" + (voyager != null ? voyager.SampleCount.ToString(CultureInfo.InvariantCulture) : "null") + "\r\n"
                     + "voyagerState:\r\n" + (voyagerStateBox != null ? voyagerStateBox.Text : "") + "\r\n"
                     + "voyagerEventDetails:\r\n" + (voyagerEventDetails != null ? voyagerEventDetails.Text : "") + "\r\n"
-                    + "details:\r\n" + detailsBox.Text + "\r\n";
+                    + "details:\r\n" + detailsBox.Text + "\r\n"
+                    + "plannerStatus=" + (plannerTab != null ? plannerTab.SmokeStatus : "null") + "\r\n"
+                    + "plannerOverlay=" + (map != null && map.HasPlannerRoute) + "\r\n"
+                    + "plannerDetails:\r\n" + (plannerTab != null ? plannerTab.SmokeText : "") + "\r\n";
                 if (smokeImagePath != null)
                 {
                     await Task.Delay(500);

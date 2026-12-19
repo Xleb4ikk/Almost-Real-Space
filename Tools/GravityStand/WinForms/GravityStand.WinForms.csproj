@@ -40,6 +40,25 @@
     <Compile Include="$(GalilegoScripts)GravityStand\GravityStandEphemerisPlan.cs" Link="Game\GravityStandEphemerisPlan.cs" />
     <Compile Include="$(GalilegoScripts)GravityStand\GravityStandEphemerisService.cs" Link="Game\GravityStandEphemerisService.cs" />
     <Compile Include="$(GalilegoScripts)GravityStand\GravityStandNasaReference.cs" Link="Game\GravityStandNasaReference.cs" />
+
+    <!-- Game maneuver planner (same pure-C# engine + controller as the tablet) -->
+    <Compile Include="$(GalilegoScripts)Trajectory\Planner\**\*.cs" LinkBase="Game\Planning" />
+    <Compile Include="$(GalilegoScripts)Tablet\Nav\Planner\PlannerController.cs" Link="Game\Tablet\PlannerController.cs" />
+    <Compile Include="$(GalilegoScripts)Tablet\Nav\Planner\PlanExport.cs" Link="Game\Tablet\PlanExport.cs" />
+    <Compile Include="$(GalilegoScripts)Tablet\Nav\Planner\GamePlannerWorld.cs" Link="Game\Tablet\GamePlannerWorld.cs" />
+    <Compile Include="$(GalilegoScripts)Tablet\Nav\Planner\GamePlannerPropagator.cs" Link="Game\Tablet\GamePlannerPropagator.cs" />
+    <Compile Include="$(GalilegoScripts)Tablet\Nav\ManeuverPlan.cs" Link="Game\Tablet\ManeuverPlan.cs" />
+    <Compile Include="$(GalilegoScripts)Tablet\Nav\NavRouteModel.cs" Link="Game\Tablet\NavRouteModel.cs" />
+    <Compile Include="$(GalilegoScripts)Spacecraft\Spacecraft.cs" Link="Game\Spacecraft\Spacecraft.cs" />
+    <Compile Include="$(GalilegoScripts)Spacecraft\SpacecraftPhysics.cs" Link="Game\Spacecraft\SpacecraftPhysics.cs" />
+    <Compile Include="$(GalilegoScripts)Spacecraft\IntegratorPolicy.cs" Link="Game\Spacecraft\IntegratorPolicy.cs" />
+    <Compile Include="$(GalilegoScripts)Spacecraft\Dynamics\CachedGravitySource.cs" Link="Game\Spacecraft\CachedGravitySource.cs" />
+    <Compile Include="$(GalilegoScripts)Spacecraft\Dynamics\GravitySource.cs" Link="Game\Spacecraft\GravitySource.cs" />
+    <Compile Include="$(GalilegoScripts)Spacecraft\Dynamics\DragSource.cs" Link="Game\Spacecraft\DragSource.cs" />
+    <Compile Include="$(GalilegoScripts)Spacecraft\Dynamics\DynamicsContribution.cs" Link="Game\Spacecraft\DynamicsContribution.cs" />
+    <Compile Include="$(GalilegoScripts)Spacecraft\Dynamics\IDynamicsSource.cs" Link="Game\Spacecraft\IDynamicsSource.cs" />
+    <Compile Include="PlannerOverlay.cs" />
+    <Compile Include="PlannerTab.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\..\Assets\StreamingAssets\GravityStand\solar100_1976.json" Link="StreamingAssets\GravityStand\solar100_1976.json" CopyToOutputDirectory="PreserveNewest" />

@@ -26,6 +26,7 @@ namespace GravityStand.Win
 
         public event Action<int> BodyClicked;
         public event Action<int> VoyagerEventClicked;
+        public event Action<int> PlannerNodeClicked;
 
         private readonly Font fontSmall = new Font("Segoe UI", 8f);
         private readonly Font fontTiny = new Font("Segoe UI", 7f);
@@ -50,6 +51,12 @@ namespace GravityStand.Win
         private int hoveredVoyagerEvent = -1;
         private float[] voyagerScreenX;
         private float[] voyagerScreenY;
+
+        private PlannerRouteOverlay plannerRoute;
+        private bool showPlannerRoute = true;
+        private int hoveredPlannerNode = -1;
+        private float[] plannerScreenX;
+        private float[] plannerScreenY;
 
         private double[] worldXAu;
         private double[] worldYAu;
@@ -110,6 +117,20 @@ namespace GravityStand.Win
                 if (showVoyager == value) return;
                 showVoyager = value;
                 if (!showVoyager) hoveredVoyagerEvent = -1;
+                Invalidate();
+            }
+        }
+
+        public bool HasPlannerRoute => plannerRoute != null && plannerRoute.Valid && plannerRoute.XAu.Count >= 2;
+
+        public bool ShowPlannerRoute
+        {
+            get => showPlannerRoute;
+            set
+            {
+                if (showPlannerRoute == value) return;
+                showPlannerRoute = value;
+                if (!showPlannerRoute) hoveredPlannerNode = -1;
                 Invalidate();
             }
         }
@@ -238,6 +259,45 @@ namespace GravityStand.Win
             Invalidate();
         }
 
+        public void SetPlannerRoute(PlannerRouteOverlay route)
+        {
+            plannerRoute = route;
+            hoveredPlannerNode = -1;
+            RefreshPlannerScreen();
+            Invalidate();
+        }
+
+        public void ClearPlannerRoute()
+        {
+            SetPlannerRoute(null);
+        }
+
+        /// <summary>Frame the Sun and the whole planned trajectory / maneuver nodes.</summary>
+        public void FitPlannerRoute()
+        {
+            if (!HasPlannerRoute) return;
+            double maxR = 0d;
+            for (int i = 0; i < plannerRoute.XAu.Count; i++)
+            {
+                double x = plannerRoute.XAu[i], y = plannerRoute.YAu[i];
+                double r = Math.Sqrt(x * x + y * y);
+                if (r > maxR) maxR = r;
+            }
+
+            if (plannerRoute.Nodes != null)
+            {
+                for (int i = 0; i < plannerRoute.Nodes.Count; i++)
+                {
+                    PlannerRouteNode n = plannerRoute.Nodes[i];
+                    double r = Math.Sqrt(n.XAu * n.XAu + n.YAu * n.YAu);
+                    if (r > maxR) maxR = r;
+                }
+            }
+
+            if (maxR < 1d) maxR = 1d;
+            SetView(0d, 0d, FitSpanForRadius(maxR));
+        }
+
         private double FitSpanForRadius(double maxRAu)
         {
             double w = Math.Max(1d, ClientSize.Width);
@@ -298,6 +358,10 @@ namespace GravityStand.Win
             hoveredVoyagerEvent = -1;
             voyagerScreenX = null;
             voyagerScreenY = null;
+            plannerRoute = null;
+            hoveredPlannerNode = -1;
+            plannerScreenX = null;
+            plannerScreenY = null;
             Invalidate();
         }
 
@@ -430,6 +494,31 @@ namespace GravityStand.Win
             }
 
             RefreshVoyagerScreen();
+            RefreshPlannerScreen();
+        }
+
+        private void RefreshPlannerScreen()
+        {
+            if (!HasPlannerRoute)
+            {
+                plannerScreenX = null;
+                plannerScreenY = null;
+                return;
+            }
+
+            int n = plannerRoute.XAu.Count;
+            if (plannerScreenX == null || plannerScreenX.Length != n)
+            {
+                plannerScreenX = new float[n];
+                plannerScreenY = new float[n];
+            }
+
+            for (int i = 0; i < n; i++)
+            {
+                PointF s = WorldToScreen(plannerRoute.XAu[i], plannerRoute.YAu[i]);
+                plannerScreenX[i] = s.X;
+                plannerScreenY[i] = s.Y;
+            }
         }
 
         private void RefreshVoyagerScreen()
@@ -794,7 +883,233 @@ namespace GravityStand.Win
             }
         }
 
-        private bool TryEvaluateVoyagerAu(double seconds, out double xAu, out double yAu)
+        // ------------------------------------------------------------- Planner draft overlay
+
+        private static Color PlannerNodeColor(PlannerRouteNode n)
+        {
+            if (n.IsFlyby) return Color.FromArgb(255, 246, 184, 104);
+            if (n.IsDeparture) return Color.FromArgb(255, 126, 222, 255);
+            if (n.IsCapture) return Color.FromArgb(255, 255, 132, 196);
+            if (n.IsArrival) return Color.FromArgb(255, 236, 246, 240);
+            return Color.FromArgb(255, 158, 214, 255);
+        }
+
+        private static float PlannerNodeRadius(PlannerRouteNode n, bool hovered)
+        {
+            if (hovered) return 7.4f;
+            if (n.IsFlyby) return 5.6f;
+            if (n.IsDeparture || n.IsCapture) return 5.0f;
+            return 4.0f;
+        }
+
+        private PointF PlannerPathPoint(int i)
+        {
+            return new PointF(plannerScreenX[i], plannerScreenY[i]);
+        }
+
+        private void DrawPlannerPath(Graphics g)
+        {
+            if (!showPlannerRoute || !HasPlannerRoute || plannerScreenX == null) return;
+            int n = plannerRoute.XAu.Count;
+            if (n < 2) return;
+            double tcur = CurrentSeconds;
+            double t0 = plannerRoute.Times[0];
+            double t1 = plannerRoute.Times[n - 1];
+
+            var past = new List<PointF>();
+            var future = new List<PointF>();
+            if (tcur <= t0)
+            {
+                for (int i = 0; i < n; i++) future.Add(PlannerPathPoint(i));
+            }
+            else if (tcur >= t1)
+            {
+                for (int i = 0; i < n; i++) past.Add(PlannerPathPoint(i));
+            }
+            else
+            {
+                int split = 1;
+                while (split < n && plannerRoute.Times[split] <= tcur) split++;
+                for (int i = 0; i < split; i++) past.Add(PlannerPathPoint(i));
+                if (split < n)
+                {
+                    double ta = plannerRoute.Times[split - 1];
+                    double tb = plannerRoute.Times[split];
+                    double f = tb > ta ? Math.Max(0d, Math.Min(1d, (tcur - ta) / (tb - ta))) : 0d;
+                    PointF pa = PlannerPathPoint(split - 1);
+                    PointF pb = PlannerPathPoint(split);
+                    var cut = new PointF((float)(pa.X + (pb.X - pa.X) * f), (float)(pa.Y + (pb.Y - pa.Y) * f));
+                    past.Add(cut);
+                    future.Add(cut);
+                    for (int i = split; i < n; i++) future.Add(PlannerPathPoint(i));
+                }
+            }
+
+            // Planned (not yet flown) part: pink dashed, like the tablet route / planned map path.
+            if (future.Count >= 2)
+            {
+                using (var pen = new Pen(Color.FromArgb(205, 255, 122, 186), 1.9f))
+                {
+                    pen.DashStyle = DashStyle.Dash;
+                    pen.DashPattern = new[] { 6f, 4f };
+                    g.DrawLines(pen, future.ToArray());
+                }
+            }
+
+            // Flown part (stand clock is after the planned impulse): ice solid.
+            if (past.Count >= 2)
+            {
+                g.DrawLines(GetPen(Color.FromArgb(235, 126, 222, 255), 2.3f), past.ToArray());
+            }
+        }
+
+        private void DrawPlannerLegend(Graphics g, int w)
+        {
+            if (!showPlannerRoute || !HasPlannerRoute) return;
+            var lines = new List<string>();
+            var colors = new List<Color>();
+            lines.Add(plannerRoute.Title);
+            colors.Add(Color.FromArgb(255, 170, 226, 255));
+            foreach (string l in WrapTooltipLines(g, fontSmall, plannerRoute.Subtitle, 350f))
+            {
+                lines.Add(l);
+                colors.Add(Color.FromArgb(235, 224, 240, 246));
+            }
+
+            if (!string.IsNullOrEmpty(plannerRoute.Warning))
+            {
+                foreach (string l in WrapTooltipLines(g, fontSmall, plannerRoute.Warning, 350f))
+                {
+                    lines.Add(l);
+                    colors.Add(Color.FromArgb(255, 255, 190, 120));
+                }
+            }
+
+            float maxW = 0f;
+            for (int i = 0; i < lines.Count; i++)
+            {
+                float lw = g.MeasureString(lines[i], fontSmall).Width;
+                if (lw > maxW) maxW = lw;
+            }
+
+            float lineH = fontSmall.GetHeight(g) + 1.5f;
+            float boxW = Math.Min(384f, maxW + 14f);
+            float boxH = lines.Count * lineH + 8f;
+            float bx = Math.Max(4f, w - boxW - 10f);
+            float by = 8f;
+            g.FillRectangle(GetBrush(Color.FromArgb(220, 6, 14, 18)), bx, by, boxW, boxH);
+            g.DrawRectangle(GetPen(Color.FromArgb(210, 118, 200, 246), 1.1f), bx, by, boxW, boxH);
+            float ty = by + 4f;
+            for (int i = 0; i < lines.Count; i++)
+            {
+                g.DrawString(lines[i], fontSmall, GetBrush(colors[i]), bx + 6f, ty);
+                ty += lineH;
+            }
+        }
+
+        private void DrawPlannerMarkers(Graphics g, int w, int h)
+            if (!showPlannerRoute || !HasPlannerRoute) return;
+            var labels = new List<TagLabel>();
+            for (int i = 0; i < plannerRoute.Nodes.Count; i++)
+            {
+                PlannerRouteNode node = plannerRoute.Nodes[i];
+                PointF s = WorldToScreen(node.XAu, node.YAu);
+                if (s.X < -40f || s.Y < -30f || s.X > w + 40f || s.Y > h + 30f) continue;
+                bool hovered = i == hoveredPlannerNode;
+                Color fill = PlannerNodeColor(node);
+                float radius = PlannerNodeRadius(node, hovered);
+                PointF[] poly = Diamond(s, radius);
+                g.FillPolygon(GetBrush(fill), poly);
+                g.DrawPolygon(GetPen(Color.FromArgb(255, 10, 16, 20), 1.2f), poly);
+                if (node.IsFlyby)
+                {
+                    g.FillEllipse(GetBrush(Color.FromArgb(255, 255, 250, 236)), s.X - 1.4f, s.Y - 1.4f, 2.8f, 2.8f);
+                }
+                else if (node.IsDeparture || node.IsCapture)
+                {
+                    g.FillEllipse(GetBrush(Color.FromArgb(255, 18, 24, 30)), s.X - 1.4f, s.Y - 1.4f, 2.8f, 2.8f);
+                }
+
+                if (hovered)
+                {
+                    g.DrawEllipse(GetPen(Color.FromArgb(240, 230, 248, 255), 1.6f), s.X - 10.5f, s.Y - 10.5f, 21f, 21f);
+                }
+
+                string text = string.IsNullOrEmpty(node.MapLabel) ? (node.Number + " " + node.RoleLabel) : node.MapLabel;
+                int priority = hovered ? 0 : node.IsFlyby ? 1 : node.IsDeparture ? 2 : node.IsCapture ? 3 : 5;
+                labels.Add(new TagLabel { Text = text, X = s.X + 9f, Y = s.Y + 6f, Color = fill, Priority = priority });
+            }
+
+            labels.Sort((a, b) =>
+            {
+                int c = a.Priority.CompareTo(b.Priority);
+                if (c != 0) return c;
+                c = a.Y.CompareTo(b.Y);
+                return c != 0 ? c : a.X.CompareTo(b.X);
+            });
+            var placed = new List<RectangleF>();
+            foreach (TagLabel label in labels) TryDrawTag(g, label.Text, label.X, label.Y, label.Color, w, h, placed);
+        }
+
+        private void DrawPlannerNodeTooltip(Graphics g, int w, int h, PlannerRouteNode node)
+        {
+            PointF s = WorldToScreen(node.XAu, node.YAu);
+            string text = node.TooltipLines != null && node.TooltipLines.Length > 0
+                ? string.Join("\n", node.TooltipLines)
+                : (node.RoleLabel + " " + node.Label);
+            List<string> lines = WrapTooltipLines(g, fontSmall, text, 360f);
+            float maxW = 0f;
+            foreach (string line in lines)
+            {
+                if (line.Length == 0) continue;
+                float lw = g.MeasureString(line, fontSmall).Width;
+                if (lw > maxW) maxW = lw;
+            }
+
+            float lineH = fontSmall.GetHeight(g) + 1.5f;
+            float boxW = Math.Min(392f, maxW + 14f);
+            float boxH = lines.Count * lineH + 9f;
+            float bx = Math.Min(Math.Max(4f, s.X + 14f), Math.Max(4f, w - boxW - 4f));
+            float by = s.Y - boxH - 10f;
+            if (by < 4f) by = Math.Min(Math.Max(4f, s.Y + 14f), Math.Max(4f, h - boxH - 4f));
+            Color accent = PlannerNodeColor(node);
+            g.FillRectangle(GetBrush(Color.FromArgb(242, 8, 16, 18)), bx, by, boxW, boxH);
+            g.DrawRectangle(GetPen(accent, 1.2f), bx, by, boxW, boxH);
+            float ty = by + 4f;
+            for (int i = 0; i < lines.Count; i++)
+            {
+                if (lines[i].Length > 0)
+                {
+                    Color c = i == 0 ? accent : Color.FromArgb(240, 244, 250, 244);
+                    g.DrawString(lines[i], fontSmall, GetBrush(c), bx + 7f, ty);
+                }
+
+                ty += lineH;
+            }
+        }
+
+        private int PickPlannerNode(Point p)
+        {
+            if (!showPlannerRoute || !HasPlannerRoute) return -1;
+            int best = -1;
+            float bestD2 = 15f * 15f;
+            for (int i = 0; i < plannerRoute.Nodes.Count; i++)
+            {
+                PlannerRouteNode node = plannerRoute.Nodes[i];
+                PointF s = WorldToScreen(node.XAu, node.YAu);
+                float dx = p.X - s.X;
+                float dy = p.Y - s.Y;
+                float d2 = dx * dx + dy * dy;
+                if (d2 < bestD2)
+                {
+                    bestD2 = d2;
+                    best = i;
+                }
+            }
+
+            return best;
+        }
+
         {
             xAu = 0d;
             yAu = 0d;
@@ -1137,6 +1452,10 @@ namespace GravityStand.Win
             // Voyager 2 flight path (past bright, future dim)
             DrawVoyagerPath(g);
 
+            // Planner draft trajectory (flown ice / future pink dashed)
+            DrawPlannerPath(g);
+            DrawPlannerLegend(g, w);
+
             // Bodies
             string[] kindOrder = { "tno", "asteroid", "dwarf", "moon", "planet" };
             foreach (string kind in kindOrder)
@@ -1166,6 +1485,9 @@ namespace GravityStand.Win
 
             // Voyager 2 event markers and current position
             DrawVoyagerMarkers(g, w, h);
+
+            // Planner maneuver nodes
+            DrawPlannerMarkers(g, w, h);
 
             // Hover/selected rings
             if (SelectedIndex >= 0 && SelectedIndex < n)
@@ -1216,7 +1538,11 @@ namespace GravityStand.Win
                 g.DrawString(tip, fontSmall, GetBrush(Color.FromArgb(238, 251, 246)), bx + 4, by + 2);
             }
 
-            if (showVoyager && hoveredVoyagerEvent >= 0 && hoveredVoyagerEvent < voyager.Events.Length)
+            if (showPlannerRoute && hoveredPlannerNode >= 0 && plannerRoute != null && hoveredPlannerNode < plannerRoute.Nodes.Count)
+            {
+                DrawPlannerNodeTooltip(g, w, h, plannerRoute.Nodes[hoveredPlannerNode]);
+            }
+            else if (showVoyager && hoveredVoyagerEvent >= 0 && hoveredVoyagerEvent < voyager.Events.Length)
             {
                 DrawVoyagerEventTooltip(g, w, h, voyager.Events[hoveredVoyagerEvent]);
             }
@@ -1296,6 +1622,12 @@ namespace GravityStand.Win
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
+            if (hoveredPlannerNode != -1)
+            {
+                hoveredPlannerNode = -1;
+                Invalidate();
+            }
+
             if (hoveredVoyagerEvent != -1)
             {
                 hoveredVoyagerEvent = -1;
@@ -1347,14 +1679,21 @@ namespace GravityStand.Win
                 return;
             }
 
-            int evHit = PickVoyagerEvent(e.Location);
+            int pnHit = PickPlannerNode(e.Location);
+            if (pnHit != hoveredPlannerNode)
+            {
+                hoveredPlannerNode = pnHit;
+                Invalidate();
+            }
+
+            int evHit = pnHit >= 0 ? -1 : PickVoyagerEvent(e.Location);
             if (evHit != hoveredVoyagerEvent)
             {
                 hoveredVoyagerEvent = evHit;
                 Invalidate();
             }
 
-            int hit = evHit >= 0 ? -1 : PickBody(e.Location);
+            int hit = pnHit >= 0 || evHit >= 0 ? -1 : PickBody(e.Location);
             if (hit != HoveredIndex)
             {
                 HoveredIndex = hit;
@@ -1369,6 +1708,13 @@ namespace GravityStand.Win
             down = false;
             Capture = false;
             if (dragging) return;
+            int pnHit = PickPlannerNode(e.Location);
+            if (pnHit >= 0)
+            {
+                PlannerNodeClicked?.Invoke(pnHit);
+                return;
+            }
+
             int evHit = PickVoyagerEvent(e.Location);
             if (evHit >= 0)
             {
