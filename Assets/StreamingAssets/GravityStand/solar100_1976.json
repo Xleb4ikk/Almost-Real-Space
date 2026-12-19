@@ -442,7 +442,7 @@
    "systemGmKm3S2": 126712761.6438,
    "systemBarycenterId": "5",
    "parentIndex": 0,
-   "j2": 0.0146965735,
+   "j2": 0.0146965063,
    "j4": -0.0005866085,
    "j6": 3.42007e-05,
    "c22": 0.0,
@@ -452,7 +452,7 @@
     -0.0358132704983406,
     0.9992518137483731
    ],
-   "oblatenessSource": "Helled & Howard (2024) arXiv:2407.05853 Table 1 (NASA/JPL planetary data compilation; Juno/Cassini values), retrieved 2026-12-18",
+   "oblatenessSource": "NASA/JPL JUP365.26 (jup365.cmt J502=1.46965063e-2, J504, J506; Rref=71,492 km, unnormalized); retrieved 2026-12-19",
    "poleSource": "NASA/JPL NAIF pck00011.tpc (IAU WGCCRE 2015; Earth/Moon from IAU 2009), RA=268.056595 Dec=64.495303 deg, rotated from ICRF equator to ecliptic J2000 with obliquity 84381.412 arcsec; retrieved 2026-12-18"
   },
   {

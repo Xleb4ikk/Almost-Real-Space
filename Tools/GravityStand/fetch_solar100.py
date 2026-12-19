@@ -62,9 +62,9 @@ OBLATENESS = {
         r=3396000.0, ra=317.269202, dec=54.432516,
         src="NASA/JPL PDS MRO120F SHADR (Konopliv et al. 2020), pds-geosciences.wustl.edu/mro/mro-m-rss-5-sdp-v1/mrors_1xxx/data/shadr/jgmro_120f_sha.tab, retrieved 2026-12-18 (normalized C20/C40/C60 converted)"),
     "Jupiter": dict(
-        j2=0.0146965735, j4=-0.0005866085, j6=0.0000342007,
+        j2=0.0146965063, j4=-0.0005866085, j6=0.0000342007,
         r=71492000.0, ra=268.056595, dec=64.495303,
-        src="Helled & Howard (2024) arXiv:2407.05853 Table 1 (NASA/JPL planetary data compilation; Juno/Cassini values), retrieved 2026-12-18"),
+        src="NASA/JPL JUP365.26 (jup365.cmt J502=1.46965063e-2, J504, J506; Rref=71,492 km, unnormalized); retrieved 2026-12-19"),
     "Saturn": dict(
         j2=0.016290573, j4=-0.000935314, j6=0.000086340,
         r=60330000.0, ra=40.589, dec=83.537,

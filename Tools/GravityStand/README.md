@@ -88,9 +88,9 @@ J2000), справа вкладки «Тела (100)», «Данные», «Св
   09.07.1979, 26.08.1981, 24.01.1986, 25.08.1989, 1990, 2000, 2016, 2026.
 * **Схема 2**: в JSON добавлены `j2`, `j4`, `j6`, `j2ReferenceRadiusMeters`, `polarAxisEcliptic`
   (единичный полюс в эклиптике J2000), `oblatenessSource`, `poleSource` для Солнца, Земли, Луны,
-  Марса, Юпитера, Сатурна, Урана, Нептуна. Источники (получены 2026-12-18): JPL D-32296 Appendix C
-  (GGM02C Земля, LP150Q Луна), NASA/JPL PDS MRO120F (Марс), Helled & Howard (2024)
-  arXiv:2407.05853 Table 1 (Juno/Cassini для Юпитера/Сатурна), Helled, Anderson & Schubert (2010)
+  Марса, Юпитера, Сатурна, Урана, Нептуна. Источники (получены 2026-12-18; Юпитер — 2026-12-19): JPL D-32296 Appendix C
+  (GGM02C Земля, LP150Q Луна), NASA/JPL PDS MRO120F (Марс), NASA/JPL JUP365.26 `jup365.cmt` (Юпитер, J502/J504/J506),
+  Helled & Howard (2024) arXiv:2407.05853 Table 1 (Cassini для Сатурна), Helled, Anderson & Schubert (2010)
   arXiv:1006.3840 Table 1 (JPL для Урана/Нептуна; J6 не измерен — 0), полюса — NAIF `pck00011.tpc`
   (IAU WGCCRE 2015). Все коэффициенты ненормированные на указанный экваториальный радиус.
 * **Эталон NASA для сравнения**: `Assets/StreamingAssets/GravityStand/nasa_reference.bin` (формат `GSNASA01`,

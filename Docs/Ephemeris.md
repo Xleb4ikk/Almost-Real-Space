@@ -116,8 +116,9 @@ the ship and the baked trajectories are consistent and J2 is not counted twice.
 `solar100_1976.json` (schema 2) carries `j2`, `j4`, `j6`, `j2ReferenceRadiusMeters`,
 `polarAxisEcliptic` (unit vector in ecliptic J2000) and provenance strings `oblatenessSource` /
 `poleSource` for Sun, Earth, Moon, Mars, Jupiter, Saturn, Uranus and Neptune. Sources retrieved
-2026-12-18: NASA/JPL D-32296 Appendix C (GGM02C Earth and LP150Q Moon), NASA/JPL PDS MRO120F
-(Mars), Helled & Howard (2024) arXiv:2407.05853 Table 1 (Juno/Cassini Jupiter/Saturn), Helled,
+2026-12-18 (Jupiter 2026-12-19): NASA/JPL D-32296 Appendix C (GGM02C Earth and LP150Q Moon), NASA/JPL PDS MRO120F
+(Mars), NASA/JPL JUP365.26 `jup365.cmt` (Jupiter J502/J504/J506), Helled & Howard (2024) arXiv:2407.05853 Table 1
+(Cassini Saturn), Helled,
 Anderson & Schubert (2010) arXiv:1006.3840 Table 1 (JPL Uranus/Neptune; J6 undetected set to 0),
 and poles from NAIF `pck00011.tpc` (IAU WGCCRE 2015; Earth/Moon from IAU 2009). The values are
 not fitted to NASA DE441.
