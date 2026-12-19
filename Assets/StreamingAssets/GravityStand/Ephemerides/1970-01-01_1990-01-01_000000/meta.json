@@ -1,0 +1,21 @@
+{
+ "startUtc": "1970-01-01T00:00:00Z",
+ "endUtc": "1990-01-01T00:00:00Z",
+ "spanYears": 20.013699169200525,
+ "spanSeconds": 631152016.9999077,
+ "bodyCount": 99,
+ "segmentCount": 138943,
+ "bytes": 43357641,
+ "bakeSeconds": 302.8394071,
+ "createdAtUtc": "2026-12-19T16:21:32Z",
+ "settingsDescription": "DOP853 fixed, шаг≤900 с, фаза/шаг 0.08, degree 12, равномерный шаг + Hermite-выборка узлов, BE2 (float64), 1PN=Солнце, J2/J4/J6=вкл, DE441=вкл, банк=1.0 м, скрытых малых тел DE441=378, ΣGM=9.056193E+012 м³/с²",
+ "degree": 12,
+ "phasePerStep": 0.08,
+ "maxStepSeconds": 900,
+ "solar1Pn": true,
+ "useUniformSteps": true,
+ "useBodyOblateness": true,
+ "useDe441Perturbers": true,
+ "perturberCount": 378,
+ "perturberTotalGmM3S2": 9056193191603.402
+}
