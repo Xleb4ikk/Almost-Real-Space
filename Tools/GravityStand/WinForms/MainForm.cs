@@ -33,12 +33,19 @@ namespace GravityStand.Win
         private readonly string smokeTab;
         private readonly string smokeCompare;
         private readonly string smokeEvent;
+        private readonly string smokePlan;
+        private readonly string smokeEphemeris;
         private readonly TaskCompletionSource<bool> productReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         private TabControl mainTabs;
 
         // Controls
         private Label epochLabel;
         private TextBox endDateBox;
+        private ComboBox ephemerisCombo;
+        private Button ephemerisRefreshButton;
+        private ToolTip ephemerisTip;
+        private bool ephemerisListUpdating;
+        private List<EphemerisEntry> ephemerisEntries = new List<EphemerisEntry>();
         private Button generateButton;
         private Button cancelButton;
         private ProgressBar progressBar;
@@ -125,8 +132,17 @@ namespace GravityStand.Win
 
         private readonly List<string> logLines = new List<string>(1024);
 
+        private sealed class EphemerisEntry
+        {
+            public string Directory;
+            public string Display;
+            public string EndLabel;
+            public double EndSeconds;
+            public bool Prebaked;
+        }
+
         public MainForm(string smokeImagePath = null, string smokeEnd = null, string smokeJump = null, string smokeBody = null, string smokeFit = null,
-            string smokeTab = null, string smokeCompare = null, string smokeEvent = null)
+            string smokeTab = null, string smokeCompare = null, string smokeEvent = null, string smokePlan = null, string smokeEphemeris = null)
         {
             this.smokeImagePath = smokeImagePath;
             this.smokeEnd = smokeEnd;
@@ -136,6 +152,8 @@ namespace GravityStand.Win
             this.smokeTab = smokeTab;
             this.smokeCompare = smokeCompare;
             this.smokeEvent = smokeEvent;
+            this.smokePlan = smokePlan;
+            this.smokeEphemeris = smokeEphemeris;
             Text = "Gravity Stand — Солнечная система · 100 тел · эпоха 20.08.1976 00:00 UTC";
             Width = 1480;
             Height = 900;
@@ -145,7 +163,7 @@ namespace GravityStand.Win
 
             BuildUi();
             LoadDataset();
-            if (dataset != null && smokeEnd == null) StartDefaultLoad();
+            if (dataset != null && smokeEnd == null && string.IsNullOrEmpty(smokeEphemeris)) StartDefaultLoad();
             uiTimer = new System.Windows.Forms.Timer { Interval = 33 };
             uiTimer.Tick += (s, e) => UiTimerTick();
             uiTimer.Start();
@@ -172,8 +190,15 @@ namespace GravityStand.Win
             topLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
             top.Controls.Add(topLayout);
 
-            // Row 0: dataset epoch + end date + generate + progress
-            var genRow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, WrapContents = true, Margin = new Padding(0) };
+            // Row 0: line 1 = epoch + end date + generate + presets; line 2 = ready ephemerides + progress
+            var genHost = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0) };
+            genHost.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            genHost.RowStyles.Add(new RowStyle(SizeType.Absolute, 30f));
+            genHost.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            topLayout.Controls.Add(genHost, 0, 0);
+
+            var genRow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, WrapContents = false, Margin = new Padding(0) };
+            genHost.Controls.Add(genRow, 0, 0);
             genRow.Controls.Add(new Label { Text = "Эпоха: 20.08.1976 00:00 UTC", AutoSize = true, Margin = new Padding(3, 7, 12, 3) });
             epochLabel = new Label { Text = "Epoch TDB JD …", AutoSize = true, Margin = new Padding(3, 7, 14, 3), ForeColor = SystemColors.GrayText };
             genRow.Controls.Add(epochLabel);
@@ -190,11 +215,29 @@ namespace GravityStand.Win
             AddPresetButton(genRow, "1990", "01.01.1990 00:00:00");
             AddPresetButton(genRow, "2000", "01.01.2000 00:00:00");
             AddPresetButton(genRow, "2026", "01.01.2026 00:00:00");
-            progressBar = new ProgressBar { Width = 220, Height = 16, Margin = new Padding(10, 5, 6, 3), Style = ProgressBarStyle.Continuous, Maximum = 1000 };
-            genRow.Controls.Add(progressBar);
+
+            var readyRow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, WrapContents = false, Margin = new Padding(0) };
+            genHost.Controls.Add(readyRow, 0, 1);
+            readyRow.Controls.Add(new Label { Text = "Готовые эфемериды:", AutoSize = true, Margin = new Padding(3, 6, 3, 3) });
+            ephemerisCombo = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList, Width = 320, Margin = new Padding(0, 2, 2, 2), MaxDropDownItems = 16
+            };
+            ephemerisCombo.SelectedIndexChanged += (s, e) =>
+            {
+                if (ephemerisListUpdating) return;
+                OnEphemerisSelected();
+            };
+            readyRow.Controls.Add(ephemerisCombo);
+            ephemerisRefreshButton = new Button { Text = "↻", Width = 28, Height = 24, Margin = new Padding(0, 2, 8, 1) };
+            ephemerisRefreshButton.Click += (s, e) => OnRefreshEphemerisListClicked();
+            ephemerisTip = new ToolTip();
+            ephemerisTip.SetToolTip(ephemerisRefreshButton, "Обновить список готовых эфемерид (предвычисленная + кэш)");
+            readyRow.Controls.Add(ephemerisRefreshButton);
+            progressBar = new ProgressBar { Width = 220, Height = 16, Margin = new Padding(8, 6, 6, 3), Style = ProgressBarStyle.Continuous, Maximum = 1000 };
+            readyRow.Controls.Add(progressBar);
             progressLabel = new Label { Text = "ожидание…", AutoSize = true, Margin = new Padding(2, 7, 3, 3), ForeColor = SystemColors.GrayText };
-            genRow.Controls.Add(progressLabel);
-            topLayout.Controls.Add(genRow, 0, 0);
+            readyRow.Controls.Add(progressLabel);
 
             // Row 1: current date + scrubber + playback
             var timeLayout = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, Height = 54, ColumnCount = 3, RowCount = 1, Margin = new Padding(0) };
@@ -688,6 +731,8 @@ namespace GravityStand.Win
                 LoadVoyagerMission();
                 InitComparisonCombo();
                 LoadNasaReference();
+                string prebaked = DataPaths.PrebakedDirectory;
+                RefreshEphemerisCombo(File.Exists(Path.Combine(prebaked, "manifest.txt")) ? prebaked : null);
                 SelectBody(selectedIndex, false);
                 statusMain.Text = "датасет 100 тел · загрузка предвычисленных эфемерид…";
             }
@@ -1155,6 +1200,277 @@ namespace GravityStand.Win
             voyagerStateBox.Text = sb.ToString();
         }
 
+        // ------------------------------------------------------------ generated ephemerides dropdown
+
+        private static bool SamePath(string a, string b)
+        {
+            if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+            try
+            {
+                string pa = Path.GetFullPath(a).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string pb = Path.GetFullPath(b).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                return string.Equals(pa, pb, StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        private EphemerisEntry BuildEphemerisEntry(string directory, bool prebaked)
+        {
+            string manifest = Path.Combine(directory, "manifest.txt");
+            if (!File.Exists(manifest)) return null;
+            GravityStandBakeInfo info = GravityStandEphemerisService.TryReadMeta(directory);
+            if (!prebaked && info == null) return null;
+
+            double endSeconds = 0d;
+            if (info != null && !string.IsNullOrEmpty(info.endUtc) && GravityStandTime.TryParseUtc(info.endUtc, out double utcJd))
+            {
+                endSeconds = clock.UtcJdToSeconds(utcJd);
+            }
+            else if (info != null && info.spanSeconds > 0d)
+            {
+                endSeconds = info.spanSeconds;
+            }
+            else if (prebaked && GravityStandTime.TryParseUtc(DataPaths.DefaultEndIso, out double defaultJd))
+            {
+                endSeconds = clock.UtcJdToSeconds(defaultJd);
+            }
+
+            if (!(endSeconds > 0d)) return null;
+            DateTime endDt = clock.SecondsToUtcDateTime(endSeconds);
+            string date = endDt.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture);
+            if (endDt.Hour != 0 || endDt.Minute != 0 || endDt.Second != 0)
+            {
+                date += " " + endDt.ToString("HH:mm", CultureInfo.InvariantCulture);
+            }
+
+            double years = info != null && info.spanYears > 0d ? info.spanYears : endSeconds / GravityStandEphemerisService.YearSeconds;
+            string source = prebaked ? "предвычисленная" : "кэш";
+            return new EphemerisEntry
+            {
+                Directory = directory,
+                Display = date + " · " + years.ToString("F1", CultureInfo.InvariantCulture) + " г. · " + source,
+                EndLabel = endDt.ToString("dd.MM.yyyy HH:mm:ss", CultureInfo.InvariantCulture),
+                EndSeconds = endSeconds,
+                Prebaked = prebaked
+            };
+        }
+
+        /// <summary>
+        /// Rebuilds the "Готовые" dropdown from the prebaked product in StreamingAssets
+        /// and every complete baked product in the cache folder. Selection change loads
+        /// the chosen product immediately.
+        /// </summary>
+        private void RefreshEphemerisCombo(string selectDirectory)
+        {
+            if (ephemerisCombo == null || clock == null) return;
+            string prevSelected = null;
+            if (ephemerisCombo.SelectedIndex >= 0 && ephemerisCombo.SelectedIndex < ephemerisEntries.Count)
+            {
+                prevSelected = ephemerisEntries[ephemerisCombo.SelectedIndex].Directory;
+            }
+
+            var entries = new List<EphemerisEntry>();
+            var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            string prebaked = DataPaths.PrebakedDirectory;
+            EphemerisEntry prebakedEntry = BuildEphemerisEntry(prebaked, true);
+            if (prebakedEntry != null)
+            {
+                entries.Add(prebakedEntry);
+                seenKeys.Add(Path.GetFileName(prebaked.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)));
+            }
+
+            string cacheRoot = DataPaths.CacheRoot;
+            if (Directory.Exists(cacheRoot))
+            {
+                foreach (string dir in Directory.GetDirectories(cacheRoot))
+                {
+                    string key = Path.GetFileName(dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                    if (seenKeys.Contains(key)) continue;
+                    try
+                    {
+                        EphemerisEntry entry = BuildEphemerisEntry(dir, false);
+                        if (entry != null && seenKeys.Add(key)) entries.Add(entry);
+                    }
+                    catch
+                    {
+                        // A half-written or unreadable cache folder is simply not listed.
+                    }
+                }
+            }
+
+            entries.Sort((a, b) =>
+            {
+                int c = a.EndSeconds.CompareTo(b.EndSeconds);
+                return c != 0 ? c : string.CompareOrdinal(a.Display, b.Display);
+            });
+
+            string target = selectDirectory;
+            if (string.IsNullOrEmpty(target)) target = prevSelected;
+            if (string.IsNullOrEmpty(target) && loaded != null) target = loaded.Directory;
+
+            ephemerisEntries = entries;
+            ephemerisListUpdating = true;
+            try
+            {
+                ephemerisCombo.Items.Clear();
+                float widest = ephemerisCombo.Width;
+                using (Graphics g = ephemerisCombo.CreateGraphics())
+                {
+                    foreach (EphemerisEntry entry in entries)
+                    {
+                        ephemerisCombo.Items.Add(entry.Display);
+                        float w = TextRenderer.MeasureText(g, entry.Display, ephemerisCombo.Font).Width + 28;
+                        if (w > widest) widest = w;
+                    }
+                }
+
+                if (entries.Count == 0)
+                {
+                    ephemerisCombo.Items.Add("(готовых эфемерид нет)");
+                    ephemerisCombo.SelectedIndex = 0;
+                    ephemerisCombo.DropDownWidth = ephemerisCombo.Width;
+                }
+                else
+                {
+                    ephemerisCombo.DropDownWidth = (int)Math.Min(900f, widest);
+                    int sel = -1;
+                    if (!string.IsNullOrEmpty(target))
+                    {
+                        for (int i = 0; i < entries.Count; i++)
+                        {
+                            if (SamePath(entries[i].Directory, target))
+                            {
+                                sel = i;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (sel < 0 && loaded != null)
+                    {
+                        for (int i = 0; i < entries.Count; i++)
+                        {
+                            if (SamePath(entries[i].Directory, loaded.Directory))
+                            {
+                                sel = i;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (sel < 0) sel = 0;
+                    ephemerisCombo.SelectedIndex = sel;
+                }
+            }
+            finally
+            {
+                ephemerisListUpdating = false;
+            }
+
+            ephemerisCombo.Enabled = !jobRunning && entries.Count > 0;
+        }
+
+        private void SelectEphemerisInCombo(string directory)
+        {
+            int sel = -1;
+            if (!string.IsNullOrEmpty(directory))
+            {
+                for (int i = 0; i < ephemerisEntries.Count; i++)
+                {
+                    if (SamePath(ephemerisEntries[i].Directory, directory))
+                    {
+                        sel = i;
+                        break;
+                    }
+                }
+            }
+
+            ephemerisListUpdating = true;
+            try
+            {
+                ephemerisCombo.SelectedIndex = sel;
+            }
+            finally
+            {
+                ephemerisListUpdating = false;
+            }
+        }
+
+        private void OnEphemerisSelected()
+        {
+            if (ephemerisListUpdating) return;
+            int idx = ephemerisCombo.SelectedIndex;
+            if (idx < 0 || idx >= ephemerisEntries.Count) return;
+            EphemerisEntry entry = ephemerisEntries[idx];
+            if (jobRunning)
+            {
+                AddLog("Дождитесь окончания текущей операции.");
+                SelectEphemerisInCombo(loaded != null ? loaded.Directory : null);
+                return;
+            }
+
+            endDateBox.Text = entry.EndLabel;
+            if (loaded != null && SamePath(loaded.Directory, entry.Directory))
+            {
+                AddLog("Эфемерида уже загружена: " + entry.Display);
+                return;
+            }
+
+            AddLog((entry.Prebaked ? "Загрузка предвычисленной эфемериды " : "Загрузка готовой эфемериды из кэша: ")
+                + entry.Display + " → " + entry.Directory);
+            StartLoadWorker(entry.Directory, entry.EndSeconds, entry.Prebaked);
+        }
+
+        private void OnRefreshEphemerisListClicked()
+        {
+            RefreshEphemerisCombo(loaded != null ? loaded.Directory : null);
+            AddLog("Список готовых эфемерид обновлён: " + ephemerisEntries.Count + " шт.");
+        }
+
+        private void SelectEphemerisForSmoke(string spec)
+        {
+            int idx = -1;
+            for (int i = 0; i < ephemerisEntries.Count; i++)
+            {
+                EphemerisEntry e = ephemerisEntries[i];
+                string key = Path.GetFileName(e.Directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                if (string.Equals(key, spec, StringComparison.OrdinalIgnoreCase)
+                    || SamePath(e.Directory, spec)
+                    || string.Equals(e.EndLabel, spec, StringComparison.OrdinalIgnoreCase)
+                    || e.Display.IndexOf(spec, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    idx = i;
+                    break;
+                }
+            }
+
+            if (idx >= 0)
+            {
+                ephemerisCombo.SelectedIndex = idx;
+                Application.DoEvents();
+            }
+            else
+            {
+                AddLog("SMOKE: готовая эфемерида «" + spec + "» не найдена в списке (" + ephemerisEntries.Count + ").");
+            }
+        }
+
+        private string FormatEphemerisListForSmoke()
+        {
+            var sb = new StringBuilder();
+            for (int i = 0; i < ephemerisEntries.Count; i++)
+            {
+                if (i > 0) sb.Append(" | ");
+                sb.Append(ephemerisEntries[i].Display);
+            }
+
+            return sb.ToString();
+        }
+
         private void StartDefaultLoad()
         {
             if (dataset == null) return;
@@ -1357,6 +1673,8 @@ namespace GravityStand.Win
             generateButton.Enabled = !running;
             cancelButton.Enabled = running;
             endDateBox.Enabled = !running;
+            if (ephemerisCombo != null) ephemerisCombo.Enabled = !running && ephemerisEntries.Count > 0;
+            if (ephemerisRefreshButton != null) ephemerisRefreshButton.Enabled = !running;
         }
 
         private void OnGenerateClicked()
@@ -1525,12 +1843,14 @@ namespace GravityStand.Win
                     MessageBox.Show(this, error, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
 
+                RefreshEphemerisCombo(loaded != null ? loaded.Directory : null);
                 return;
             }
 
             if (loadedResult == null || info == null)
             {
                 AddLog("Фоновая задача завершилась без результата.");
+                RefreshEphemerisCombo(loaded != null ? loaded.Directory : null);
                 return;
             }
 
@@ -1560,6 +1880,8 @@ namespace GravityStand.Win
             system = loadedResult.System;
             verification = verifyResult;
             spanSeconds = info.spanSeconds > 0d ? info.spanSeconds : loadedResult.SpanSeconds;
+            endDateBox.Text = clock.SecondsToUtcDateTime(spanSeconds).ToString("dd.MM.yyyy HH:mm:ss", CultureInfo.InvariantCulture);
+            RefreshEphemerisCombo(loadedResult.Directory);
             currentSeconds = 0d;
             playing = false;
             UpdatePlayButton();
@@ -2398,6 +2720,10 @@ namespace GravityStand.Win
                     endDateBox.Text = smokeEnd;
                     OnGenerateClicked();
                 }
+                else if (!string.IsNullOrEmpty(smokeEphemeris))
+                {
+                    SelectEphemerisForSmoke(smokeEphemeris);
+                }
 
                 Task completed = await Task.WhenAny(ProductReadyTask, Task.Delay(30000));
                 await Task.Yield();
@@ -2474,6 +2800,9 @@ namespace GravityStand.Win
                     + " span=" + spanSeconds.ToString("F0", CultureInfo.InvariantCulture) + "\r\n"
                     + "verify=" + (verification != null ? verification.worstBaryKm.ToString("F2", CultureInfo.InvariantCulture) : "null") + "\r\n"
                     + "jobRunning=" + jobRunning + " workerDone=" + workerDone + " workerError=" + workerError + " smEnd=" + smokeEnd + "\r\n"
+                    + "ephemerisCombo=" + (ephemerisCombo != null ? ephemerisCombo.Text : "null") + "\r\n"
+                    + "ephemerisItems=" + ephemerisEntries.Count.ToString(CultureInfo.InvariantCulture) + "\r\n"
+                    + "ephemerisList=" + FormatEphemerisListForSmoke() + "\r\n"
                     + "progress=" + progressLabel.Text + "\r\n"
                     + "comparisonSummary=" + (comparisonSummary != null ? comparisonSummary.Text : "") + "\r\n"
                     + "comparisonEpochs=" + (comparison != null ? comparison.Epochs.Count.ToString(CultureInfo.InvariantCulture) : "null") + "\r\n"
