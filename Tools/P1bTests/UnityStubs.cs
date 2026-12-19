@@ -179,6 +179,7 @@ namespace UnityEngine
         public static string streamingAssetsPath => string.Empty;
         public static bool isPlaying => false;
         public static bool isFocused => true;
+        public static System.Threading.CancellationToken exitCancellationToken => System.Threading.CancellationToken.None;
     }
 
     public static class Screen

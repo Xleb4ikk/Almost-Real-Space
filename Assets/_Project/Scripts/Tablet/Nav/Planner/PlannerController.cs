@@ -30,6 +30,11 @@ namespace Galilego.Tablet
         public bool OptimizeOrder = true;                    // перебирать порядок обхода промежуточных тел
         public bool LimitFlightTime = false;                 // по умолчанию время перелёта не ограничено
         public double MaxFlightDays = 365d;                  // лимит полного времени, когда LimitFlightTime
+        /// <summary>Готовый авто-предел полного времени (сут), когда LimitFlightTime снят: 0 — оценить
+        /// автоматически по геометрии маршрута (SuggestAutoFlightDays); &gt;0 — задать явно.</summary>
+        public double AutoMaxFlightDays = 0d;
+        /// <summary>Абсолютная граница прибытия (универсум-секунды), 0 — нет. Стенд ставит конец эфемериды.</summary>
+        public double HorizonS = 0d;
         public bool UseCurrentOrbit = true;
         public double ParkAltitudeKm = 300d;                 // «Задать»: высота перицентра орбиты отлёта
         public double ParkApoapsisKm = 300d;                 // «Задать»: высота апоцентра орбиты отлёта
@@ -82,6 +87,10 @@ namespace Galilego.Tablet
         public readonly List<TransferSolution> Windows = new List<TransferSolution>();
         public readonly List<RouteSolution> Routes = new List<RouteSolution>();
         public int Selected = -1;
+        /// <summary>Действующий предел полного времени последнего поиска маршрутов (сут), 0 — без предела.</summary>
+        public double EffectiveMaxFlightDays { get; private set; }
+        /// <summary>Предел был выбран автоматически по геометрии маршрута (пользователь не задавал лимит).</summary>
+        public bool AutoFlightLimitApplied { get; private set; }
         public PlanDraft Draft { get; private set; }
         public TransferSpec TransferSpec { get; private set; }
         public int PlannerId = 1;
@@ -129,6 +138,8 @@ namespace Galilego.Tablet
             }
 
             Windows.Clear(); Routes.Clear(); Grid = null; Draft = null; Selected = -1; Version++; WindowsVersion++;
+            EffectiveMaxFlightDays = 0d;
+            AutoFlightLimitApplied = false;
             if (World == null) { Status = "Нет мира."; return false; }
             if (World is IPlannerShipState shipState && !shipState.ShipIsFreeFlying)
             {
@@ -195,11 +206,25 @@ namespace Galilego.Tablet
                 if (Settings.Vias.Count == 0) { Status = "Добавьте промежуточное тело кнопкой «+»."; return false; }
                 if (Settings.Vias.Count > 4) { Status = "Слишком много промежуточных тел (до 4)."; return false; }
                 if (Settings.LimitFlightTime && !(Settings.MaxFlightDays > 0d)) { Status = "Задайте максимальное время полёта в сутках."; return false; }
+                AutoFlightLimitApplied = !Settings.LimitFlightTime && !(Settings.AutoMaxFlightDays > 0d);
+                double routeMaxDays = Settings.LimitFlightTime ? Settings.MaxFlightDays
+                    : (Settings.AutoMaxFlightDays > 0d ? Settings.AutoMaxFlightDays
+                        : MultiFlybyPlanner.SuggestAutoFlightDays(World, FromBody, Settings.To, Settings.Vias.ToArray(), now));
+                if (routeMaxDays > 0d && Settings.HorizonS > 0d)
+                {
+                    double remainingDays = (Settings.HorizonS - now) / 86400d;
+                    if (remainingDays < 0d) { remainingDays = 0d; }
+                    if (routeMaxDays > remainingDays) { routeMaxDays = remainingDays; }
+                }
+
+                if (routeMaxDays <= 0d) { AutoFlightLimitApplied = false; }
+                EffectiveMaxFlightDays = routeMaxDays;
                 rRq = new RouteRequest
                 {
                     From = FromBody, To = Settings.To, Via = Settings.Vias.ToArray(), OptimizeOrder = Settings.OptimizeOrder,
                     Capture = capture, ArrivalAltitudeM = arrKm * 1e3, CaptureEccentricity = captureE,
-                    MaxFlightDays = Settings.LimitFlightTime ? Settings.MaxFlightDays : 0d,
+                    MaxFlightDays = routeMaxDays,
+                    MaxArrivalTimeS = Settings.HorizonS > 0d ? Settings.HorizonS : 0d,
                     // Снимок орбиты корабля для фоновой проверки реального отлёта: воркер не имеет
                     // права трогать World.TryShipState/ShipBody (не потокобезопасны).
                     HasShipSnapshot = true,
@@ -291,8 +316,9 @@ namespace Galilego.Tablet
                 return;
             }
 
-            Status = searchNote + "Найдено маршрутов: " + Routes.Count
-                + (Settings.LimitFlightTime ? " · лимит " + Settings.MaxFlightDays.ToString("0.##") + " сут" : " · без лимита времени");
+            string limitText = Settings.LimitFlightTime ? " · лимит " + Settings.MaxFlightDays.ToString("0.##") + " сут"
+                : (EffectiveMaxFlightDays > 0d ? " · автолимит " + EffectiveMaxFlightDays.ToString("0.##") + " сут" : " · без лимита времени");
+            Status = searchNote + "Найдено маршрутов: " + Routes.Count + limitText;
             Selected = 0;
             Version++;
             WindowsVersion++;

@@ -26,5 +26,6 @@
     <Compile Include="$(GameScripts)Trajectory\Planner\PlannerEngine.cs" />
     <Compile Include="$(GameScripts)Trajectory\Planner\MultiFlybySearch.cs" />
     <Compile Include="$(GameScripts)Trajectory\Planner\MultiFlybyPlanner.cs" />
+    <Compile Include="$(GameScripts)Tablet\Nav\NavRouteModel.cs" />
   </ItemGroup>
 </Project>

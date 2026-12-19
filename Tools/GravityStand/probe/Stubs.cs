@@ -4,7 +4,12 @@ using System;
 
 namespace Galilego.Universe
 {
-    public sealed class AtmosphereProfile { public double TopAltitudeMeters; }
+    public sealed class AtmosphereProfile
+    {
+        public double TopAltitudeMeters;
+        public double ScaleHeightMeters;
+        public double SeaLevelDensityKgPerCubicMeter;
+    }
     public sealed class CloudProfile { }
     public sealed class TerrainProfile { }
     public sealed class TerrainModifier { }

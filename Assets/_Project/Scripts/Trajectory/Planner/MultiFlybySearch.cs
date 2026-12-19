@@ -33,6 +33,9 @@ namespace Galilego.Planning
         public double MinLegS = 86400d;
         /// <summary>Ограничение полного времени перелёта (с), 0 — не ограничивать.</summary>
         public double MaxFlightS;
+        /// <summary>Абсолютный предел времени прибытия (универсум-секунды), 0 — не ограничивать.
+        /// Нужен стенду с ограниченной эфемеридой: за её концом тела идут кеплеровым продолжением.</summary>
+        public double MaxTimeS;
         public double SearchSpanS;
         public double LeadTimeS = 300d;
 
@@ -111,6 +114,7 @@ namespace Galilego.Planning
             double flight = times[stops - 1] - times[0];
             if (!(flight > 0d)) { return false; }
             if (s.MaxFlightS > 0d && flight > s.MaxFlightS + 1e-6d) { return false; }
+            if (s.MaxTimeS > 0d && times[stops - 1] > s.MaxTimeS + 1e-3d) { return false; }
 
             var r = new Vector3d[stops];
             var v = new Vector3d[stops];
@@ -265,7 +269,6 @@ namespace Galilego.Planning
                 double fit = sumH > 0d ? (0.5d * s.MaxFlightS) / sumH : 0.35d;
                 minFrac = Math.Min(0.35d, Math.Max(0.005d, fit));
             }
-
             double maxFrac = 2.0d;
 
             w = new RouteWindows
@@ -273,6 +276,20 @@ namespace Galilego.Planning
                 Lo = new double[stops], Hi = new double[stops], Step = new double[stops],
                 N = new int[stops], Hohmann = h,
             };
+            // Абсолютный горизонт мира (конец запечённой эфемериды): ни отлёт, ни прибытие
+            // не должны выходить за него — за концом интервала стенд считает только
+            // кеплерово продолжение, а не 100-тельную модель.
+            if (s.MaxTimeS > 0d)
+            {
+                double latestDepart = s.MaxTimeS - ((stops - 1) * s.MinLegS);
+                if (t0Hi > latestDepart) { t0Hi = latestDepart; }
+                if (!(t0Hi > t0Lo))
+                {
+                    // Оставляем одну точку отлёта: поиск проверит, влезают ли участки в остаток.
+                    t0Hi = t0Lo;
+                }
+            }
+
             w.Lo[0] = t0Lo; w.Hi[0] = t0Hi; w.N[0] = NDepart;
             for (int k = 1; k < stops; k++)
             {
@@ -284,11 +301,17 @@ namespace Galilego.Planning
                     if (w.Hi[k] > cap) { w.Hi[k] = cap; }
                 }
 
+                if (s.MaxTimeS > 0d && w.Hi[k] > s.MaxTimeS) { w.Hi[k] = s.MaxTimeS; }
                 w.N[k] = k == stops - 1 ? NFinal : NStop;
             }
 
             for (int k = 0; k < stops; k++)
             {
+                if (s.MaxTimeS > 0d && !(w.Hi[k] >= w.Lo[k]) && k > 0)
+                {
+                    return false;
+                }
+
                 double width = w.Hi[k] - w.Lo[k];
                 w.Step[k] = width > 0d ? width / Math.Max(1, w.N[k] - 1) : 1d;
             }
@@ -502,7 +525,7 @@ namespace Galilego.Planning
                 MuVia = s.MuVia, ViaMinPeriapsis = s.ViaMinPeriapsis, ViaSoiRadius = s.ViaSoiRadius, ViaRadius = s.ViaRadius,
                 StopSoiRadius = s.StopSoiRadius,
                 MuTo = s.MuTo, ParkRadiusTo = s.ParkRadiusTo, Capture = s.Capture, CaptureEccentricity = s.CaptureEccentricity,
-                MinLegS = s.MinLegS, MaxFlightS = s.MaxFlightS, SearchSpanS = s.SearchSpanS, LeadTimeS = s.LeadTimeS,
+                MinLegS = s.MinLegS, MaxFlightS = s.MaxFlightS, MaxTimeS = s.MaxTimeS, SearchSpanS = s.SearchSpanS, LeadTimeS = s.LeadTimeS,
             };
         }
 
@@ -735,6 +758,7 @@ namespace Galilego.Planning
                     }
 
                     if (limited && (x[stops - 1] - x[0]) > maxFlight + flightEps) { return 1e15d; }
+                    if (s.MaxTimeS > 0d && x[stops - 1] > s.MaxTimeS + 1e-3d) { return 1e15d; }
                     return Evaluate(refineSpec, x, out RouteSolution sl) ? sl.Total : 1e15d;
                 }
 
@@ -750,6 +774,7 @@ namespace Galilego.Planning
                     }
 
                     if (limited && (xb[stops - 1] - xb[0]) > maxFlight + flightEps) { within = false; }
+                    if (s.MaxTimeS > 0d && xb[stops - 1] > s.MaxTimeS + 1e-3d) { within = false; }
                     if (within) { refined.Add(best); }
                 }
             }

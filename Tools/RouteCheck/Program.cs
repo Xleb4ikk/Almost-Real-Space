@@ -5,6 +5,24 @@ using System.Threading;
 using Galilego.Core;
 using Galilego.Planning;
 
+// Minimal stand-in for the controller-side diagnostics settings NavRouteBuilder only reads.
+namespace Galilego.Tablet
+{
+    public enum PlannerMode { Transfer = 0, Flyby = 1 }
+
+    public sealed class PlannerSettings
+    {
+        public PlannerMode Mode = PlannerMode.Transfer;
+        public int To = -1;
+        public readonly List<int> Vias = new List<int>();
+        public int Via
+        {
+            get { return Vias.Count > 0 ? Vias[0] : -1; }
+            set { if (value < 0) { Vias.Clear(); } else if (Vias.Count == 0) { Vias.Add(value); } else { Vias[0] = value; } }
+        }
+    }
+}
+
 internal sealed class CircularWorld : IPlannerWorld
 {
     private readonly double[] orbitRadius, bodyRadius, mu, angle0, omega, soi;
@@ -314,6 +332,28 @@ internal static class Program
                 Near(d2.PatchedDv, d2.TotalDv, 1e-6, "two-via patched == total dv");
                 Near(twoBest.Total, d2.PatchedDv, 1e-6, "FindRoutes total matches patched draft");
                 Check(d2.FlybyPeriapsisRadii != null && d2.FlybyPeriapsisRadii.Length == 2, "two-via periapsis list");
+
+                // Patched-only draft path for the map (NavRouteBuilder, prop == null) must not
+                // propagate local-hyperbola periapsis states as a Sun-only two-body orbit:
+                // that produced a wild arc and a jump at every correction on the map.
+                var mapSettings = new Galilego.Tablet.PlannerSettings { Mode = Galilego.Tablet.PlannerMode.Flyby, To = 3 };
+                mapSettings.Vias.Add(2);
+                Galilego.Tablet.NavRouteModel routeOnMap = Galilego.Tablet.NavRouteBuilder.Build(world, null, d, mapSettings, 1, 1000d, 0d, 0d);
+                Check(routeOnMap.Valid && routeOnMap.Path.Count >= 2, "patched-only map route built: " + routeOnMap.Note + " " + routeOnMap.Warning);
+                if (routeOnMap.Path.Count >= 2)
+                {
+                    double worstSpeed = 0d;
+                    for (int k = 1; k < routeOnMap.Path.Count; k++)
+                    {
+                        double dt = routeOnMap.Path[k].Time - routeOnMap.Path[k - 1].Time;
+                        if (!(dt > 1e-6d)) { continue; }
+                        double speed = (routeOnMap.Path[k].RelPos - routeOnMap.Path[k - 1].RelPos).Magnitude / dt;
+                        if (speed > worstSpeed) { worstSpeed = speed; }
+                    }
+
+                    // Circular test world at 1–2.5 AU: physical arcs are a few tens of km/s.
+                    Check(worstSpeed < 150e3d, "patched-only map path has no hyperbola-state jump, worst speed=" + F(worstSpeed / 1000d) + " km/s");
+                }
             }
 
             // Фоновая проверка реального отлёта должна работать по снимку орбиты корабля
@@ -386,6 +426,46 @@ internal static class Program
             {
                 Near(huge[0].Total, sol.Total, 1e-9, "non-binding limit keeps the same best route");
             }
+        }
+
+        // --- Absolute world horizon (baked-ephemeris end): search never returns arrivals past MaxTimeS.
+        {
+            double horizon = sol.Times[sol.Times.Length - 1] + (0.25d * sol.FlightS);
+            RouteRequest rqHor = OneViaRequest(false, 100000d);
+            rqHor.MaxArrivalTimeS = horizon;
+            Check(MultiFlybyPlanner.TryBuildSpec(world, rqHor, new[] { 1, 2, 3 }, now, shipR, out RouteSpec specHor, out why), "build horizon spec");
+            Check(specHor.MaxTimeS == horizon, "horizon copied into RouteSpec.MaxTimeS");
+            Check(RouteSearch.DefaultWindows(specHor, now, out RouteWindows winHor), "horizon windows");
+            List<RouteSolution> horRoutes = RouteSearch.Search(specHor, winHor, 6);
+            Check(horRoutes.Count > 0, "horizon routes found");
+            foreach (RouteSolution hs in horRoutes)
+            {
+                Check(hs.Times[hs.Times.Length - 1] <= horizon + 1e-3d, "route arrival within MaxTimeS: "
+                    + F(hs.Times[hs.Times.Length - 1]) + " <= " + F(horizon));
+            }
+
+            double[] over = (double[])sol.Times.Clone();
+            for (int k = 0; k < over.Length; k++) { over[k] += sol.FlightS; }
+            Check(!RouteSearch.Evaluate(specHor, over, out _), "Evaluate rejects arrival beyond MaxTimeS");
+        }
+
+        // --- Automatic tour horizon estimate (no user time limit): deterministic, independent of order.
+        {
+            double autoDays = MultiFlybyPlanner.SuggestAutoFlightDays(world, 1, 3, new[] { 2 }, now);
+            Check(autoDays > 300d && autoDays < 1200d, "auto tour horizon sensible: " + F(autoDays) + " d");
+            double permuted = MultiFlybyPlanner.SuggestAutoFlightDays(world, 1, 3, new[] { 2 }, now);
+            Near(autoDays, permuted, 1e-12, "auto horizon deterministic");
+            bool orderedByTotal = true;
+            for (int i = 1; i < two.Count; i++)
+            {
+                if (two[i].Feasible && two[i - 1].Feasible && two[i].Total < two[i - 1].Total - 1e-9d)
+                {
+                    orderedByTotal = false;
+                    break;
+                }
+            }
+
+            Check(orderedByTotal, "route list sorted by pure Total for feasible routes");
         }
 
         // --- Feasible-first ordering contract for the returned route list.

@@ -405,6 +405,19 @@ namespace Galilego.Tablet
             Vector3d statePos = departure.WorldPos;
             Vector3d stateVel = departure.WorldVel + departure.DvWorld;
             double segStart = departure.Time;
+            // Patched-only plan (prop == null): the departure/flyby impulse state is a local-hyperbola
+            // periapsis state (speed includes the planet's potential well). Propagating it as a
+            // Sun-only two-body orbit gives the craft the planet's escape energy for free and the
+            // drawn arc shoots off wildly, then jumps back at the next correction. The next
+            // correction impulse lies on the true heliocentric Lambert arc, so reconstruct the
+            // segment start state from it by backward two-body propagation.
+            if (prop == null && route.Count > 1
+                && TryPatchedStartState(world, model.ParentBody, route, 1, segStart, route[1].Time, out Vector3d depStartPos, out Vector3d depStartVel))
+            {
+                statePos = depStartPos;
+                stateVel = depStartVel;
+            }
+
             if (TryRelativeState(world, model.ParentBody, segStart, statePos, stateVel, out Vector3d startRel, out Vector3d startVel))
             {
                 model.Path.Add(new NavRouteSample(segStart, startRel, startVel));
@@ -413,10 +426,18 @@ namespace Galilego.Tablet
             AddNode(model, world, departure, BurnFor(impulses, burns, departure), model.Nodes.Count + 1, double.NaN);
             double lastNodeTime = departure.Time;
             int flybyOrdinal = 0;
+            PlannedImpulse previous = departure;
 
             for (int i = 1; i < route.Count; i++)
             {
                 PlannedImpulse next = route[i];
+                if (prop == null && (previous.Role == ImpulseRole.Departure || previous.Role == ImpulseRole.FlybyBurn)
+                    && TryPatchedStartState(world, model.ParentBody, route, i, segStart, next.Time, out Vector3d patchedStartPos, out Vector3d patchedStartVel))
+                {
+                    statePos = patchedStartPos;
+                    stateVel = patchedStartVel;
+                }
+
                 double dt = next.Time - segStart;
                 if (dt > 0.5d)
                 {
@@ -446,6 +467,7 @@ namespace Galilego.Tablet
                 statePos = next.WorldPos;
                 stateVel = next.WorldVel + next.DvWorld;
                 segStart = next.Time;
+                previous = next;
             }
 
             // No capture (or the last burn is earlier than arrival): the flight still ends at the arrival epoch.
@@ -467,7 +489,8 @@ namespace Galilego.Tablet
                 if (model.TrySample(model.ArriveTime, out Vector3d samplePos, out _))
                 {
                     int toBody = model.ToBody;
-                    Vector3d toRel = RelativeToParent(world, model.ParentBody, model.ArriveTime, samplePos);
+                    // TrySample returns a position already relative to the common parent.
+                    Vector3d toRel = samplePos;
                     double speed = SpeedRelativeToBody(world, toBody, model.ArriveTime, endVel);
                     model.Nodes.Add(new NavRouteNode
                     {
@@ -550,6 +573,37 @@ namespace Galilego.Tablet
             endPos = worldPos;
             endVel = worldVel;
             return true;
+        }
+
+        /// <summary>
+        /// Start state of a patched-only segment that begins at a departure or flyby impulse:
+        /// the next correction impulse is on the same heliocentric Lambert arc, so two-body
+        /// back-propagation from it recovers the true arc state at the segment start (body
+        /// centre) without the local hyperbola's periapsis excess speed.
+        /// </summary>
+        private static bool TryPatchedStartState(IPlannerWorld world, int parent, List<PlannedImpulse> route,
+            int fromIndex, double segStart, double maxTime, out Vector3d pos, out Vector3d vel)
+        {
+            pos = vel = Vector3d.Zero;
+            for (int j = Math.Max(1, fromIndex); j < route.Count; j++)
+            {
+                PlannedImpulse anchor = route[j];
+                if (anchor.Role != ImpulseRole.Correction) { continue; }
+                if (!(anchor.Time > segStart + 0.5d) || anchor.Time > maxTime + 0.5d) { continue; }
+                if (!world.TryBodyState(parent, anchor.Time, out Vector3d pa, out Vector3d va)) { return false; }
+                if (!world.TryBodyState(parent, segStart, out Vector3d ps, out Vector3d vs)) { return false; }
+                if (!UniversalKepler.TryPropagate(world.Mu(parent), anchor.WorldPos - pa, anchor.WorldVel - va,
+                    segStart - anchor.Time, out Vector3d r, out Vector3d v))
+                {
+                    return false;
+                }
+
+                pos = ps + r;
+                vel = vs + v;
+                return pos.IsFinite && vel.IsFinite;
+            }
+
+            return false;
         }
 
         /// <summary>One leg: the planner's n-body propagator, or a two-body arc around the parent if it is unavailable.</summary>

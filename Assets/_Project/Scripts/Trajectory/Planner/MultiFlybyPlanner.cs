@@ -16,6 +16,9 @@ namespace Galilego.Planning
         public double ArrivalAltitudeM = 400e3, CaptureEccentricity;
         public double SearchSpanS;
         public double MaxFlightDays;          // 0 — не ограничивать полное время перелёта
+        /// <summary>Абсолютный предел времени прибытия (секунды от эпохи мира), 0 — нет.
+        /// Не даёт планировщику улететь за конец запечённой эфемериды.</summary>
+        public double MaxArrivalTimeS;
         public double LeadTimeS = 300d;
         public double ShortHorizonS = 3d * 86400d;
         public int MaxVias = 4;
@@ -95,6 +98,7 @@ namespace Galilego.Planning
                 Capture = rq.Capture, CaptureEccentricity = rq.CaptureEccentricity,
                 SearchSpanS = rq.SearchSpanS, LeadTimeS = rq.LeadTimeS,
                 MaxFlightS = rq.MaxFlightDays > 0d ? rq.MaxFlightDays * 86400d : 0d,
+                MaxTimeS = rq.MaxArrivalTimeS > 0d ? rq.MaxArrivalTimeS : 0d,
             };
 
             for (int i = 0; i < stops; i++)
@@ -112,6 +116,69 @@ namespace Galilego.Planning
             }
 
             return true;
+        }
+
+        /// <summary>
+        /// Автоматический горизонт длительности тура для режима без лимита времени (сутки).
+        /// Чистый минимум ΔV без ограничения времени вырожден: чем медленнее перелёт, тем меньше
+        /// скорость подхода к цели и тем дешевле торможение, поэтому оптимум уходит в столетние
+        /// однопериодные дуги. Горизонт оцениваем по геометрии набора тел (не зависит от порядка
+        /// обхода, чтобы «лучший порядок» сравнивать честно): 450 сут · √(Σ хоманновских времён
+        /// между соседними по большой полуоси телами маршрута, лет). Калибровка: Земля→Юпитер→Сатурн
+        /// ≈ 4.4 г, Земля→Юпитер→Сатурн→Уран→Нептун ≈ 12.4 г. Уточняется абсолютным горизонтом
+        /// эфемерид (MaxTimeS) в контроллере/поиске.
+        /// </summary>
+        public static double SuggestAutoFlightDays(IPlannerWorld w, int from, int to, int[] vias, double now)
+        {
+            if (w == null || from < 0 || from >= w.BodyCount || to < 0 || to >= w.BodyCount || from == to) { return 0d; }
+            int parent = w.ParentOf(from);
+            if (parent < 0 || w.ParentOf(to) != parent) { return 0d; }
+            double mu = w.Mu(parent);
+            if (!(mu > 0d)) { return 0d; }
+            if (!w.TryBodyState(parent, now, out Vector3d pp, out Vector3d pv)) { return 0d; }
+
+            var ids = new List<int>();
+            void AddUnique(int b)
+            {
+                if (b < 0 || b >= w.BodyCount) { return; }
+                if (w.ParentOf(b) != parent) { return; }
+                if (!ids.Contains(b)) { ids.Add(b); }
+            }
+
+            AddUnique(from);
+            AddUnique(to);
+            if (vias != null)
+            {
+                for (int i = 0; i < vias.Length; i++) { AddUnique(vias[i]); }
+            }
+
+            if (ids.Count < 2) { return 0d; }
+            var axes = new List<double>();
+            for (int i = 0; i < ids.Count; i++)
+            {
+                if (!w.TryBodyState(ids[i], now, out Vector3d p, out Vector3d v)) { return 0d; }
+                double r = (p - pp).Magnitude;
+                if (!(r > 0d)) { return 0d; }
+                double invA = (2d / r) - ((v - pv).SqrMagnitude / mu);
+                if (invA > 0d)
+                {
+                    axes.Add(1d / invA);
+                }
+            }
+
+            if (axes.Count < 2) { return 0d; }
+            axes.Sort();
+            double sumHohmannYears = 0d;
+            for (int i = 0; i + 1 < axes.Count; i++)
+            {
+                double aT = 0.5d * (axes[i] + axes[i + 1]);
+                double h = Math.PI * Math.Sqrt((aT * aT * aT) / mu);
+                sumHohmannYears += h / (365.25d * 86400d);
+            }
+
+            if (!(sumHohmannYears > 0d) || !double.IsFinite(sumHohmannYears)) { return 0d; }
+            double days = 450d * Math.Sqrt(sumHohmannYears);
+            return double.IsFinite(days) && days > 0d ? days : 0d;
         }
 
         /// <summary>Поиск лучших маршрутов по набору промежуточных тел (с перебором порядков, если OptimizeOrder).</summary>
@@ -173,7 +240,7 @@ namespace Galilego.Planning
 
                 if (!RouteSearch.DefaultWindows(spec, now, out RouteWindows win))
                 {
-                    if (string.IsNullOrEmpty(lastWhy)) { lastWhy = "Нет эфемерид для окон поиска."; }
+                    if (string.IsNullOrEmpty(lastWhy)) { lastWhy = "Нет эфемерид или окно поиска не помещается в доступный интервал времени."; }
                     continue;
                 }
 
