@@ -52,11 +52,11 @@ namespace Galilego.Universe
             "Default false: старая игра печётся точно как раньше.")]
         public bool UseBodyOblateness = false;
 
-        [Tooltip("Опционально: скрытый слой малых тел DE441 (perturbers_1976.bin). Default false.")]
+        [Tooltip("Опционально: скрытый слой малых тел DE441 (perturbers_1970.bin). Default false.")]
         public bool UseDe441Perturbers = false;
 
         [Tooltip("Файл возмущающих тел DE441 относительно StreamingAssets (или абсолютный путь). " +
-            "Пусто = StreamingAssets/GravityStand/perturbers_1976.bin.")]
+            "Пусто = StreamingAssets/GravityStand/perturbers_1970.bin.")]
         public string De441PerturberFile = "";
 
         [Tooltip("Валидация StarSystem: Game (правила Хилла/1e13 м) или RealSolarSystemStand (реальная Солнечная система). " +
@@ -129,7 +129,7 @@ namespace Galilego.Universe
         public string ResolveDe441PerturberPath()
         {
             string file = string.IsNullOrEmpty(De441PerturberFile)
-                ? Path.Combine("GravityStand", "perturbers_1976.bin")
+                ? Path.Combine("GravityStand", "perturbers_1970.bin")
                 : De441PerturberFile;
             if (Path.IsPathRooted(file))
             {

@@ -126,7 +126,7 @@ namespace GravityStand.Win
                     g.DrawString(lab, fontSmall, axisBrush, x - sz.Width / 2f, r.Bottom + 3f);
                 }
 
-                string xTitle = "лет от эпохи 20.08.1976";
+                string xTitle = "лет от эпохи 01.01.1970";
                 SizeF xt = g.MeasureString(xTitle, fontSmall);
                 g.DrawString(xTitle, fontSmall, axisBrush, r.Right - xt.Width, r.Bottom + 15f);
                 g.DrawString("ошибка (лог. шкала)", fontSmall, axisBrush, 4f, 4f);

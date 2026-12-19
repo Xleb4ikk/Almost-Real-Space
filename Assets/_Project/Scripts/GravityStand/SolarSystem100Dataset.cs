@@ -57,7 +57,7 @@ namespace Galilego.Stand
         public SolarCheckState[] checks;
     }
 
-    /// <summary>Root object of Assets/StreamingAssets/GravityStand/solar100_1976.json.</summary>
+    /// <summary>Root object of Assets/StreamingAssets/GravityStand/solar100_1970.json.</summary>
     [Serializable]
     public sealed class SolarSystemDataset
     {

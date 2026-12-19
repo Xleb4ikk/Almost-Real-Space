@@ -1869,7 +1869,7 @@ namespace Galilego.Universe
             {
                 throw new InvalidOperationException(
                     "BakeConfig.UseDe441Perturbers включён, но к StarSystem не подключён слой возмущающих тел DE441 " +
-                    "(De441PerturberSet: perturbers_1976.bin). Подключите sys.AttachDe441Perturbers(De441PerturberSet.Load(...)).");
+                    "(De441PerturberSet: perturbers_1970.bin). Подключите sys.AttachDe441Perturbers(De441PerturberSet.Load(...)).");
             }
 
             if (set.GmM3S2 == null || set.Positions == null || set.Velocities == null

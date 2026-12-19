@@ -8,7 +8,7 @@ namespace Galilego.Stand
 {
     /// <summary>
     /// Official NASA/JPL Horizons DE441 reference grid loaded from nasa_reference.bin
-    /// (magic GSNASA01): 81 yearly epochs 1976-08-20 .. 2056-08-20, heliocentric
+    /// (magic GSNASA01): 81 yearly epochs 1970-01-01 .. 2050-01-01, heliocentric
     /// ecliptic J2000 positions/velocities for the same 100 bodies, reconstructed
     /// planet centres consistent with DE441 system barycentres.
     /// </summary>

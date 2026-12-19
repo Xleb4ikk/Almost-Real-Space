@@ -23,10 +23,10 @@ internal static class StandProbe
 
     private static int Main(string[] args)
     {
-        string path = args.Length > 0 ? args[0] : Path.Combine("Assets", "StreamingAssets", "GravityStand", "solar100_1976.json");
+        string path = args.Length > 0 ? args[0] : Path.Combine("Assets", "StreamingAssets", "GravityStand", "solar100_1970.json");
         if (!File.Exists(path))
         {
-            path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "..", "Assets", "StreamingAssets", "GravityStand", "solar100_1976.json"));
+            path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "..", "Assets", "StreamingAssets", "GravityStand", "solar100_1970.json"));
         }
 
         Console.OutputEncoding = System.Text.Encoding.UTF8;
@@ -35,7 +35,7 @@ internal static class StandProbe
         SolarSystemDataset data = JsonSerializer.Deserialize<SolarSystemDataset>(File.ReadAllText(path), options);
         Console.WriteLine("Bodies: " + data.Count + ", epoch " + data.epochUtc + " TDB JD " + Num(data.epochTdbJd, "F10"));
         GravityStandClock clock = data.CreateClock();
-        Console.WriteLine("Clock self-check: UTC->TDB JD " + Num(GravityStandTime.UtcJdToTdbJd(GravityStandTime.Jd(1976, 8, 20)), "F10")
+        Console.WriteLine("Clock self-check: UTC->TDB JD " + Num(GravityStandTime.UtcJdToTdbJd(GravityStandTime.Jd(1970, 1, 1)), "F10")
             + " | epoch " + Num(data.epochTdbJd, "F10"));
         Console.WriteLine("UtcJd 1990-01-01 TDB offset s = " + Num((GravityStandTime.UtcJdToTdbJd(GravityStandTime.Jd(1990, 1, 1)) - GravityStandTime.Jd(1990, 1, 1)) * 86400d, "F4"));
 
@@ -61,7 +61,7 @@ internal static class StandProbe
                 settings.useBodyOblateness = false;
                 settings.useDe441Perturbers = false;
             }
-            string pertPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".", "perturbers_1976.bin");
+            string pertPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".", "perturbers_1970.bin");
             int pfi = Array.IndexOf(args, "--perturber-file");
             if (pfi >= 0 && pfi + 1 < args.Length) pertPath = args[pfi + 1];
             GravityStandBakeInfo info = GravityStandEphemerisService.Bake(
@@ -96,7 +96,7 @@ internal static class StandProbe
         bool usePerturbers = Array.IndexOf(args, "--perturbers") >= 0;
         if (usePerturbers)
         {
-            string pertPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".", "perturbers_1976.bin");
+            string pertPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".", "perturbers_1970.bin");
             if (!File.Exists(pertPath))
             {
                 pertPath = GravityStandEphemerisService.ResolvePerturberPath();
@@ -410,7 +410,7 @@ internal static class StandProbe
             Console.WriteLine(line);
         }
 
-        // NASA/JPL DE441 annual grid comparison (1976..2056), when the reference is present.
+        // NASA/JPL DE441 annual grid comparison (1970..2050), when the reference is present.
         string nasaPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".", "nasa_reference.bin");
         if (File.Exists(nasaPath))
         {

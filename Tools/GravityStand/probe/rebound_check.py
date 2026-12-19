@@ -3,7 +3,7 @@ import json, math, sys, time
 import rebound
 from astropy.time import Time
 
-path = r"Assets/StreamingAssets/GravityStand/solar100_1976.json"
+path = r"Assets/StreamingAssets/GravityStand/solar100_1970.json"
 data = json.load(open(path, encoding="utf-8"))
 sim = rebound.Simulation()
 sim.G = 6.67430e-11

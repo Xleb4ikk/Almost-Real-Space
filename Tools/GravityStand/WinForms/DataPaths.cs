@@ -8,7 +8,7 @@ namespace GravityStand.Win
     {
         public const string DefaultEndLabel = "01.01.1990 00:00:00";
         public const string DefaultEndIso = "1990-01-01T00:00:00Z";
-        public const string PrebakedFolderName = "1976-08-20_1990-01-01_000000";
+        public const string PrebakedFolderName = "1970-01-01_1990-01-01_000000";
 
         private static string cachedRoot;
 
@@ -22,7 +22,7 @@ namespace GravityStand.Win
             // 1) Copied next to the executable (StreamingAssets/GravityStand/...)
             string exeDir = AppContext.BaseDirectory;
             string local = Path.Combine(exeDir, "StreamingAssets", "GravityStand");
-            if (File.Exists(Path.Combine(local, "solar100_1976.json")))
+            if (File.Exists(Path.Combine(local, "solar100_1970.json")))
             {
                 cachedRoot = local;
                 return cachedRoot;
@@ -36,7 +36,7 @@ namespace GravityStand.Win
                 for (int i = 0; i < 10 && dir != null; i++)
                 {
                     string candidate = Path.Combine(dir.FullName, "Assets", "StreamingAssets", "GravityStand");
-                    if (File.Exists(Path.Combine(candidate, "solar100_1976.json")))
+                    if (File.Exists(Path.Combine(candidate, "solar100_1970.json")))
                     {
                         cachedRoot = candidate;
                         return cachedRoot;
@@ -47,14 +47,14 @@ namespace GravityStand.Win
             }
 
             throw new FileNotFoundException(
-                "Не найден Assets/StreamingAssets/GravityStand/solar100_1976.json ни рядом с exe, ни вверх по дереву от " + exeDir);
+                "Не найден Assets/StreamingAssets/GravityStand/solar100_1970.json ни рядом с exe, ни вверх по дереву от " + exeDir);
         }
 
-        public static string DatasetPath => Path.Combine(FindStreamingGravityStand(), "solar100_1976.json");
+        public static string DatasetPath => Path.Combine(FindStreamingGravityStand(), "solar100_1970.json");
 
         public static string NasaReferencePath => Path.Combine(FindStreamingGravityStand(), "nasa_reference.bin");
 
-        public static string PerturberPath => Path.Combine(FindStreamingGravityStand(), "perturbers_1976.bin");
+        public static string PerturberPath => Path.Combine(FindStreamingGravityStand(), "perturbers_1970.bin");
 
         public static string VoyagerMissionPath => Path.Combine(FindStreamingGravityStand(), "voyager2_mission.json");
 

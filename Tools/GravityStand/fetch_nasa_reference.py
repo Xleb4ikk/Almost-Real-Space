@@ -5,9 +5,9 @@ Writes Assets/StreamingAssets/GravityStand/nasa_reference.bin:
   | double[nEpochs] tdbJd
   | for each epoch: for each body: double p[3], v[3]  (heliocentric, m, m/s, ecliptic J2000)
 
-Epochs: 1976-08-20 00:00:00 UTC + n calendar years, n = 0..80 (1976..2056).
+Epochs: 1970-01-01 00:00:00 UTC + n calendar years, n = 0..80 (1970..2050).
 Planet centres are reconstructed from DE441 system barycentres minus the
-mass-weighted relative moon offsets, exactly like solar100_1976.json.
+mass-weighted relative moon offsets, exactly like solar100_1970.json.
 """
 
 import datetime
@@ -24,8 +24,8 @@ import fetch_solar100 as fs  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT_BIN = os.path.abspath(os.path.join(HERE, "..", "..", "Assets", "StreamingAssets", "GravityStand", "nasa_reference.bin"))
-DATASET = os.path.abspath(os.path.join(HERE, "..", "..", "Assets", "StreamingAssets", "GravityStand", "solar100_1976.json"))
-YEARS = 80  # 1976..2056 inclusive -> 81 epochs
+DATASET = os.path.abspath(os.path.join(HERE, "..", "..", "Assets", "StreamingAssets", "GravityStand", "solar100_1970.json"))
+YEARS = 80  # 1970..2050 inclusive -> 81 epochs
 
 # Same system barycentres as fetch_solar100: planet -> (DE441 barycentre command, moons in our 100-body set)
 SYSTEMS = {
@@ -44,7 +44,7 @@ CHUNK = 27
 def epoch_list():
     out = []
     for n in range(YEARS + 1):
-        dt = datetime.datetime(1976 + n, 8, 20, 0, 0, 0, tzinfo=datetime.timezone.utc)
+        dt = datetime.datetime(1970 + n, 1, 1, 0, 0, 0, tzinfo=datetime.timezone.utc)
         jd = float(Time(dt, scale="utc").tdb.jd)
         out.append((dt.strftime("%Y-%m-%dT%H:%M:%SZ"), jd))
     return out
@@ -54,7 +54,7 @@ def fetch_chunked(command, jds, tag):
     rows = []
     for start in range(0, len(jds), CHUNK):
         part = jds[start:start + CHUNK]
-        part_rows = fs.fetch_vectors(command, part, "nasa_" + tag + "_%02d" % (start // CHUNK))
+        part_rows = fs.fetch_vectors(command, part, "nasa1970_" + tag + "_%02d" % (start // CHUNK))
         if len(part_rows) != len(part):
             raise RuntimeError("chunk size mismatch for %s: %d != %d" % (command, len(part_rows), len(part)))
         rows.extend(part_rows)
@@ -175,7 +175,7 @@ def main():
         "epochCount": n_epochs,
         "startUtc": epochs[0][0],
         "endUtc": epochs[-1][0],
-        "step": "1 calendar year (20 Aug)",
+        "step": "1 calendar year (1 Jan)",
         "epochs": [{"utc": e[0], "tdbJd": e[1]} for e in epochs],
     }
     with open(os.path.join(os.path.dirname(OUT_BIN), "nasa_reference_meta.json"), "w", encoding="utf-8") as fh:

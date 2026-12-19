@@ -120,8 +120,10 @@ namespace Galilego.Stand
 
         public static string SpanKey(GravityStandClock clock, double endSeconds)
         {
+            DateTime startUtc = GravityStandTime.UtcJdToDateTime(clock.EpochUtcJd);
             DateTime endUtc = clock.SecondsToUtcDateTime(endSeconds);
-            return "1976-08-20_" + endUtc.ToString("yyyy-MM-dd_HHmmss", CultureInfo.InvariantCulture);
+            return startUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "_"
+                + endUtc.ToString("yyyy-MM-dd_HHmmss", CultureInfo.InvariantCulture);
         }
 
         public static double EndSecondsToYears(double endSeconds)
@@ -140,7 +142,7 @@ namespace Galilego.Stand
         {
             if (data == null) throw new ArgumentNullException(nameof(data));
             if (settings == null) settings = new GravityStandBakeSettings();
-            if (!(endSeconds > 0d)) throw new ArgumentOutOfRangeException(nameof(endSeconds), "Дата окончания должна быть позже эпохи 20.08.1976 00:00 UTC.");
+            if (!(endSeconds > 0d)) throw new ArgumentOutOfRangeException(nameof(endSeconds), "Дата окончания должна быть позже эпохи 01.01.1970 00:00 UTC.");
             GravityStandClock clock = data.CreateClock();
             double spanYears = EndSecondsToYears(endSeconds);
             if (spanYears > 5000d) throw new ArgumentOutOfRangeException(nameof(endSeconds), "Слишком большой интервал (максимум 5000 лет).");
@@ -394,7 +396,7 @@ namespace Galilego.Stand
         }
 
         /// <summary>
-        /// Resolves perturbers_1976.bin: explicit path, env override, next to the executable
+        /// Resolves perturbers_1970.bin: explicit path, env override, next to the executable
         /// (StreamingAssets/GravityStand), or walking up to the repository Assets folder.
         /// </summary>
         public static string ResolvePerturberPath(string explicitPath = null)
@@ -415,7 +417,7 @@ namespace Galilego.Stand
                 return env;
             }
 
-            const string fileName = "perturbers_1976.bin";
+            const string fileName = "perturbers_1970.bin";
             string[] direct =
             {
                 Path.Combine(AppContext.BaseDirectory, "StreamingAssets", "GravityStand", fileName),
@@ -446,7 +448,7 @@ namespace Galilego.Stand
             }
 
             throw new FileNotFoundException(
-                "Не найден perturbers_1976.bin (ожидался рядом с exe в StreamingAssets\\GravityStand или в Assets\\StreamingAssets\\GravityStand). " +
+                "Не найден perturbers_1970.bin (ожидался рядом с exe в StreamingAssets\\GravityStand или в Assets\\StreamingAssets\\GravityStand). " +
                 "Запустите Tools/GravityStand/fetch_asteroid_perturbers.py или задайте GRAVITY_STAND_PERTURBERS.");
         }
 

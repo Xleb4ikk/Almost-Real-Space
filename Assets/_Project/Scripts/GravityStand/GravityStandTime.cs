@@ -6,10 +6,11 @@ namespace Galilego.Stand
     /// <summary>
     /// Civil UTC calendar <-> TDB Julian Date for the Gravity Stand.
     /// The ephemerides are integrated in TDB seconds from the stand epoch
-    /// (1976-08-20 00:00:00 UTC); the UI shows UTC wall-clock dates.
-    /// Leap seconds (TAI-UTC) are the IERS table from 1972; TDB-TT keeps the
-    /// leading 1.657 ms periodic term (Fairhead &amp; Bretagnon). Max error vs
-    /// the full TDB series is well below a millisecond (<= 30 m at 30 km/s).
+    /// (1970-01-01 00:00:00 UTC); the UI shows UTC wall-clock dates.
+    /// TAI-UTC follows the IERS table from 1972 and the pre-1972 UTC
+    /// "rubber second" linear segments (SOFA iauDat) before it; TDB-TT keeps the
+    /// leading 1.657 ms periodic term (Fairhead &amp; Bretagnon). At 1970-01-01
+    /// this reproduces the JPL/ERFA TDB JD 2440587.5004650927 to 1e-10 day.
     /// </summary>
     public static class GravityStandTime
     {
@@ -34,8 +35,59 @@ namespace Galilego.Stand
             25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37
         };
 
-        public static int TaiMinusUtc(double utcJd)
+        // SOFA iauDat pre-1972 UTC segments: start JD (UTC), base TAI-UTC at
+        // reference MJD, slope seconds/day, reference MJD.  Needed for the
+        // 1970-01-01 stand epoch (TAI-UTC = 8.000082 s, not the 1972 value 10 s).
+        private static readonly double[] Pre1972StartJd =
         {
+            Jd(1960, 1, 1), Jd(1961, 1, 1), Jd(1961, 8, 1), Jd(1962, 1, 1),
+            Jd(1963, 11, 1), Jd(1964, 1, 1), Jd(1964, 4, 1), Jd(1964, 9, 1),
+            Jd(1965, 1, 1), Jd(1965, 3, 1), Jd(1965, 7, 1), Jd(1965, 9, 1),
+            Jd(1966, 1, 1), Jd(1968, 2, 1)
+        };
+
+        private static readonly double[] Pre1972Base =
+        {
+            1.4178180, 1.4228180, 1.3728180, 1.8458580, 1.9458580,
+            3.2401300, 3.3401300, 3.4401300, 3.5401300, 3.6401300,
+            3.7401300, 3.8401300, 4.3131700, 4.2131700
+        };
+
+        private static readonly double[] Pre1972Slope =
+        {
+            0.0012960, 0.0012960, 0.0012960, 0.0011232, 0.0011232,
+            0.0012960, 0.0012960, 0.0012960, 0.0012960, 0.0012960,
+            0.0012960, 0.0012960, 0.0025920, 0.0025920
+        };
+
+        private static readonly double[] Pre1972RefMjd =
+        {
+            37300.0, 37300.0, 37300.0, 37665.0, 37665.0,
+            38761.0, 38761.0, 38761.0, 38761.0, 38761.0,
+            38761.0, 38761.0, 39126.0, 39126.0
+        };
+
+        public static double TaiMinusUtc(double utcJd)
+        {
+            if (utcJd < LeapJd[0])
+            {
+                int seg = 0;
+                for (int i = 0; i < Pre1972StartJd.Length; i++)
+                {
+                    if (utcJd >= Pre1972StartJd[i])
+                    {
+                        seg = i;
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+
+                double mjd = utcJd - 2400000.5d;
+                return Pre1972Base[seg] + ((mjd - Pre1972RefMjd[seg]) * Pre1972Slope[seg]);
+            }
+
             int value = 10;
             for (int i = 0; i < LeapJd.Length; i++)
             {
@@ -161,7 +213,7 @@ namespace Galilego.Stand
         }
     }
 
-    /// <summary>Stand clock: TDB seconds from the 1976-08-20 00:00:00 UTC epoch and UTC labels.</summary>
+    /// <summary>Stand clock: TDB seconds from the dataset epoch (1970-01-01 00:00:00 UTC) and UTC labels.</summary>
     public sealed class GravityStandClock
     {
         public readonly double EpochUtcJd;

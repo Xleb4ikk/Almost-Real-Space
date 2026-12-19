@@ -165,7 +165,7 @@ namespace GravityStand.Win
             this.smokeEvent = smokeEvent;
             this.smokePlan = smokePlan;
             this.smokeEphemeris = smokeEphemeris;
-            Text = "Gravity Stand — Солнечная система · 100 тел · эпоха 20.08.1976 00:00 UTC";
+            Text = "Gravity Stand — Солнечная система · 100 тел · эпоха 01.01.1970 00:00 UTC";
             Width = 1480;
             Height = 900;
             MinimumSize = new Size(1100, 700);
@@ -210,7 +210,7 @@ namespace GravityStand.Win
 
             var genRow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = false, WrapContents = false, Margin = new Padding(0) };
             genHost.Controls.Add(genRow, 0, 0);
-            genRow.Controls.Add(new Label { Text = "Эпоха: 20.08.1976 00:00 UTC", AutoSize = true, Margin = new Padding(3, 7, 12, 3) });
+            genRow.Controls.Add(new Label { Text = "Эпоха: 01.01.1970 00:00 UTC", AutoSize = true, Margin = new Padding(3, 7, 12, 3) });
             epochLabel = new Label { Text = "Epoch TDB JD …", AutoSize = true, Margin = new Padding(3, 7, 14, 3), ForeColor = SystemColors.GrayText };
             genRow.Controls.Add(epochLabel);
             genRow.Controls.Add(new Label { Text = "Конец (UTC):", AutoSize = true, Margin = new Padding(3, 7, 3, 3) });
@@ -258,7 +258,7 @@ namespace GravityStand.Win
             topLayout.Controls.Add(timeLayout, 0, 1);
 
             var datePanel = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
-            currentDateLabel = new Label { Text = "20.08.1976 00:00:00", AutoSize = true, Font = new Font("Segoe UI", 14f, FontStyle.Bold), Location = new Point(2, 1) };
+            currentDateLabel = new Label { Text = "01.01.1970 00:00:00", AutoSize = true, Font = new Font("Segoe UI", 14f, FontStyle.Bold), Location = new Point(2, 1) };
             datePanel.Controls.Add(currentDateLabel);
             currentSubLabel = new Label { Text = "UTC · T+ 0д 00:00:00", AutoSize = true, ForeColor = SystemColors.GrayText, Location = new Point(4, 32) };
             datePanel.Controls.Add(currentSubLabel);
@@ -869,8 +869,8 @@ namespace GravityStand.Win
                 }
 
                 comparisonSummary.Text = "Эталон NASA/JPL DE441 загружен: " + nasaReference.EpochCount
-                    + " эпох (20.08.1976 … 20.08.2056, шаг 1 год), 100 тел, реконструкция центров планет по барицентрам DE441.";
-                AddLog("Эталон NASA/JPL DE441: " + nasaReference.EpochCount + " эпох (1976–2056, шаг 1 год), " + nasaReference.BodyCount + " тел, " + path);
+                    + " эпох (01.01.1970 … 01.01.2050, шаг 1 год), 100 тел, реконструкция центров планет по барицентрам DE441.";
+                AddLog("Эталон NASA/JPL DE441: " + nasaReference.EpochCount + " эпох (1970–2050, шаг 1 год), " + nasaReference.BodyCount + " тел, " + path);
             }
             catch (Exception ex)
             {
@@ -1889,7 +1889,7 @@ namespace GravityStand.Win
                 if (GravityStandTime.TryParseUtc(DataPaths.DefaultEndIso, out double utcJd))
                 {
                     double endSeconds = clock.UtcJdToSeconds(utcJd);
-                    AddLog("Загрузка предвычисленной эфемериды 1976-08-20 → 1990-01-01 из StreamingAssets…");
+                    AddLog("Загрузка предвычисленной эфемериды 1970-01-01 → 1990-01-01 из StreamingAssets…");
                     StartLoadWorker(prebaked, endSeconds, true);
                     return;
                 }
@@ -2101,7 +2101,7 @@ namespace GravityStand.Win
             double endSeconds = clock.UtcJdToSeconds(utcJd);
             if (!(endSeconds > 60d))
             {
-                AddLog("Дата окончания должна быть позже эпохи 20.08.1976 00:00 UTC.");
+                AddLog("Дата окончания должна быть позже эпохи 01.01.1970 00:00 UTC.");
                 return;
             }
 
@@ -2357,7 +2357,7 @@ namespace GravityStand.Win
 
             if (comparison != null)
             {
-                AddLog("Сравнение NASA DE441: эпох в интервале — " + comparison.Epochs.Count + " (сетка 1976–2056, шаг 1 год). Подробности на вкладке «Сравнение NASA».");
+                AddLog("Сравнение NASA DE441: эпох в интервале — " + comparison.Epochs.Count + " (сетка 1970–2050, шаг 1 год). Подробности на вкладке «Сравнение NASA».");
             }
 
             productReady.TrySetResult(true);
@@ -2623,7 +2623,7 @@ namespace GravityStand.Win
 
             if (comparison.Epochs.Count == 0)
             {
-                comparisonSummary.Text = "В загруженном интервале нет эпох эталона NASA (сетка 1976–2056, шаг 1 год).\n"
+                comparisonSummary.Text = "В загруженном интервале нет эпох эталона NASA (сетка 1970–2050, шаг 1 год).\n"
                     + "Сгенерируйте эфемериды, пересекающиеся с этим диапазоном.";
                 comparisonPlot.SetData(Math.Max(1d, spanSeconds), currentSeconds, new double[0], new List<ComparisonSeries>());
                 UpdateComparisonState(null);
@@ -2747,7 +2747,7 @@ namespace GravityStand.Win
         {
             if (comparison == null || comparison.Epochs.Count == 0)
             {
-                MessageBox.Show(this, "Нет данных сравнения (загрузите эфемериды в диапазоне 1976–2056).", "CSV", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "Нет данных сравнения (загрузите эфемериды в диапазоне 1970–2050).", "CSV", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
@@ -3019,7 +3019,7 @@ namespace GravityStand.Win
                         : pDays < 1d ? (pDays * 24d).ToString("F2", CultureInfo.InvariantCulture) + " ч"
                         : pDays < 1000d ? pDays.ToString("F2", CultureInfo.InvariantCulture) + " д"
                         : (pDays / 365.25d).ToString("F2", CultureInfo.InvariantCulture) + " лет";
-                    sb.AppendLine("Кеплерова рельса (на эпоху 1976-08-20):");
+                    sb.AppendLine("Кеплерова рельса (на эпоху 1970-01-01):");
                     sb.AppendLine("  a = " + aAu.ToString("G7", CultureInfo.InvariantCulture) + " а.е. (" + bp.SemiMajorAxis.ToString("N0", CultureInfo.InvariantCulture) + " м)");
                     sb.AppendLine("  e = " + bp.Eccentricity.ToString("F6", CultureInfo.InvariantCulture) + " · i = " + bp.InclinationDegrees.ToString("F3", CultureInfo.InvariantCulture) + "°");
                     sb.AppendLine("  Ω = " + bp.LongitudeOfAscendingNodeDegrees.ToString("F3", CultureInfo.InvariantCulture) + "° · ω = "

@@ -1,7 +1,7 @@
 import json, math, time
 import rebound
 
-data = json.load(open(r"Assets/StreamingAssets/GravityStand/solar100_1976.json", encoding="utf-8"))
+data = json.load(open(r"Assets/StreamingAssets/GravityStand/solar100_1970.json", encoding="utf-8"))
 bodies = data["bodies"]
 epoch = data["epochTdbJd"]
 j = 1

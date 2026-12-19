@@ -5,15 +5,15 @@ asteroids from JPL IOM 392R-21-005 Table 1 (Tools/P1bTests/Study/jpl/
 de441_asteroids.csv), the 30 KBOs from add_kbos.py and the smooth 36-mass KBO
 ring from add_kbo_ring.py (DE441 header.441), 409 nominal perturbers in all.
 
-Bodies that are already among the 100 main bodies of solar100_1976.json are
+Bodies that are already among the 100 main bodies of solar100_1970.json are
 excluded: their mass is already carried by the main-body layer and keeping a
 duplicate would double-count it (and make a body attract its own copy).
 
 States are JPL Horizons DE441 / small-body solutions at the dataset epoch
-1976-08-20 00:00:00 UTC = TDB JD 2443010.5005460978, barycentric ecliptic
+1970-01-01 00:00:00 UTC = TDB JD 2440587.5004650927, barycentric ecliptic
 J2000, metres and metres/second.
 
-Output: Assets/StreamingAssets/GravityStand/perturbers_1976.bin
+Output: Assets/StreamingAssets/GravityStand/perturbers_1970.bin
 Format (little-endian):
   magic "GSPERT01" (8 bytes)
   int32 version = 1
@@ -47,9 +47,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE = os.path.join(HERE, "cache", "perturbers")
-DATASET = os.path.abspath(os.path.join(HERE, "..", "..", "Assets", "StreamingAssets", "GravityStand", "solar100_1976.json"))
-OUT_BIN = os.path.abspath(os.path.join(HERE, "..", "..", "Assets", "StreamingAssets", "GravityStand", "perturbers_1976.bin"))
-OUT_META = os.path.abspath(os.path.join(HERE, "..", "..", "Assets", "StreamingAssets", "GravityStand", "perturbers_1976.json"))
+DATASET = os.path.abspath(os.path.join(HERE, "..", "..", "Assets", "StreamingAssets", "GravityStand", "solar100_1970.json"))
+OUT_BIN = os.path.abspath(os.path.join(HERE, "..", "..", "Assets", "StreamingAssets", "GravityStand", "perturbers_1970.bin"))
+OUT_META = os.path.abspath(os.path.join(HERE, "..", "..", "Assets", "StreamingAssets", "GravityStand", "perturbers_1970.json"))
 DE441_CSV = os.path.abspath(os.path.join(HERE, "..", "P1bTests", "Study", "jpl", "de441_asteroids.csv"))
 
 AU = 1.495978707e11
@@ -151,7 +151,7 @@ def parse_single_state(text):
 def fetch_state(commands, epoch_tdb_jd):
     last = None
     for cmd in commands:
-        cache_path = os.path.join(CACHE, safe_cache_name(cmd) + "__1976.txt")
+        cache_path = os.path.join(CACHE, safe_cache_name(cmd) + "__1970.txt")
         params = {
             "format": "text",
             "COMMAND": "'" + cmd + "'",
@@ -338,7 +338,7 @@ def main():
         "notes": [
             "Full hidden layer couples to DE441 planetary main bodies (Sun, planets, moons, Pluto/Charon); its SB441-N16 subset also couples to asteroid/TNO small-body solutions. Hidden perturbers do not interact with each other.",
             "The split follows the JPL reference architecture: DE440/DE441 planet ephemerides integrate the 343 asteroids + 30 KBOs + KBO ring, while Horizons small-body solutions use DE441 planets + SB441-N16 (16 asteroids).",
-            "Bodies already present in solar100_1976.json are excluded to avoid double-counting mass and self-attraction.",
+            "Bodies already present in solar100_1970.json are excluded to avoid double-counting mass and self-attraction.",
             "The 36 KBO-ring points are placed on a 44 au circular ecliptic ring in the barycentric frame at the dataset epoch.",
         ],
     }
