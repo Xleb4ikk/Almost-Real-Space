@@ -17,6 +17,7 @@
     <Compile Include="Program.cs" />
     <Compile Include="DataPaths.cs" />
     <Compile Include="MapPanel.cs" />
+    <Compile Include="ParkingOrbitPlot.cs" />
     <Compile Include="ComparisonPlot.cs" />
     <Compile Include="TableSort.cs" />
     <Compile Include="Voyager2Mission.cs" />
@@ -69,6 +70,8 @@
     <None Include="..\..\..\Assets\StreamingAssets\GravityStand\voyager2_mission.json" Link="StreamingAssets\GravityStand\voyager2_mission.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\Assets\StreamingAssets\GravityStand\voyager2_trajectory.bin" Link="StreamingAssets\GravityStand\voyager2_trajectory.bin" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\Assets\StreamingAssets\GravityStand\voyager2_trajectory_meta.json" Link="StreamingAssets\GravityStand\voyager2_trajectory_meta.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\Assets\StreamingAssets\GravityStand\voyager2_parking_orbit.bin" Link="StreamingAssets\GravityStand\voyager2_parking_orbit.bin" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\Assets\StreamingAssets\GravityStand\voyager2_parking_orbit_meta.json" Link="StreamingAssets\GravityStand\voyager2_parking_orbit_meta.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\Assets\StreamingAssets\GravityStand\Ephemerides\1976-08-20_1990-01-01_000000\*" Link="StreamingAssets\GravityStand\Ephemerides\1976-08-20_1990-01-01_000000\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

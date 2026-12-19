@@ -40,6 +40,7 @@ namespace GravityStand.Win
         private StarSystem system;
         private OrbitingBody[] bodyByRank;
         private int sunIndex;
+        private int earthIndex = -1;
 
         private double[][] trailX;
         private double[][] trailY;
@@ -158,6 +159,7 @@ namespace GravityStand.Win
             var byName = new Dictionary<string, OrbitingBody>(StringComparer.Ordinal);
             foreach (OrbitingBody b in sys.AllBodies) byName[b.Name] = b;
             sunIndex = data.FindIndex("Sun");
+            earthIndex = data.FindIndex("Earth");
             for (int i = 0; i < n; i++)
             {
                 byName.TryGetValue(data.bodies[i].name, out OrbitingBody ob);
@@ -1008,6 +1010,7 @@ namespace GravityStand.Win
         }
 
         private void DrawPlannerMarkers(Graphics g, int w, int h)
+        {
             if (!showPlannerRoute || !HasPlannerRoute) return;
             var labels = new List<TagLabel>();
             for (int i = 0; i < plannerRoute.Nodes.Count; i++)
@@ -1110,14 +1113,56 @@ namespace GravityStand.Win
             return best;
         }
 
+        private bool TryEvaluateBodyHeliocentricKm(int idx, double seconds, out Vector3d positionKm, out Vector3d velocityKmS)
         {
-            xAu = 0d;
-            yAu = 0d;
+            positionKm = Vector3d.Zero;
+            velocityKmS = Vector3d.Zero;
+            if (idx < 0 || bodyByRank == null || idx >= bodyByRank.Length) return false;
+            OrbitingBody body = bodyByRank[idx];
+            if (body == null) return false;
+            try
+            {
+                body.EvaluateWorldState(seconds, out Vector3d p, out Vector3d v);
+                if (sunIndex >= 0 && sunIndex < bodyByRank.Length && bodyByRank[sunIndex] != null)
+                {
+                    bodyByRank[sunIndex].EvaluateWorldState(seconds, out Vector3d sp, out Vector3d sv);
+                    p = new Vector3d(p.X - sp.X, p.Y - sp.Y, p.Z - sp.Z);
+                    v = new Vector3d(v.X - sv.X, v.Y - sv.Y, v.Z - sv.Z);
+                }
+
+                positionKm = new Vector3d(p.X / 1000d, p.Y / 1000d, p.Z / 1000d);
+                velocityKmS = new Vector3d(v.X / 1000d, v.Y / 1000d, v.Z / 1000d);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private bool TryEvaluateVoyagerHeliocentric(double seconds, out double xAu, out double yAu, out double zAu, out double speedKmS)
+        {
+            xAu = yAu = zAu = speedKmS = 0d;
             if (!HasVoyager) return false;
-            if (!voyager.TryEvaluate(seconds, out Vector3d p, out _)) return false;
-            xAu = p.X / Voyager2Mission.AuKm;
-            yAu = p.Y / Voyager2Mission.AuKm;
-            return true;
+            if (voyager.HasParkingOrbit && voyager.IsInParkingOrbit(seconds))
+            {
+                if (!voyager.TryEvaluateParkingGeocentric(seconds, out Vector3d gp, out Vector3d gv)) return false;
+                if (!TryEvaluateBodyHeliocentricKm(earthIndex, seconds, out Vector3d ep, out Vector3d ev)) return false;
+                var p = new Vector3d(ep.X + gp.X, ep.Y + gp.Y, ep.Z + gp.Z);
+                var v = new Vector3d(ev.X + gv.X, ev.Y + gv.Y, ev.Z + gv.Z);
+                xAu = p.X / Voyager2Mission.AuKm;
+                yAu = p.Y / Voyager2Mission.AuKm;
+                zAu = p.Z / Voyager2Mission.AuKm;
+                speedKmS = v.Magnitude;
+                return true;
+            }
+
+            return voyager.TryEvaluateAu(seconds, out xAu, out yAu, out zAu, out speedKmS);
+        }
+
+        private bool TryEvaluateVoyagerAu(double seconds, out double xAu, out double yAu)
+        {
+            return TryEvaluateVoyagerHeliocentric(seconds, out xAu, out yAu, out _, out _);
         }
 
         private void DrawVoyagerMarkers(Graphics g, int w, int h)
@@ -1184,7 +1229,7 @@ namespace GravityStand.Win
             }
 
             // Current spacecraft position
-            if (mission.TryEvaluateAu(CurrentSeconds, out double cxAu, out double cyAu, out _, out double speedKmS))
+            if (TryEvaluateVoyagerHeliocentric(CurrentSeconds, out double cxAu, out double cyAu, out _, out double speedKmS))
             {
                 PointF s = WorldToScreen(cxAu, cyAu);
                 if (s.X >= -30f && s.Y >= -30f && s.X <= w + 30f && s.Y <= h + 30f)
@@ -1194,8 +1239,11 @@ namespace GravityStand.Win
                     g.DrawPolygon(GetPen(Color.FromArgb(255, 30, 16, 6), 1.4f), poly);
                     g.DrawEllipse(GetPen(Color.FromArgb(235, 255, 146, 76), 1.8f), s.X - 10.5f, s.Y - 10.5f, 21f, 21f);
                     double rAu = Math.Sqrt(cxAu * cxAu + cyAu * cyAu);
-                    string tag = "Вояджер-2 · " + rAu.ToString("F2", CultureInfo.InvariantCulture) + " а.е. · "
-                        + speedKmS.ToString("F2", CultureInfo.InvariantCulture) + " км/с";
+                    bool onParkingOrbit = mission.HasParkingOrbit && mission.IsInParkingOrbit(CurrentSeconds);
+                    string tag = onParkingOrbit
+                        ? "Вояджер-2 · парковочная орбита у Земли"
+                        : "Вояджер-2 · " + rAu.ToString("F2", CultureInfo.InvariantCulture) + " а.е. · "
+                          + speedKmS.ToString("F2", CultureInfo.InvariantCulture) + " км/с";
                     labels.Add(new TagLabel
                     {
                         Text = tag, X = s.X + 11f, Y = s.Y - 24f, Color = Color.FromArgb(255, 255, 226, 182), Priority = 0

@@ -73,6 +73,14 @@ namespace GravityStand.Win
         private int selectedVoyagerEvent = -1;
         private int voyagerFilterMode;
         private bool voyagerListSelecting;
+        private TabPage parkingTab;
+        private ParkingOrbitPlot parkingPlot;
+        private TrackBar parkingTimeTrack;
+        private TextBox parkingStateBox;
+        private Button parkingPlayButton;
+        private bool parkingPlaying;
+        private bool parkingSliderUpdating;
+        private double lastParkingTick;
         private ListView bodiesList;
         private ListViewItem[] bodyItems;
         private ListViewTableSorter bodiesSorter;
@@ -496,6 +504,71 @@ namespace GravityStand.Win
             voyagerStateBox.Text = "Миссия «Вояджер-2»: данные ещё не загружены.";
             voyLayout.Controls.Add(voyagerStateBox, 0, 3);
 
+            // Tab: detailed Earth parking orbit before the MES 2 injection manoeuvre
+            parkingTab = new TabPage("Орбита");
+            tabs.TabPages.Add(parkingTab);
+            var parkLayout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(4, 4, 4, 4), Margin = new Padding(0)
+            };
+            parkLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            parkLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32f));
+            parkLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 54f));
+            parkLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 28f));
+            parkLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 46f));
+            parkingTab.Controls.Add(parkLayout);
+
+            var parkBar = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = new Padding(0) };
+            var parkMeco1 = new Button { Text = "MECO 1", AutoSize = true, Margin = new Padding(2, 2, 2, 0) };
+            parkMeco1.Click += (s, e) => JumpToParkingTime(true, "MECO 1 — выход на орбиту");
+            parkBar.Controls.Add(parkMeco1);
+            var parkMes2 = new Button { Text = "MES 2", AutoSize = true, Margin = new Padding(2, 2, 2, 0) };
+            parkMes2.Click += (s, e) => JumpToParkingTime(false, "MES 2 — манёвр ухода с орбиты");
+            parkBar.Controls.Add(parkMes2);
+            var parkMinus = new Button { Text = "−10 с", AutoSize = true, Margin = new Padding(2, 2, 2, 0) };
+            parkMinus.Click += (s, e) => StepParkingTime(-10d);
+            parkBar.Controls.Add(parkMinus);
+            var parkPlus = new Button { Text = "+10 с", AutoSize = true, Margin = new Padding(2, 2, 2, 0) };
+            parkPlus.Click += (s, e) => StepParkingTime(10d);
+            parkBar.Controls.Add(parkPlus);
+            parkingPlayButton = new Button { Text = "▶ 60×", AutoSize = true, Margin = new Padding(2, 2, 2, 0) };
+            parkingPlayButton.Click += (s, e) => OnParkingPlayClicked();
+            parkBar.Controls.Add(parkingPlayButton);
+            parkBar.Controls.Add(new Label
+            {
+                Text = "60× реального времени", AutoSize = true, Margin = new Padding(4, 7, 2, 0), ForeColor = SystemColors.GrayText
+            });
+            parkLayout.Controls.Add(parkBar, 0, 0);
+
+            parkingPlot = new ParkingOrbitPlot { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 0, 2) };
+            parkLayout.Controls.Add(parkingPlot, 0, 1);
+
+            parkingTimeTrack = new TrackBar
+            {
+                Dock = DockStyle.Fill, Minimum = 0, Maximum = 1000, TickStyle = TickStyle.None, SmallChange = 1, LargeChange = 25,
+                Margin = new Padding(4, 2, 4, 2)
+            };
+            parkingTimeTrack.ValueChanged += (s, e) =>
+            {
+                if (parkingSliderUpdating) return;
+                if (system == null || voyager == null || !voyager.HasParkingOrbit) return;
+                StopParkingPlayback();
+                double frac = parkingTimeTrack.Value / 1000d;
+                double t = voyager.ParkingOrbit.InsertionSeconds
+                    + frac * (voyager.ParkingOrbit.ManeuverSeconds - voyager.ParkingOrbit.InsertionSeconds);
+                ApplyTime(t, true);
+            };
+            parkLayout.Controls.Add(parkingTimeTrack, 0, 2);
+
+            parkingStateBox = new TextBox
+            {
+                Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, WordWrap = true, ScrollBars = ScrollBars.Vertical,
+                Font = new Font("Consolas", 8.25f), BackColor = SystemColors.Window
+            };
+            AttachCopyMenu(parkingStateBox, "парковочная орбита Вояджера-2");
+            parkingStateBox.Text = "Данные промежуточной околоземной орбиты ещё не загружены.";
+            parkLayout.Controls.Add(parkingStateBox, 0, 3);
+
             // Tab: NASA/JPL DE441 comparison
             var verifyTab = new TabPage("Сравнение NASA");
             tabs.TabPages.Add(verifyTab);
@@ -882,16 +955,31 @@ namespace GravityStand.Win
                     throw new FileNotFoundException("Не найден файл событий миссии «Вояджер-2»", missionPath);
                 if (!File.Exists(trajectoryPath))
                     throw new FileNotFoundException("Не найдена трасса «Вояджер-2»", trajectoryPath);
-                voyager = Voyager2Mission.Load(missionPath, trajectoryPath, clock);
+                voyager = Voyager2Mission.Load(missionPath, trajectoryPath, clock,
+                    DataPaths.VoyagerParkingOrbitPath, DataPaths.VoyagerParkingOrbitMetaPath);
                 AddLog("Миссия «Вояджер-2» загружена: " + voyager.Events.Length + " событий, трасса " + voyager.SampleCount
                     + " точек (" + clock.FormatIsoUtc(voyager.StartSeconds) + " … " + clock.FormatIsoUtc(voyager.EndSeconds) + ").");
                 AddLog("Трасса «Вояджер-2»: NASA/JPL Horizons, цель -32, гелиоцентрически, эклиптика J2000 · " + trajectoryPath);
+                if (voyager.HasParkingOrbit)
+                {
+                    Voyager2Mission.ParkingOrbitMeta po = voyager.ParkingOrbit;
+                    AddLog(string.Format(CultureInfo.InvariantCulture,
+                        "Парковочная орбита «Вояджер-2» (модель, {0} точек, шаг {1:F3} с): MECO 1 {2} → MES 2 {3}; a={4:F3} км, h={5:F2} км ({6:F0} мор. миль), i={7:F3}°, T={8:F2} мин.",
+                        voyager.ParkingSampleCount, po.stepSeconds, po.epochInsertionUtc, po.epochManeuverUtc,
+                        po.semiMajorAxisKm, po.altitudeKm, po.altitudeNmi, po.inclinationDeg, po.periodMinutes));
+                }
+                else
+                {
+                    AddLog("Парковочная орбита «Вояджер-2» не загружена: нет voyager2_parking_orbit.bin/meta.");
+                }
                 if (voyager.File != null && !string.IsNullOrEmpty(voyager.File.source))
                     AddLog("События «Вояджер-2»: " + voyager.File.source);
                 BuildVoyagerList();
                 ShowVoyagerIntroDetails();
+                if (parkingPlot != null) parkingPlot.SetMission(voyager, clock);
                 UpdateVoyagerToggleButton();
                 UpdateVoyagerLive();
+                UpdateParkingOrbitView();
             }
             catch (Exception ex)
             {
@@ -899,6 +987,8 @@ namespace GravityStand.Win
                 AddLog("ОШИБКА загрузки миссии «Вояджер-2»: " + ex.Message);
                 if (voyagerEventDetails != null) voyagerEventDetails.Text = "Не удалось загрузить миссию «Вояджер-2»:\n" + ex.Message;
                 if (voyagerStateBox != null) voyagerStateBox.Text = "Миссия «Вояджер-2» недоступна: " + ex.Message;
+                if (parkingPlot != null) parkingPlot.SetMission(null, clock);
+                if (parkingStateBox != null) parkingStateBox.Text = "Парковочная орбита недоступна: " + ex.Message;
                 UpdateVoyagerToggleButton();
             }
         }
@@ -919,6 +1009,7 @@ namespace GravityStand.Win
         {
             switch (category)
             {
+                case "orbit": return Color.FromArgb(88, 0, 128);
                 case "flyby": return Color.FromArgb(150, 78, 0);
                 case "maneuver": return Color.FromArgb(0, 72, 128);
                 case "launch": return Color.FromArgb(116, 66, 0);
@@ -1001,6 +1092,8 @@ namespace GravityStand.Win
             sb.AppendLine();
             sb.AppendLine(ev.description);
             sb.AppendLine();
+            if (voyager.HasParkingOrbit && voyager.IsInParkingOrbit(ev.Seconds))
+                sb.AppendLine("Подробная модель орбиты и управление временем — на вкладке «Орбита».");
             if (system != null)
             {
                 bool inSpan = ev.Seconds >= -0.5d && ev.Seconds <= spanSeconds + 0.5d;
@@ -1070,6 +1163,7 @@ namespace GravityStand.Win
 
             double target = Math.Max(0d, Math.Min(spanSeconds, ev.Seconds));
             JumpTo(target, "Вояджер-2 · " + source + ": " + ev.title);
+            if (voyager.HasParkingOrbit && voyager.IsInParkingOrbit(target)) SelectParkingTab();
             if (map != null) map.EnsureVoyagerVisible(target);
         }
 
@@ -1191,7 +1285,28 @@ namespace GravityStand.Win
 
             var sb = new StringBuilder();
             sb.AppendLine("ВОЯДЖЕР-2 · " + clock.FormatUtc(currentSeconds) + " UTC · T+ " + GravityStandClock.FormatElapsed(currentSeconds));
-            if (voyager.TryEvaluateAu(currentSeconds, out double xAu, out double yAu, out double zAu, out double speed))
+            if (voyager.HasParkingOrbit && voyager.IsInParkingOrbit(currentSeconds))
+            {
+                Voyager2Mission.ParkingOrbitMeta po = voyager.ParkingOrbit;
+                double t = Math.Max(po.InsertionSeconds, Math.Min(po.ManeuverSeconds, currentSeconds));
+                if (voyager.TryEvaluateParkingGeocentric(t, out Vector3d pp, out Vector3d vv))
+                {
+                    double rr = pp.Magnitude;
+                    double altitude = rr - po.refRadiusKm;
+                    sb.AppendLine("Положение: промежуточная околоземная орбита (модель MECO 1 → MES 2):");
+                    sb.AppendLine("  r = " + rr.ToString("F3", CultureInfo.InvariantCulture) + " км от центра Земли · высота = "
+                        + altitude.ToString("F2", CultureInfo.InvariantCulture) + " км · v = "
+                        + vv.Magnitude.ToString("F4", CultureInfo.InvariantCulture) + " км/с");
+                    if (voyager.GetParkingSubpoint(t, out double plat, out double plon))
+                    {
+                        sb.AppendLine("  подспутниковая точка: широта " + plat.ToString("F2", CultureInfo.InvariantCulture)
+                            + "° · долгота " + plon.ToString("F2", CultureInfo.InvariantCulture) + "°");
+                    }
+                    sb.AppendLine("  до MES 2: " + FormatParkingDuration(po.ManeuverSeconds - t)
+                        + " · подробно — вкладка «Орбита»");
+                }
+            }
+            else if (voyager.TryEvaluateAu(currentSeconds, out double xAu, out double yAu, out double zAu, out double speed))
             {
                 double r = Math.Sqrt(xAu * xAu + yAu * yAu + zAu * zAu);
                 double lon = Math.Atan2(yAu, xAu) * 180d / Math.PI;
@@ -1272,6 +1387,226 @@ namespace GravityStand.Win
             }
 
             voyagerStateBox.Text = sb.ToString();
+        }
+
+        // ------------------------------------------------------------ parking orbit (MECO 1 -> MES 2)
+
+        private static string FormatParkingDuration(double seconds)
+        {
+            bool neg = seconds < 0d;
+            double a = Math.Abs(seconds);
+            var inv = CultureInfo.InvariantCulture;
+            if (a < 3600d)
+            {
+                int m = (int)(a / 60d);
+                double s = a - m * 60d;
+                return (neg ? "-" : "") + m.ToString("00", inv) + ":" + s.ToString("00.0", inv);
+            }
+
+            if (a < 86400d)
+            {
+                int h = (int)(a / 3600d);
+                int m = (int)((a - h * 3600d) / 60d);
+                double s = a - h * 3600d - m * 60d;
+                return (neg ? "-" : "") + h.ToString("00", inv) + ":" + m.ToString("00", inv) + ":" + s.ToString("00.0", inv);
+            }
+
+            long total = (long)Math.Round(a);
+            long d = total / 86400;
+            long hh = total % 86400 / 3600;
+            long mm = total % 3600 / 60;
+            return (neg ? "-" : "") + d.ToString(inv) + " д " + hh.ToString("00", inv) + ":" + mm.ToString("00", inv);
+        }
+
+        private void SelectParkingTab()
+        {
+            if (parkingTab != null && mainTabs != null) mainTabs.SelectedTab = parkingTab;
+        }
+
+        private void StopParkingPlayback()
+        {
+            if (!parkingPlaying) return;
+            parkingPlaying = false;
+            UpdateParkingPlayButton();
+        }
+
+        private void UpdateParkingPlayButton()
+        {
+            if (parkingPlayButton == null) return;
+            bool available = system != null && voyager != null && voyager.HasParkingOrbit;
+            parkingPlayButton.Enabled = available;
+            parkingPlayButton.Text = parkingPlaying ? "❚❚ 60×" : "▶ 60×";
+        }
+
+        private void JumpToParkingTime(bool insertion, string reason)
+        {
+            if (system == null)
+            {
+                AddLog("Эфемериды ещё не загружены.");
+                return;
+            }
+
+            if (voyager == null || !voyager.HasParkingOrbit)
+            {
+                AddLog("Парковочная орбита «Вояджер-2» не загружена.");
+                return;
+            }
+
+            double target = insertion ? voyager.ParkingOrbit.InsertionSeconds : voyager.ParkingOrbit.ManeuverSeconds;
+            if (target < -0.5d || target > spanSeconds + 0.5d)
+            {
+                AddLog("Дата парковочной орбиты вне загруженного интервала эфемерид.");
+                return;
+            }
+
+            JumpTo(Math.Max(0d, Math.Min(spanSeconds, target)), reason);
+            SelectParkingTab();
+        }
+
+        private void StepParkingTime(double deltaSeconds)
+        {
+            if (system == null || voyager == null || !voyager.HasParkingOrbit) return;
+            StopParkingPlayback();
+            if (playing)
+            {
+                playing = false;
+                UpdatePlayButton();
+            }
+
+            Voyager2Mission.ParkingOrbitMeta po = voyager.ParkingOrbit;
+            double t = currentSeconds;
+            if (t < po.InsertionSeconds || t > po.ManeuverSeconds)
+                t = deltaSeconds >= 0d ? po.InsertionSeconds : po.ManeuverSeconds;
+            else
+                t += deltaSeconds;
+            t = Math.Max(po.InsertionSeconds, Math.Min(po.ManeuverSeconds, t));
+            ApplyTime(t, true);
+        }
+
+        private void OnParkingPlayClicked()
+        {
+            if (system == null || voyager == null || !voyager.HasParkingOrbit)
+            {
+                AddLog("Парковочная орбита «Вояджер-2» не загружена.");
+                return;
+            }
+
+            if (parkingPlaying)
+            {
+                StopParkingPlayback();
+                AddLog("Парковочная орбита: пауза.");
+                return;
+            }
+
+            if (playing)
+            {
+                playing = false;
+                UpdatePlayButton();
+            }
+
+            Voyager2Mission.ParkingOrbitMeta po = voyager.ParkingOrbit;
+            if (currentSeconds < po.InsertionSeconds || currentSeconds >= po.ManeuverSeconds - 0.05d)
+                ApplyTime(po.InsertionSeconds, true);
+            lastParkingTick = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+            parkingPlaying = true;
+            UpdateParkingPlayButton();
+            AddLog("Парковочная орбита: воспроизведение 60× реального времени (MECO 1 → MES 2).");
+        }
+
+        private void UpdateParkingOrbitView()
+        {
+            if (parkingPlot != null) parkingPlot.SetTime(currentSeconds);
+            if (voyager != null && voyager.HasParkingOrbit && parkingTimeTrack != null)
+            {
+                Voyager2Mission.ParkingOrbitMeta po = voyager.ParkingOrbit;
+                double span = po.ManeuverSeconds - po.InsertionSeconds;
+                double frac = span > 0d ? (currentSeconds - po.InsertionSeconds) / span : 0d;
+                if (frac < 0d) frac = 0d;
+                else if (frac > 1d) frac = 1d;
+                int value = Math.Max(0, Math.Min(1000, (int)Math.Round(frac * 1000d)));
+                if (parkingTimeTrack.Value != value)
+                {
+                    parkingSliderUpdating = true;
+                    parkingTimeTrack.Value = value;
+                    parkingSliderUpdating = false;
+                }
+            }
+
+            if (parkingStateBox != null && !parkingStateBox.IsDisposed)
+                parkingStateBox.Text = BuildParkingOrbitStateText();
+            UpdateParkingPlayButton();
+        }
+
+        private string BuildParkingOrbitStateText()
+        {
+            if (voyager == null || !voyager.HasParkingOrbit)
+                return "Данные промежуточной околоземной орбиты «Вояджера-2» не загружены.";
+            Voyager2Mission.ParkingOrbitMeta po = voyager.ParkingOrbit;
+            var inv = CultureInfo.InvariantCulture;
+            var sb = new StringBuilder();
+            sb.AppendLine("ПРОМЕЖУТОЧНАЯ ОКОЛОЗЕМНАЯ ОРБИТА «ВОЯДЖЕРА-2» (МОДЕЛЬ)");
+            sb.AppendLine("Окно: MECO 1 " + clock.FormatUtc(po.InsertionSeconds, true) + " UTC → MES 2 "
+                + clock.FormatUtc(po.ManeuverSeconds, true) + " UTC; " + FormatParkingDuration(po.coastSeconds)
+                + " (" + po.arcDegrees.ToString("F2", inv) + "° = " + (po.arcDegrees / 360d).ToString("F3", inv) + " витка)");
+            sb.AppendLine("Орбита: круговая; высота " + po.altitudeNmi.ToString("F0", inv) + " мор. миль = "
+                + po.altitudeKm.ToString("F2", inv) + " км; радиус " + po.semiMajorAxisKm.ToString("F3", inv)
+                + " км; v = " + po.speedKmS.ToString("F4", inv) + " км/с; период " + po.periodMinutes.ToString("F2", inv)
+                + " мин (" + po.periodSeconds.ToString("F1", inv) + " с)");
+            sb.AppendLine("Плоскость (экватор J2000): i = " + po.inclinationDeg.ToString("F4", inv) + "° · Ω = "
+                + po.raanDeg.ToString("F4", inv) + "°; R⊕ = " + po.refRadiusKm.ToString("F3", inv) + " км; e = "
+                + po.eccentricity.ToString("F0", inv));
+            sb.AppendLine("Модель: " + po.model);
+            sb.AppendLine("Фаза: " + po.phaseAnchor);
+            sb.AppendLine();
+            sb.AppendLine("Текущее время стенда: " + clock.FormatUtc(currentSeconds, true) + " UTC ("
+                + clock.FormatIsoUtc(currentSeconds, true) + ")");
+            if (voyager.IsInParkingOrbit(currentSeconds))
+            {
+                double t = Math.Max(po.InsertionSeconds, Math.Min(po.ManeuverSeconds, currentSeconds));
+                if (voyager.TryEvaluateParkingGeocentric(t, out Vector3d p, out Vector3d v))
+                {
+                    double r = p.Magnitude;
+                    double alt = r - po.refRadiusKm;
+                    double speed = v.Magnitude;
+                    double elapsed = t - po.InsertionSeconds;
+                    double remain = po.ManeuverSeconds - t;
+                    double arc = po.arcDegrees * elapsed / Math.Max(1e-9d, po.coastSeconds);
+                    sb.AppendLine("СОСТОЯНИЕ НА ОРБИТЕ:");
+                    sb.AppendLine("  от MECO 1 прошло: " + FormatParkingDuration(elapsed) + " · до MES 2 осталось: "
+                        + FormatParkingDuration(remain));
+                    sb.AppendLine("  пройдено дуги: " + arc.ToString("F2", inv) + "° (" + (arc / 360d * 100d).ToString("F2", inv)
+                        + "% витка) · аргумент широты u ≈ " + (po.uInsertionDeg + arc).ToString("F2", inv) + "°");
+                    sb.AppendLine("  r = " + r.ToString("F3", inv) + " км от центра Земли · высота = "
+                        + alt.ToString("F2", inv) + " км · v = " + speed.ToString("F4", inv) + " км/с");
+                    sb.AppendLine("  геоцентрически (эклиптика J2000), км: x = " + p.X.ToString("F2", inv)
+                        + " · y = " + p.Y.ToString("F2", inv) + " · z = " + p.Z.ToString("F2", inv));
+                    sb.AppendLine("  скорость, км/с: vx = " + v.X.ToString("F5", inv) + " · vy = "
+                        + v.Y.ToString("F5", inv) + " · vz = " + v.Z.ToString("F5", inv));
+                    if (voyager.GetParkingSubpoint(t, out double lat, out double lon))
+                    {
+                        sb.AppendLine("  подспутниковая точка: широта " + lat.ToString("F2", inv) + "° · долгота "
+                            + lon.ToString("F2", inv) + "° (восточная положительная)");
+                    }
+                }
+            }
+            else if (currentSeconds < po.InsertionSeconds)
+            {
+                sb.AppendLine("Текущее время раньше выхода на орбиту (до MECO 1 осталось "
+                    + FormatParkingDuration(po.InsertionSeconds - currentSeconds) + ").");
+            }
+            else
+            {
+                sb.AppendLine("Текущее время позже начала манёвра MES 2 (орбитальный участок завершён "
+                    + FormatParkingDuration(currentSeconds - po.ManeuverSeconds) + " назад).");
+            }
+
+            sb.AppendLine();
+            sb.AppendLine("Управление: MECO 1 / MES 2 — переход на границы окна; −10 с / +10 с; ползунок; «▶ 60×» —");
+            sb.AppendLine("воспроизведение всего 42-минутного участка примерно за 43 с. Время стенда общее с картой и миссией.");
+            sb.AppendLine("Источники: NASA-CR-174571 (1983), Table 3-1 — MECO 1 14:39:24.9 UTC, MES 2 15:22:14 UTC, MECO 2 15:27:52 UTC;");
+            sb.AppendLine("NASA-CR-174571 §3 и JPL DSN Progress Report 42-44 — круговая орбита ~90 мор. миль, ~42 мин, второе");
+            sb.AppendLine("включение над Индийским океаном к западу от Австралии; JPL Horizons (−32) — плоскость орбиты.");
+            return sb.ToString();
         }
 
         // ------------------------------------------------------------ generated ephemerides dropdown
@@ -1862,6 +2197,26 @@ namespace GravityStand.Win
                     playing = false;
                     UpdatePlayButton();
                     AddLog("Достигнут конец эфемериды: " + clock.FormatUtc(spanSeconds) + " UTC.");
+                }
+
+                ApplyTime(next, false);
+            }
+
+            if (parkingPlaying && system != null && voyager != null && voyager.HasParkingOrbit)
+            {
+                double now = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+                double dt = lastParkingTick > 0d ? now - lastParkingTick : 0.033d;
+                lastParkingTick = now;
+                if (dt <= 0d) dt = 0.033d;
+                if (dt > 0.2d) dt = 0.2d;
+                Voyager2Mission.ParkingOrbitMeta po = voyager.ParkingOrbit;
+                double next = currentSeconds + 60d * dt;
+                if (next >= po.ManeuverSeconds)
+                {
+                    next = po.ManeuverSeconds;
+                    parkingPlaying = false;
+                    UpdateParkingPlayButton();
+                    AddLog("Парковочная орбита: достигнут MES 2 (" + clock.FormatUtc(po.ManeuverSeconds) + " UTC).");
                 }
 
                 ApplyTime(next, false);
@@ -2494,6 +2849,7 @@ namespace GravityStand.Win
         {
             if (system == null) return;
             if (playing) { playing = false; UpdatePlayButton(); }
+            StopParkingPlayback();
             ApplyTime(Math.Max(0d, Math.Min(spanSeconds, t)), true);
             AddLog("Время: " + clock.FormatUtc(currentSeconds) + " UTC (" + reason + "), T+ " + GravityStandClock.FormatElapsed(currentSeconds));
         }
@@ -2528,6 +2884,7 @@ namespace GravityStand.Win
             }
 
             playing = !playing;
+            if (playing) StopParkingPlayback();
             lastPlayTick = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
             UpdatePlayButton();
             AddLog(playing ? "Пуск: " + speedDaysPerSec.ToString("0.#", CultureInfo.InvariantCulture) + " д/с" : "Пауза");
@@ -2552,6 +2909,7 @@ namespace GravityStand.Win
                 + (currentSeconds / (365d * 86400d)).ToString("F3", CultureInfo.InvariantCulture) + " лет";
             map.SetTime(currentSeconds);
             UpdateVoyagerLive();
+            UpdateParkingOrbitView();
             UpdateComparisonCursor();
             UpdateSelectedDetails();
             double now = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
@@ -2936,6 +3294,8 @@ namespace GravityStand.Win
                     + "voyagerSamples=" + (voyager != null ? voyager.SampleCount.ToString(CultureInfo.InvariantCulture) : "null") + "\r\n"
                     + "voyagerState:\r\n" + (voyagerStateBox != null ? voyagerStateBox.Text : "") + "\r\n"
                     + "voyagerEventDetails:\r\n" + (voyagerEventDetails != null ? voyagerEventDetails.Text : "") + "\r\n"
+                    + "voyagerParkingSamples=" + (voyager != null && voyager.HasParkingOrbit ? voyager.ParkingSampleCount.ToString(CultureInfo.InvariantCulture) : "null") + "\r\n"
+                    + "parkingOrbitState:\r\n" + (parkingStateBox != null ? parkingStateBox.Text : "") + "\r\n"
                     + "details:\r\n" + detailsBox.Text + "\r\n"
                     + "plannerStatus=" + (plannerTab != null ? plannerTab.SmokeStatus : "null") + "\r\n"
                     + "plannerOverlay=" + (map != null && map.HasPlannerRoute) + "\r\n"
