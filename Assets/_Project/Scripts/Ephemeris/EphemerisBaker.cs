@@ -1367,7 +1367,9 @@ namespace Galilego.Universe
                 if (progress != null && t >= nextProgress)
                 {
                     progress(Math.Min(1d, t / maxEnd));
-                    nextProgress = t + maxEnd * 0.01d;
+                    // 0.1% steps: a 60-year bake takes ~15 min, so 1% steps froze the
+                    // percentage for ~9 s at a time and looked like a stalled job.
+                    nextProgress = t + maxEnd * 0.001d;
                 }
             }
             }
@@ -1781,7 +1783,7 @@ namespace Galilego.Universe
                     if (progress != null && t >= nextProgress)
                     {
                         progress(Math.Min(1d, t / maxEnd));
-                        nextProgress = t + maxEnd * 0.01d;
+                        nextProgress = t + maxEnd * 0.001d;
                     }
                 }
 
@@ -3103,7 +3105,11 @@ namespace Galilego.Universe
                     var thread = new Thread(() => WorkerLoop(worker))
                     {
                         IsBackground = true,
-                        Name = "EphemerisAccelExt-" + w
+                        Name = "EphemerisAccelExt-" + w,
+                        // Never let the spin-barrier pool outrank the UI / game thread:
+                        // 16 normal-priority workers at 100% starved the WinForms pump
+                        // into "(Не отвечает)".
+                        Priority = ThreadPriority.BelowNormal
                     };
                     threads[w - 1] = thread;
                     thread.Start();
@@ -3290,7 +3296,8 @@ namespace Galilego.Universe
                     var thread = new Thread(() => WorkerLoop(worker))
                     {
                         IsBackground = true,
-                        Name = "EphemerisAccel-" + w
+                        Name = "EphemerisAccel-" + w,
+                        Priority = ThreadPriority.BelowNormal
                     };
                     threads[w - 1] = thread;
                     thread.Start();

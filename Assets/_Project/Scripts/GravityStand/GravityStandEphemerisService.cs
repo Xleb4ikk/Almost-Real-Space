@@ -184,7 +184,7 @@ namespace Galilego.Stand
             if (progress != null) progress(0d, "Старт выпечки: " + effectiveDescription);
             Dictionary<OrbitingBody, BakedEphemeris> files = EphemerisBaker.BakeToFiles(
                 sys, outputDirectory, spanYears, config, selector,
-                p => { if (progress != null) progress(p, "Интеграция " + (p * 100d).ToString("F0", CultureInfo.InvariantCulture) + "%"); },
+                p => { if (progress != null) progress(p, "Интеграция " + (p * 100d).ToString("F1", CultureInfo.InvariantCulture) + "%"); },
                 cancelled, compress: false);
             watch.Stop();
 

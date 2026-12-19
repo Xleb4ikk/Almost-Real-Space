@@ -2143,7 +2143,7 @@ namespace GravityStand.Win
                 {
                     workerDone = true;
                 }
-            }) { IsBackground = true, Name = "GravityStandLoad" };
+            }) { IsBackground = true, Name = "GravityStandLoad", Priority = ThreadPriority.BelowNormal };
             workerThread.Start();
         }
 
@@ -2239,7 +2239,7 @@ namespace GravityStand.Win
                 {
                     workerDone = true;
                 }
-            }) { IsBackground = true, Name = "GravityStandBake" };
+            }) { IsBackground = true, Name = "GravityStandBake", Priority = ThreadPriority.BelowNormal };
             workerThread.Start();
         }
 
@@ -2339,7 +2339,7 @@ namespace GravityStand.Win
                 {
                     progressBar.Value = Math.Max(0, Math.Min(1000, (int)(progress * 1000d)));
                     string eta = "";
-                    if (progress > 0.02d && elapsed > 1d)
+                    if (progress > 0.01d && elapsed > 1d)
                     {
                         double totalEst = elapsed / progress;
                         eta = " · осталось ~" + Math.Max(0d, totalEst - elapsed).ToString("F0", CultureInfo.InvariantCulture) + " с";
