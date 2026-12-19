@@ -18,6 +18,7 @@ namespace GravityStand.Win
             string smokeFit = null;
             string smokeTab = null;
             string smokeCompare = null;
+            string smokeEvent = null;
             for (int i = 0; i < args.Length; i++)
             {
                 string a = args[i];
@@ -28,9 +29,10 @@ namespace GravityStand.Win
                 else if (a == "--smoke-fit" && i + 1 < args.Length) smokeFit = args[++i];
                 else if (a == "--smoke-tab" && i + 1 < args.Length) smokeTab = args[++i];
                 else if (a == "--smoke-compare" && i + 1 < args.Length) smokeCompare = args[++i];
+                else if (a == "--smoke-event" && i + 1 < args.Length) smokeEvent = args[++i];
             }
 
-            Application.Run(new MainForm(smokePng, smokeEnd, smokeJump, smokeBody, smokeFit, smokeTab, smokeCompare));
+            Application.Run(new MainForm(smokePng, smokeEnd, smokeJump, smokeBody, smokeFit, smokeTab, smokeCompare, smokeEvent));
         }
     }
 }

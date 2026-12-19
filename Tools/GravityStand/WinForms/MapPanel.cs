@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
+using System.Globalization;
+using System.Text;
 using System.Windows.Forms;
 using Galilego.Core;
 using Galilego.Stand;
@@ -23,6 +25,7 @@ namespace GravityStand.Win
         private const int TrailMaxPoints = 8192;
 
         public event Action<int> BodyClicked;
+        public event Action<int> VoyagerEventClicked;
 
         private readonly Font fontSmall = new Font("Segoe UI", 8f);
         private readonly Font fontTiny = new Font("Segoe UI", 7f);
@@ -41,6 +44,12 @@ namespace GravityStand.Win
         private double[][] trailY;
         private OrbitCurve[] orbitCurves;
         private readonly OrbitDraw orbitDraw = new OrbitDraw();
+
+        private Voyager2Mission voyager;
+        private bool showVoyager = true;
+        private int hoveredVoyagerEvent = -1;
+        private float[] voyagerScreenX;
+        private float[] voyagerScreenY;
 
         private double[] worldXAu;
         private double[] worldYAu;
@@ -91,6 +100,19 @@ namespace GravityStand.Win
         public double ViewSpanAu => viewSpanAu;
         public double ViewCenterXAu => viewCenterX;
         public double ViewCenterYAu => viewCenterY;
+        public bool HasVoyager => voyager != null && voyager.SampleCount >= 2;
+
+        public bool ShowVoyager
+        {
+            get => showVoyager;
+            set
+            {
+                if (showVoyager == value) return;
+                showVoyager = value;
+                if (!showVoyager) hoveredVoyagerEvent = -1;
+                Invalidate();
+            }
+        }
 
         public MapPanel()
         {
@@ -203,8 +225,67 @@ namespace GravityStand.Win
             viewCenterX = 0d;
             viewCenterY = 0d;
             viewSpanAu = 66d;
+            hoveredVoyagerEvent = -1;
             RefreshPositions();
             Invalidate();
+        }
+
+        public void SetVoyagerMission(Voyager2Mission mission)
+        {
+            voyager = mission;
+            hoveredVoyagerEvent = -1;
+            if (system != null && data != null) RefreshPositions();
+            Invalidate();
+        }
+
+        private double FitSpanForRadius(double maxRAu)
+        {
+            double w = Math.Max(1d, ClientSize.Width);
+            double h = Math.Max(1d, ClientSize.Height);
+            double aspect = Math.Max(1d, w / h);
+            return Math.Max(6d, maxRAu * 2.3d * aspect);
+        }
+
+        public void FitVoyagerMission()
+        {
+            if (!HasVoyager) return;
+            double maxR = 0d;
+            int n = voyager.SampleCount;
+            for (int i = 0; i < n; i++)
+            {
+                double x = voyager.SampleXAu(i);
+                double y = voyager.SampleYAu(i);
+                double r = Math.Sqrt(x * x + y * y);
+                if (r > maxR) maxR = r;
+            }
+
+            if (maxR < 1d) maxR = 1d;
+            SetView(0d, 0d, Math.Max(66d, FitSpanForRadius(maxR)));
+        }
+
+        /// <summary>Center the map on the spacecraft's current position at a readable local zoom.</summary>
+        public void CenterOnVoyager()
+        {
+            if (!TryEvaluateVoyagerAu(CurrentSeconds, out double xAu, out double yAu)) return;
+            double span = viewSpanAu > 12d ? 12d : Math.Max(1d, viewSpanAu);
+            SetView(xAu, yAu, span);
+        }
+
+        /// <summary>Frame the Sun and the spacecraft at a date if the current view would clip it (used on event jumps).</summary>
+        public void EnsureVoyagerVisible(double seconds)
+        {
+            if (!HasVoyager) return;
+            if (!TryEvaluateVoyagerAu(seconds, out double xAu, out double yAu)) return;
+            int w = ClientSize.Width;
+            int h = ClientSize.Height;
+            if (w < 40 || h < 40) return;
+            double px = w * 0.5 + (xAu - viewCenterX) * pixelsPerAu;
+            double py = h * 0.5 - (yAu - viewCenterY) * pixelsPerAu;
+            const double margin = 48d;
+            if (px >= margin && px <= w - margin && py >= margin && py <= h - margin) return;
+            double r = Math.Sqrt(xAu * xAu + yAu * yAu);
+            if (r < 0.5d) return;
+            SetView(0d, 0d, FitSpanForRadius(r));
         }
 
         public void ClearSystem()
@@ -213,6 +294,10 @@ namespace GravityStand.Win
             data = null;
             build = null;
             bodyByRank = null;
+            voyager = null;
+            hoveredVoyagerEvent = -1;
+            voyagerScreenX = null;
+            voyagerScreenY = null;
             Invalidate();
         }
 
@@ -342,6 +427,32 @@ namespace GravityStand.Win
                 orbitRadiusPx[i] = data.bodies[i].parentIndex >= 0 && build != null
                     ? (float)(build.Blueprint.Bodies[i].SemiMajorAxis / AuMeters * pixelsPerAu)
                     : 0f;
+            }
+
+            RefreshVoyagerScreen();
+        }
+
+        private void RefreshVoyagerScreen()
+        {
+            if (!HasVoyager)
+            {
+                voyagerScreenX = null;
+                voyagerScreenY = null;
+                return;
+            }
+
+            int n = voyager.SampleCount;
+            if (voyagerScreenX == null || voyagerScreenX.Length != n)
+            {
+                voyagerScreenX = new float[n];
+                voyagerScreenY = new float[n];
+            }
+
+            for (int i = 0; i < n; i++)
+            {
+                PointF s = WorldToScreen(voyager.SampleXAu(i), voyager.SampleYAu(i));
+                voyagerScreenX[i] = s.X;
+                voyagerScreenY[i] = s.Y;
             }
         }
 
@@ -579,6 +690,314 @@ namespace GravityStand.Win
             return selected ? radius + 1.2f : radius;
         }
 
+        // ------------------------------------------------------------- Voyager 2 overlay
+
+        private static PointF[] Diamond(PointF center, float radius)
+        {
+            return new[]
+            {
+                new PointF(center.X, center.Y - radius),
+                new PointF(center.X + radius, center.Y),
+                new PointF(center.X, center.Y + radius),
+                new PointF(center.X - radius, center.Y)
+            };
+        }
+
+        private struct TagLabel
+        {
+            public string Text;
+            public float X;
+            public float Y;
+            public Color Color;
+            public int Priority;
+        }
+
+        private bool TryDrawTag(Graphics g, string text, float x, float y, Color fore, int w, int h, List<RectangleF> placed)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            SizeF sz = g.MeasureString(text, fontSmall);
+            x = Math.Min(Math.Max(2f, x), Math.Max(2f, w - sz.Width - 10f));
+            y = Math.Min(Math.Max(2f, y), Math.Max(2f, h - sz.Height - 6f));
+            float bw = sz.Width + 6f;
+            float bh = sz.Height + 2f;
+            var rect = new RectangleF(x, y, bw, bh);
+            if (placed != null)
+            {
+                var test = RectangleF.Inflate(rect, 2f, 2f);
+                for (int i = 0; i < placed.Count; i++)
+                {
+                    if (test.IntersectsWith(placed[i])) return false;
+                }
+
+                placed.Add(rect);
+            }
+
+            g.FillRectangle(GetBrush(Color.FromArgb(196, 4, 9, 11)), rect.X, rect.Y, bw, bh);
+            g.DrawRectangle(GetPen(Color.FromArgb(120, 255, 160, 80), 1f), rect.X, rect.Y, bw, bh);
+            g.DrawString(text, fontSmall, GetBrush(fore), rect.X + 3f, rect.Y + 1f);
+            return true;
+        }
+
+        private void DrawVoyagerPath(Graphics g)
+        {
+            if (!showVoyager || !HasVoyager || voyagerScreenX == null || voyagerScreenY == null) return;
+            int n = voyager.SampleCount;
+            if (n < 2) return;
+            double tcur = CurrentSeconds;
+            double tStart = voyager.StartSeconds;
+            double tEnd = voyager.EndSeconds;
+            Pen futurePen = GetPen(Color.FromArgb(96, 255, 156, 84), 1.6f);
+            Pen pastPen = GetPen(Color.FromArgb(245, 255, 158, 86), 2.6f);
+
+            if (tcur < tStart)
+            {
+                var future = new PointF[n];
+                for (int i = 0; i < n; i++) future[i] = new PointF(voyagerScreenX[i], voyagerScreenY[i]);
+                g.DrawLines(futurePen, future);
+                return;
+            }
+
+            if (tcur >= tEnd)
+            {
+                var past = new PointF[n];
+                for (int i = 0; i < n; i++) past[i] = new PointF(voyagerScreenX[i], voyagerScreenY[i]);
+                g.DrawLines(pastPen, past);
+                return;
+            }
+
+            int split = voyager.FindSampleIndex(tcur);
+            if (split < 0) return;
+            PointF cur = default;
+            bool hasCur = TryEvaluateVoyagerAu(tcur, out double cx, out double cy);
+            if (hasCur) cur = WorldToScreen(cx, cy);
+
+            // Future (dim) from the spacecraft's current point to the end of the fetched path.
+            int futureCount = (n - 1 - split) + (hasCur ? 1 : 0);
+            if (futureCount >= 2)
+            {
+                var future = new PointF[futureCount];
+                int k = 0;
+                if (hasCur) future[k++] = cur;
+                for (int i = split + 1; i < n; i++) future[k++] = new PointF(voyagerScreenX[i], voyagerScreenY[i]);
+                g.DrawLines(futurePen, future);
+            }
+
+            // Past (bright) from launch to the current point.
+            int pastCount = split + 1 + (hasCur ? 1 : 0);
+            if (pastCount >= 2)
+            {
+                var past = new PointF[pastCount];
+                int k = 0;
+                for (int i = 0; i <= split; i++) past[k++] = new PointF(voyagerScreenX[i], voyagerScreenY[i]);
+                if (hasCur) past[k++] = cur;
+                g.DrawLines(pastPen, past);
+            }
+        }
+
+        private bool TryEvaluateVoyagerAu(double seconds, out double xAu, out double yAu)
+        {
+            xAu = 0d;
+            yAu = 0d;
+            if (!HasVoyager) return false;
+            if (!voyager.TryEvaluate(seconds, out Vector3d p, out _)) return false;
+            xAu = p.X / Voyager2Mission.AuKm;
+            yAu = p.Y / Voyager2Mission.AuKm;
+            return true;
+        }
+
+        private void DrawVoyagerMarkers(Graphics g, int w, int h)
+        {
+            if (!showVoyager || !HasVoyager) return;
+            Voyager2Mission mission = voyager;
+            var labels = new List<TagLabel>();
+            for (int ei = 0; ei < mission.Events.Length; ei++)
+            {
+                Voyager2Mission.EventRecord ev = mission.Events[ei];
+                if (!ev.map) continue;
+                if (!mission.TryGetEventMapPosition(ev, out double xAu, out double yAu)) continue;
+                PointF s = WorldToScreen(xAu, yAu);
+                if (s.X < -40f || s.Y < -30f || s.X > w + 40f || s.Y > h + 30f) continue;
+                bool hovered = ei == hoveredVoyagerEvent;
+                bool flyby = ev.category == "flyby";
+                bool maneuver = ev.category == "maneuver";
+                Color fill;
+                float radius;
+                if (flyby)
+                {
+                    fill = Color.FromArgb(255, 246, 184, 104);
+                    radius = hovered ? 7.2f : 5.4f;
+                }
+                else if (maneuver)
+                {
+                    fill = Color.FromArgb(255, 124, 226, 255);
+                    radius = hovered ? 5.0f : 3.1f;
+                }
+                else
+                {
+                    fill = Color.FromArgb(255, 206, 242, 222);
+                    radius = hovered ? 5.2f : 3.4f;
+                }
+
+                PointF[] poly = Diamond(s, radius);
+                g.FillPolygon(GetBrush(fill), poly);
+                g.DrawPolygon(GetPen(Color.FromArgb(255, 16, 10, 6), 1.1f), poly);
+                if (flyby && radius >= 5.4f)
+                {
+                    g.FillEllipse(GetBrush(Color.FromArgb(255, 255, 250, 236)), s.X - 1.3f, s.Y - 1.3f, 2.6f, 2.6f);
+                }
+
+                if (hovered)
+                {
+                    g.DrawEllipse(GetPen(Color.FromArgb(235, 255, 244, 220), 1.6f), s.X - 10f, s.Y - 10f, 20f, 20f);
+                }
+
+                bool majorFlyby = flyby && (ev.flybyBody == "Jupiter" || ev.flybyBody == "Saturn"
+                    || ev.flybyBody == "Uranus" || ev.flybyBody == "Neptune");
+                bool farMilestone = ev.id == "termination_shock" || ev.id == "interstellar_space" || ev.id == "last_engines";
+                bool nearNow = Math.Abs(CurrentSeconds - ev.Seconds) <= 1.25d * 86400d;
+                bool tritonZoom = ev.flybyBody == "Triton" && viewSpanAu <= 8d;
+                bool launchZoom = ev.category == "launch" && viewSpanAu <= 20d;
+                if (!hovered && (nearNow || majorFlyby || farMilestone || tritonZoom || launchZoom))
+                {
+                    string label = string.IsNullOrEmpty(ev.mapLabel) ? ev.title : ev.mapLabel;
+                    Color fore = flyby ? Color.FromArgb(255, 255, 206, 134)
+                        : maneuver ? Color.FromArgb(255, 168, 232, 255)
+                        : Color.FromArgb(255, 206, 242, 222);
+                    int priority = majorFlyby ? 1 : farMilestone ? 2 : nearNow ? 3 : 4;
+                    labels.Add(new TagLabel { Text = label, X = s.X + 8f, Y = s.Y + 5f, Color = fore, Priority = priority });
+                }
+            }
+
+            // Current spacecraft position
+            if (mission.TryEvaluateAu(CurrentSeconds, out double cxAu, out double cyAu, out _, out double speedKmS))
+            {
+                PointF s = WorldToScreen(cxAu, cyAu);
+                if (s.X >= -30f && s.Y >= -30f && s.X <= w + 30f && s.Y <= h + 30f)
+                {
+                    PointF[] poly = Diamond(s, 6.4f);
+                    g.FillPolygon(GetBrush(Color.FromArgb(255, 255, 238, 202)), poly);
+                    g.DrawPolygon(GetPen(Color.FromArgb(255, 30, 16, 6), 1.4f), poly);
+                    g.DrawEllipse(GetPen(Color.FromArgb(235, 255, 146, 76), 1.8f), s.X - 10.5f, s.Y - 10.5f, 21f, 21f);
+                    double rAu = Math.Sqrt(cxAu * cxAu + cyAu * cyAu);
+                    string tag = "Вояджер-2 · " + rAu.ToString("F2", CultureInfo.InvariantCulture) + " а.е. · "
+                        + speedKmS.ToString("F2", CultureInfo.InvariantCulture) + " км/с";
+                    labels.Add(new TagLabel
+                    {
+                        Text = tag, X = s.X + 11f, Y = s.Y - 24f, Color = Color.FromArgb(255, 255, 226, 182), Priority = 0
+                    });
+                }
+            }
+
+            labels.Sort((a, b) =>
+            {
+                int c = a.Priority.CompareTo(b.Priority);
+                if (c != 0) return c;
+                c = a.Y.CompareTo(b.Y);
+                return c != 0 ? c : a.X.CompareTo(b.X);
+            });
+            var placed = new List<RectangleF>();
+            foreach (TagLabel label in labels) TryDrawTag(g, label.Text, label.X, label.Y, label.Color, w, h, placed);
+        }
+
+        private static List<string> WrapTooltipLines(Graphics g, Font font, string text, float maxWidth)
+        {
+            var lines = new List<string>();
+            if (string.IsNullOrEmpty(text)) return lines;
+            string[] paragraphs = text.Replace("\r", "").Split('\n');
+            foreach (string paragraph in paragraphs)
+            {
+                if (paragraph.Length == 0)
+                {
+                    lines.Add("");
+                    continue;
+                }
+
+                string[] words = paragraph.Split(' ');
+                string current = "";
+                foreach (string word in words)
+                {
+                    string candidate = current.Length == 0 ? word : current + " " + word;
+                    if (current.Length > 0 && g.MeasureString(candidate, font).Width > maxWidth)
+                    {
+                        lines.Add(current);
+                        current = word;
+                    }
+                    else
+                    {
+                        current = candidate;
+                    }
+                }
+
+                if (current.Length > 0) lines.Add(current);
+            }
+
+            return lines;
+        }
+
+        private void DrawVoyagerEventTooltip(Graphics g, int w, int h, Voyager2Mission.EventRecord ev)
+        {
+            if (!HasVoyager || !voyager.TryGetEventMapPosition(ev, out double xAu, out double yAu)) return;
+            PointF s = WorldToScreen(xAu, yAu);
+            var sb = new StringBuilder();
+            sb.Append(ev.dateShort).Append(" · ").Append(ev.categoryLabel);
+            sb.Append('\n').Append(ev.title);
+            if (!string.IsNullOrEmpty(ev.parameters) && ev.parameters != "—")
+                sb.Append('\n').Append(ev.parameters);
+            sb.Append('\n').Append(ev.ReliabilityText).Append(" · клик — перейти к дате");
+            List<string> lines = WrapTooltipLines(g, fontSmall, sb.ToString(), 350f);
+            float maxW = 0f;
+            foreach (string line in lines)
+            {
+                if (line.Length == 0) continue;
+                float lw = g.MeasureString(line, fontSmall).Width;
+                if (lw > maxW) maxW = lw;
+            }
+
+            float lineH = fontSmall.GetHeight(g) + 1.5f;
+            float boxW = Math.Min(380f, maxW + 12f);
+            float boxH = lines.Count * lineH + 8f;
+            float bx = Math.Min(Math.Max(4f, s.X + 14f), Math.Max(4f, w - boxW - 4f));
+            float by = s.Y - boxH - 10f;
+            if (by < 4f) by = Math.Min(Math.Max(4f, s.Y + 14f), Math.Max(4f, h - boxH - 4f));
+            g.FillRectangle(GetBrush(Color.FromArgb(240, 8, 16, 18)), bx, by, boxW, boxH);
+            g.DrawRectangle(GetPen(Color.FromArgb(230, 255, 160, 80), 1.1f), bx, by, boxW, boxH);
+            float ty = by + 4f;
+            for (int i = 0; i < lines.Count; i++)
+            {
+                if (lines[i].Length > 0)
+                {
+                    Color c = i == 0 ? Color.FromArgb(255, 255, 206, 134) : Color.FromArgb(240, 244, 250, 244);
+                    g.DrawString(lines[i], fontSmall, GetBrush(c), bx + 6f, ty);
+                }
+
+                ty += lineH;
+            }
+        }
+
+        private int PickVoyagerEvent(Point p)
+        {
+            if (!showVoyager || !HasVoyager) return -1;
+            int best = -1;
+            float bestD2 = 14f * 14f;
+            for (int ei = 0; ei < voyager.Events.Length; ei++)
+            {
+                Voyager2Mission.EventRecord ev = voyager.Events[ei];
+                if (!ev.map) continue;
+                if (!voyager.TryGetEventMapPosition(ev, out double xAu, out double yAu)) continue;
+                PointF s = WorldToScreen(xAu, yAu);
+                float dx = p.X - s.X;
+                float dy = p.Y - s.Y;
+                float d2 = dx * dx + dy * dy;
+                if (d2 < bestD2)
+                {
+                    bestD2 = d2;
+                    best = ei;
+                }
+            }
+
+            return best;
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
@@ -715,6 +1134,9 @@ namespace GravityStand.Win
                 }
             }
 
+            // Voyager 2 flight path (past bright, future dim)
+            DrawVoyagerPath(g);
+
             // Bodies
             string[] kindOrder = { "tno", "asteroid", "dwarf", "moon", "planet" };
             foreach (string kind in kindOrder)
@@ -741,6 +1163,9 @@ namespace GravityStand.Win
             g.FillEllipse(GetBrush(Color.FromArgb(18, sunC)), sunScr.X - 20, sunScr.Y - 20, 40, 40);
             g.FillEllipse(GetBrush(Color.FromArgb(46, sunC)), sunScr.X - 12, sunScr.Y - 12, 24, 24);
             g.FillEllipse(GetBrush(sunC), sunScr.X - 6, sunScr.Y - 6, 12, 12);
+
+            // Voyager 2 event markers and current position
+            DrawVoyagerMarkers(g, w, h);
 
             // Hover/selected rings
             if (SelectedIndex >= 0 && SelectedIndex < n)
@@ -779,7 +1204,7 @@ namespace GravityStand.Win
             g.DrawString("Солнце", fontLabel, GetBrush(Color.FromArgb(255, 214, 112)), sunScr.X + 9, sunScr.Y + 4);
 
             // Hover tooltip
-            if (HoveredIndex >= 0 && HoveredIndex < n)
+            if (HoveredIndex >= 0 && HoveredIndex < n && hoveredVoyagerEvent < 0)
             {
                 SolarBodyRecord r = data.bodies[HoveredIndex];
                 string tip = r.name + " · " + KindLabel(r.kind);
@@ -789,6 +1214,11 @@ namespace GravityStand.Win
                 g.FillRectangle(GetBrush(Color.FromArgb(235, 11, 23, 24)), bx, by, sz.Width + 8, sz.Height + 4);
                 g.DrawRectangle(GetPen(Color.FromArgb(255, 47, 92, 88), 1f), bx, by, sz.Width + 8, sz.Height + 4);
                 g.DrawString(tip, fontSmall, GetBrush(Color.FromArgb(238, 251, 246)), bx + 4, by + 2);
+            }
+
+            if (showVoyager && hoveredVoyagerEvent >= 0 && hoveredVoyagerEvent < voyager.Events.Length)
+            {
+                DrawVoyagerEventTooltip(g, w, h, voyager.Events[hoveredVoyagerEvent]);
             }
 
             // HUD text
@@ -810,7 +1240,9 @@ namespace GravityStand.Win
             g.DrawString("ширина " + FormatAu(viewSpanAu) + " · шаг колец " + FormatAu(step) + " · " + pixelsPerAu.ToString("F2") + " px/а.е.",
                 fontTiny, GetBrush(Color.FromArgb(127, 158, 152)), 16, h - 38);
 
-            string hint = "колесо — масштаб · тянуть — сдвиг · клик — выбрать тело";
+            string hint = showVoyager && HasVoyager
+                ? "колесо — масштаб · тянуть — сдвиг · клик — тело / метка Вояджера"
+                : "колесо — масштаб · тянуть — сдвиг · клик — выбрать тело";
             SizeF hs = g.MeasureString(hint, fontTiny);
             g.DrawString(hint, fontTiny, GetBrush(Color.FromArgb(105, 135, 130)), w - hs.Width - 12, h - 20);
         }
@@ -864,6 +1296,12 @@ namespace GravityStand.Win
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
+            if (hoveredVoyagerEvent != -1)
+            {
+                hoveredVoyagerEvent = -1;
+                Invalidate();
+            }
+
             if (HoveredIndex != -1)
             {
                 HoveredIndex = -1;
@@ -909,7 +1347,14 @@ namespace GravityStand.Win
                 return;
             }
 
-            int hit = PickBody(e.Location);
+            int evHit = PickVoyagerEvent(e.Location);
+            if (evHit != hoveredVoyagerEvent)
+            {
+                hoveredVoyagerEvent = evHit;
+                Invalidate();
+            }
+
+            int hit = evHit >= 0 ? -1 : PickBody(e.Location);
             if (hit != HoveredIndex)
             {
                 HoveredIndex = hit;
@@ -924,6 +1369,13 @@ namespace GravityStand.Win
             down = false;
             Capture = false;
             if (dragging) return;
+            int evHit = PickVoyagerEvent(e.Location);
+            if (evHit >= 0)
+            {
+                VoyagerEventClicked?.Invoke(evHit);
+                return;
+            }
+
             int hit = PickBody(e.Location);
             if (hit >= 0)
             {

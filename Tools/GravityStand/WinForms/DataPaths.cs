@@ -56,6 +56,12 @@ namespace GravityStand.Win
 
         public static string PerturberPath => Path.Combine(FindStreamingGravityStand(), "perturbers_1976.bin");
 
+        public static string VoyagerMissionPath => Path.Combine(FindStreamingGravityStand(), "voyager2_mission.json");
+
+        public static string VoyagerTrajectoryPath => Path.Combine(FindStreamingGravityStand(), "voyager2_trajectory.bin");
+
+        public static string VoyagerTrajectoryMetaPath => Path.Combine(FindStreamingGravityStand(), "voyager2_trajectory_meta.json");
+
         public static string PrebakedDirectory => Path.Combine(FindStreamingGravityStand(), "Ephemerides", PrebakedFolderName);
 
         public static string CacheRoot

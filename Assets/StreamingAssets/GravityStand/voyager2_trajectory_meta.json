@@ -1,0 +1,114 @@
+{
+ "schema": 1,
+ "format": "GSVGR201: magic(8) | int32 version=1 | int32 count | count * double[7] tdbJd,xKm,yKm,zKm,vxKmS,vyKmS,vzKmS",
+ "frame": "heliocentric ecliptic J2000 (Sun centre 500@10)",
+ "units": "km, km/s",
+ "target": "Voyager 2 (spacecraft), Horizons target -32, solution Voyager_2_ST+refit2022_m",
+ "source": "NASA/JPL Horizons API (https://ssd.jpl.nasa.gov/api/horizons.api)",
+ "generatedUtc": "2026-12-19T09:39:48Z",
+ "sampleCount": 1539,
+ "startTdbJd": 2443376.147916667,
+ "endTdbJd": 2461336.5,
+ "windows": [
+  {
+   "startTdb": "1977-08-20 15:33",
+   "endTdb": "1977-09-10 00:00",
+   "step": "6 h"
+  },
+  {
+   "startTdb": "1977-09-10 00:00",
+   "endTdb": "1979-06-20 00:00",
+   "step": "3 d"
+  },
+  {
+   "startTdb": "1979-06-20 00:00",
+   "endTdb": "1979-07-07 00:00",
+   "step": "1 d"
+  },
+  {
+   "startTdb": "1979-07-07 00:00",
+   "endTdb": "1979-07-12 00:00",
+   "step": "1 h"
+  },
+  {
+   "startTdb": "1979-07-12 00:00",
+   "endTdb": "1979-08-10 00:00",
+   "step": "1 d"
+  },
+  {
+   "startTdb": "1979-08-10 00:00",
+   "endTdb": "1981-08-10 00:00",
+   "step": "5 d"
+  },
+  {
+   "startTdb": "1981-08-10 00:00",
+   "endTdb": "1981-08-24 00:00",
+   "step": "1 d"
+  },
+  {
+   "startTdb": "1981-08-24 00:00",
+   "endTdb": "1981-08-29 00:00",
+   "step": "1 h"
+  },
+  {
+   "startTdb": "1981-08-29 00:00",
+   "endTdb": "1981-09-10 00:00",
+   "step": "1 d"
+  },
+  {
+   "startTdb": "1981-09-10 00:00",
+   "endTdb": "1985-12-20 00:00",
+   "step": "10 d"
+  },
+  {
+   "startTdb": "1985-12-20 00:00",
+   "endTdb": "1986-01-22 00:00",
+   "step": "1 d"
+  },
+  {
+   "startTdb": "1986-01-22 00:00",
+   "endTdb": "1986-01-27 00:00",
+   "step": "1 h"
+  },
+  {
+   "startTdb": "1986-01-27 00:00",
+   "endTdb": "1986-02-10 00:00",
+   "step": "1 d"
+  },
+  {
+   "startTdb": "1986-02-10 00:00",
+   "endTdb": "1989-08-10 00:00",
+   "step": "15 d"
+  },
+  {
+   "startTdb": "1989-08-10 00:00",
+   "endTdb": "1989-08-23 00:00",
+   "step": "1 d"
+  },
+  {
+   "startTdb": "1989-08-23 00:00",
+   "endTdb": "1989-08-27 00:00",
+   "step": "1 h"
+  },
+  {
+   "startTdb": "1989-08-27 00:00",
+   "endTdb": "1989-09-10 00:00",
+   "step": "1 d"
+  },
+  {
+   "startTdb": "1989-09-10 00:00",
+   "endTdb": "1990-01-05 00:00",
+   "step": "5 d"
+  },
+  {
+   "startTdb": "1990-01-05 00:00",
+   "endTdb": "2026-12-18 00:00",
+   "step": "60 d"
+  }
+ ],
+ "notes": [
+  "Horizons Voyager 2 ephemeris starts at 1977-Aug-20 15:32:32 TDB (about an hour after launch).",
+  "Samples are dense around Jupiter, Saturn, Uranus and Neptune/Triton encounters for smooth zooming.",
+  "Positions are relative to the Sun centre, matching the stand map's ecliptic J2000 top-down coordinates."
+ ]
+}

@@ -32,6 +32,7 @@ namespace GravityStand.Win
         private readonly string smokeFit;
         private readonly string smokeTab;
         private readonly string smokeCompare;
+        private readonly string smokeEvent;
         private readonly TaskCompletionSource<bool> productReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         private TabControl mainTabs;
 
@@ -51,6 +52,17 @@ namespace GravityStand.Win
         private FlowLayoutPanel quickRow;
         private MapPanel map;
         private FlowLayoutPanel mapTools;
+        private Button voyagerToggleButton;
+        private TabPage voyagerTab;
+        private ListView voyagerEventList;
+        private ComboBox voyagerFilterCombo;
+        private TextBox voyagerEventDetails;
+        private TextBox voyagerStateBox;
+        private Voyager2Mission voyager;
+        private bool voyagerOverlayEnabled = true;
+        private int selectedVoyagerEvent = -1;
+        private int voyagerFilterMode;
+        private bool voyagerListSelecting;
         private ListView bodiesList;
         private ListViewItem[] bodyItems;
         private ListViewTableSorter bodiesSorter;
@@ -114,7 +126,7 @@ namespace GravityStand.Win
         private readonly List<string> logLines = new List<string>(1024);
 
         public MainForm(string smokeImagePath = null, string smokeEnd = null, string smokeJump = null, string smokeBody = null, string smokeFit = null,
-            string smokeTab = null, string smokeCompare = null)
+            string smokeTab = null, string smokeCompare = null, string smokeEvent = null)
         {
             this.smokeImagePath = smokeImagePath;
             this.smokeEnd = smokeEnd;
@@ -123,6 +135,7 @@ namespace GravityStand.Win
             this.smokeFit = smokeFit;
             this.smokeTab = smokeTab;
             this.smokeCompare = smokeCompare;
+            this.smokeEvent = smokeEvent;
             Text = "Gravity Stand — Солнечная система · 100 тел · эпоха 20.08.1976 00:00 UTC";
             Width = 1480;
             Height = 900;
@@ -267,9 +280,27 @@ namespace GravityStand.Win
             AddToolButton("+", () => map.ZoomBy(1.35d));
             AddToolButton("Сброс", () => map.SetView(0d, 0d, 66d));
             AddToolButton("К выбранному", () => map.CenterOnBody(selectedIndex, true));
+            voyagerToggleButton = new Button
+            {
+                Text = "Вояджер-2", AutoSize = true, Margin = new Padding(2, 1, 2, 1), Padding = new Padding(4, 0, 4, 0),
+                Enabled = false
+            };
+            voyagerToggleButton.Click += (s, e) => ToggleVoyagerOverlay();
+            mapTools.Controls.Add(voyagerToggleButton);
+            AddToolButton("Вся миссия", () =>
+            {
+                if (map.HasVoyager) map.FitVoyagerMission();
+                else AddLog("Трасса «Вояджер-2» не загружена.");
+            });
+            AddToolButton("К Вояджеру", () =>
+            {
+                if (map.HasVoyager) map.CenterOnVoyager();
+                else AddLog("Трасса «Вояджер-2» не загружена.");
+            });
 
             map = new MapPanel { Dock = DockStyle.Fill };
             map.BodyClicked += idx => SelectBody(idx, false);
+            map.VoyagerEventClicked += idx => OnVoyagerEventPickedFromMap(idx);
             mapHost.Controls.Add(map);
             map.BringToFront();
 
@@ -320,6 +351,92 @@ namespace GravityStand.Win
             dataButtons.Controls.Add(copyDetails);
             dataLayout.Controls.Add(dataButtons, 0, 1);
             AttachCopyMenu(detailsBox, "данные тела");
+
+            // Tab: Voyager 2 mission events and flight path
+            voyagerTab = new TabPage("Вояджер-2");
+            tabs.TabPages.Add(voyagerTab);
+            var voyLayout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(4, 4, 4, 4), Margin = new Padding(0)
+            };
+            voyLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            voyLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32f));
+            voyLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 36f));
+            voyLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 32f));
+            voyLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 32f));
+            voyagerTab.Controls.Add(voyLayout);
+
+            var voyBar = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = new Padding(0) };
+            voyBar.Controls.Add(new Label { Text = "Фильтр:", AutoSize = true, Margin = new Padding(2, 7, 2, 0) });
+            voyagerFilterCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 128, Margin = new Padding(2, 4, 4, 0) };
+            voyagerFilterCombo.Items.AddRange(new object[] { "Все этапы", "Только коррекции", "Только пролёты", "Только этапы" });
+            voyagerFilterCombo.SelectedIndex = 0;
+            voyagerFilterCombo.SelectedIndexChanged += (s, e) =>
+            {
+                if (voyagerListSelecting) return;
+                voyagerFilterMode = Math.Max(0, voyagerFilterCombo.SelectedIndex);
+                BuildVoyagerList();
+            };
+            voyBar.Controls.Add(voyagerFilterCombo);
+            var voyJump = new Button { Text = "К событию", AutoSize = true, Margin = new Padding(2, 2, 2, 0) };
+            voyJump.Click += (s, e) => JumpToSelectedVoyagerEvent();
+            voyBar.Controls.Add(voyJump);
+            var voyCopy = new Button { Text = "Копировать", AutoSize = true, Margin = new Padding(2, 2, 2, 0) };
+            voyCopy.Click += (s, e) => CopyToClipboard(
+                voyagerEventDetails != null && !string.IsNullOrEmpty(voyagerEventDetails.Text) ? voyagerEventDetails.Text : (voyagerStateBox != null ? voyagerStateBox.Text : ""),
+                "событие Вояджера-2");
+            voyBar.Controls.Add(voyCopy);
+            voyLayout.Controls.Add(voyBar, 0, 0);
+
+            voyagerEventList = new ListView
+            {
+                Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = false,
+                Font = new Font("Segoe UI", 8.25f), ShowItemToolTips = true
+            };
+            voyagerEventList.Columns.Add("Дата (UTC)", 126);
+            voyagerEventList.Columns.Add("Событие", 210);
+            voyagerEventList.Columns.Add("Δv / параметры", 102);
+            voyagerEventList.SelectedIndexChanged += (s, e) =>
+            {
+                if (voyagerListSelecting) return;
+                if (voyagerEventList.SelectedItems.Count > 0 && voyagerEventList.SelectedItems[0].Tag is int idx)
+                {
+                    selectedVoyagerEvent = idx;
+                    ShowVoyagerEventDetails(idx, false);
+                }
+            };
+            voyagerEventList.MouseClick += (s, e) =>
+            {
+                if (e.Button != MouseButtons.Left) return;
+                ListViewItem hit = voyagerEventList.GetItemAt(e.X, e.Y);
+                if (hit != null && hit.Tag is int idx) JumpToVoyagerEvent(idx, "список событий");
+            };
+            voyagerEventList.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Enter)
+                {
+                    e.SuppressKeyPress = true;
+                    JumpToSelectedVoyagerEvent();
+                }
+            };
+            voyLayout.Controls.Add(voyagerEventList, 0, 1);
+
+            voyagerEventDetails = new TextBox
+            {
+                Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, WordWrap = true, ScrollBars = ScrollBars.Vertical,
+                Font = new Font("Segoe UI", 8.75f), BackColor = SystemColors.Window
+            };
+            AttachCopyMenu(voyagerEventDetails, "событие Вояджера-2");
+            voyLayout.Controls.Add(voyagerEventDetails, 0, 2);
+
+            voyagerStateBox = new TextBox
+            {
+                Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, WordWrap = true, ScrollBars = ScrollBars.Vertical,
+                Font = new Font("Consolas", 8.25f), BackColor = SystemColors.Window
+            };
+            AttachCopyMenu(voyagerStateBox, "положение Вояджера-2");
+            voyagerStateBox.Text = "Миссия «Вояджер-2»: данные ещё не загружены.";
+            voyLayout.Controls.Add(voyagerStateBox, 0, 3);
 
             // Tab: NASA/JPL DE441 comparison
             var verifyTab = new TabPage("Сравнение NASA");
@@ -568,6 +685,7 @@ namespace GravityStand.Win
                 AddLog("Источник: " + dataset.source);
                 BuildBodyList();
                 BuildQuickJumpButtons();
+                LoadVoyagerMission();
                 InitComparisonCombo();
                 LoadNasaReference();
                 SelectBody(selectedIndex, false);
@@ -690,6 +808,351 @@ namespace GravityStand.Win
             if (label == "Voyager 2 Uranus") return "Уран 1986";
             if (label == "Voyager 2 Neptune") return "Нептун 1989";
             return label;
+        }
+
+        // ------------------------------------------------------------ Voyager 2 mission
+
+        private void LoadVoyagerMission()
+        {
+            try
+            {
+                string missionPath = DataPaths.VoyagerMissionPath;
+                string trajectoryPath = DataPaths.VoyagerTrajectoryPath;
+                if (!File.Exists(missionPath))
+                    throw new FileNotFoundException("Не найден файл событий миссии «Вояджер-2»", missionPath);
+                if (!File.Exists(trajectoryPath))
+                    throw new FileNotFoundException("Не найдена трасса «Вояджер-2»", trajectoryPath);
+                voyager = Voyager2Mission.Load(missionPath, trajectoryPath, clock);
+                AddLog("Миссия «Вояджер-2» загружена: " + voyager.Events.Length + " событий, трасса " + voyager.SampleCount
+                    + " точек (" + clock.FormatIsoUtc(voyager.StartSeconds) + " … " + clock.FormatIsoUtc(voyager.EndSeconds) + ").");
+                AddLog("Трасса «Вояджер-2»: NASA/JPL Horizons, цель -32, гелиоцентрически, эклиптика J2000 · " + trajectoryPath);
+                if (voyager.File != null && !string.IsNullOrEmpty(voyager.File.source))
+                    AddLog("События «Вояджер-2»: " + voyager.File.source);
+                BuildVoyagerList();
+                ShowVoyagerIntroDetails();
+                UpdateVoyagerToggleButton();
+                UpdateVoyagerLive();
+            }
+            catch (Exception ex)
+            {
+                voyager = null;
+                AddLog("ОШИБКА загрузки миссии «Вояджер-2»: " + ex.Message);
+                if (voyagerEventDetails != null) voyagerEventDetails.Text = "Не удалось загрузить миссию «Вояджер-2»:\n" + ex.Message;
+                if (voyagerStateBox != null) voyagerStateBox.Text = "Миссия «Вояджер-2» недоступна: " + ex.Message;
+                UpdateVoyagerToggleButton();
+            }
+        }
+
+        private static bool VoyagerFilterMatches(Voyager2Mission.EventRecord ev, int mode)
+        {
+            if (ev == null) return false;
+            switch (mode)
+            {
+                case 1: return ev.category == "maneuver";
+                case 2: return ev.category == "flyby";
+                case 3: return ev.category != "maneuver" && ev.category != "flyby";
+                default: return true;
+            }
+        }
+
+        private static Color VoyagerCategoryColor(string category)
+        {
+            switch (category)
+            {
+                case "flyby": return Color.FromArgb(150, 78, 0);
+                case "maneuver": return Color.FromArgb(0, 72, 128);
+                case "launch": return Color.FromArgb(116, 66, 0);
+                default: return SystemColors.ControlText;
+            }
+        }
+
+        private void BuildVoyagerList()
+        {
+            if (voyagerEventList == null) return;
+            voyagerListSelecting = true;
+            voyagerEventList.BeginUpdate();
+            voyagerEventList.Items.Clear();
+            if (voyager != null)
+            {
+                foreach (Voyager2Mission.EventRecord ev in voyager.Events)
+                {
+                    if (!VoyagerFilterMatches(ev, voyagerFilterMode)) continue;
+                    var item = new ListViewItem(ev.dateShort ?? "");
+                    item.SubItems.Add(ev.title ?? "");
+                    item.SubItems.Add(string.IsNullOrEmpty(ev.parameters) ? "—" : ev.parameters);
+                    item.Tag = ev.Index;
+                    item.ForeColor = VoyagerCategoryColor(ev.category);
+                    item.ToolTipText = ev.title + (string.IsNullOrEmpty(ev.parameters) || ev.parameters == "—" ? "" : " — " + ev.parameters);
+                    voyagerEventList.Items.Add(item);
+                    if (ev.Index == selectedVoyagerEvent)
+                    {
+                        item.Selected = true;
+                        item.Focused = true;
+                    }
+                }
+            }
+
+            voyagerEventList.EndUpdate();
+            voyagerListSelecting = false;
+        }
+
+        private void ShowVoyagerIntroDetails()
+        {
+            if (voyager == null || voyagerEventDetails == null) return;
+            var sb = new StringBuilder();
+            sb.AppendLine(voyager.File.title);
+            sb.AppendLine("Источник: " + voyager.File.source);
+            sb.AppendLine();
+            sb.AppendLine("Щелчок по строке события переводит время стенда на его дату (если она внутри загруженного интервала эфемерид).");
+            sb.AppendLine("На карте: оранжевая трасса — пройденный путь, тёмная — впереди; крупные ромбы — пролёты, голубые метки — коррекции. Наведите курсор на метку для подсказки, клик по метке — переход к дате.");
+            sb.AppendLine();
+            sb.AppendLine("Справка по коррекциям (раздел 4 документа):");
+            if (voyager.File.facts != null)
+            {
+                foreach (string fact in voyager.File.facts) sb.AppendLine(" • " + fact);
+            }
+
+            sb.AppendLine();
+            sb.AppendLine("Что не найдено в открытых источниках (раздел 6):");
+            if (voyager.File.notFound != null)
+            {
+                foreach (string line in voyager.File.notFound) sb.AppendLine(" • " + line);
+            }
+
+            voyagerEventDetails.Text = sb.ToString();
+        }
+
+        private void ShowVoyagerEventDetails(int index, bool ensureListSelection)
+        {
+            if (voyager == null || voyagerEventDetails == null || index < 0 || index >= voyager.Events.Length) return;
+            Voyager2Mission.EventRecord ev = voyager.Events[index];
+            var sb = new StringBuilder();
+            sb.AppendLine("СОБЫТИЕ " + (index + 1) + " / " + voyager.Events.Length + " · " + ev.categoryLabel
+                + (string.IsNullOrEmpty(ev.flybyBody) ? "" : " · " + ev.flybyBody));
+            sb.AppendLine("Дата и время: " + ev.utcDisplay);
+            sb.AppendLine("От эпохи стенда: T+ " + GravityStandClock.FormatElapsed(ev.Seconds)
+                + " · TDB " + ev.Seconds.ToString("N0", CultureInfo.InvariantCulture) + " с");
+            if (ev.EndSeconds > ev.Seconds + 1d)
+                sb.AppendLine("Конец интервала: T+ " + GravityStandClock.FormatElapsed(ev.EndSeconds));
+            sb.AppendLine("Событие: " + ev.title);
+            if (!string.IsNullOrEmpty(ev.parameters) && ev.parameters != "—")
+                sb.AppendLine("Параметры: " + ev.parameters);
+            sb.AppendLine("Метки достоверности: " + ev.ReliabilityText);
+            sb.AppendLine();
+            sb.AppendLine(ev.description);
+            sb.AppendLine();
+            if (system != null)
+            {
+                bool inSpan = ev.Seconds >= -0.5d && ev.Seconds <= spanSeconds + 0.5d;
+                sb.AppendLine(inSpan
+                    ? "В загруженном интервале эфемерид: да (переход по щелчку работает)."
+                    : "Вне загруженного интервала эфемерид [" + clock.FormatUtc(0d) + " … " + clock.FormatUtc(spanSeconds)
+                      + "]: чтобы перейти к этой дате, сгенерируйте эфемериды до неё.");
+            }
+            else
+            {
+                sb.AppendLine("Эфемериды ещё не загружены — переход по дате станет доступен после загрузки.");
+            }
+
+            voyagerEventDetails.Text = sb.ToString();
+            if (ensureListSelection) SelectVoyagerListRow(index);
+        }
+
+        private void SelectVoyagerListRow(int index)
+        {
+            if (voyagerEventList == null) return;
+            voyagerListSelecting = true;
+            for (int i = 0; i < voyagerEventList.Items.Count; i++)
+            {
+                ListViewItem item = voyagerEventList.Items[i];
+                if (item.Tag is int tag && tag == index)
+                {
+                    voyagerEventList.SelectedItems.Clear();
+                    item.Selected = true;
+                    item.Focused = true;
+                    item.EnsureVisible();
+                    break;
+                }
+            }
+
+            voyagerListSelecting = false;
+        }
+
+        private void JumpToSelectedVoyagerEvent()
+        {
+            if (selectedVoyagerEvent < 0)
+            {
+                AddLog("В таблице «Вояджер-2» не выбрано событие.");
+                return;
+            }
+
+            JumpToVoyagerEvent(selectedVoyagerEvent, "выбранное событие");
+        }
+
+        private void JumpToVoyagerEvent(int index, string source)
+        {
+            if (voyager == null || index < 0 || index >= voyager.Events.Length) return;
+            Voyager2Mission.EventRecord ev = voyager.Events[index];
+            selectedVoyagerEvent = index;
+            if (system == null)
+            {
+                AddLog("Эфемериды ещё не загружены — переход к событию «" + ev.title + "» невозможен.");
+                return;
+            }
+
+            if (ev.Seconds < -0.5d || ev.Seconds > spanSeconds + 0.5d)
+            {
+                AddLog("Событие «" + ev.title + "» (" + ev.dateShort + ") вне загруженного интервала эфемерид ["
+                    + clock.FormatUtc(0d) + " … " + clock.FormatUtc(spanSeconds) + "]. Сгенерируйте эфемериды до нужной даты.");
+                statusMain.Text = "Вояджер-2: " + ev.dateShort + " вне интервала эфемерид";
+                return;
+            }
+
+            double target = Math.Max(0d, Math.Min(spanSeconds, ev.Seconds));
+            JumpTo(target, "Вояджер-2 · " + source + ": " + ev.title);
+            if (map != null) map.EnsureVoyagerVisible(target);
+        }
+
+        private void OnVoyagerEventPickedFromMap(int index)
+        {
+            if (voyager == null || index < 0 || index >= voyager.Events.Length) return;
+            selectedVoyagerEvent = index;
+            if (mainTabs != null && voyagerTab != null) mainTabs.SelectedTab = voyagerTab;
+            if (!VoyagerFilterMatches(voyager.Events[index], voyagerFilterMode))
+            {
+                voyagerFilterMode = 0;
+                if (voyagerFilterCombo != null)
+                {
+                    voyagerListSelecting = true;
+                    voyagerFilterCombo.SelectedIndex = 0;
+                    voyagerListSelecting = false;
+                }
+
+                BuildVoyagerList();
+            }
+
+            SelectVoyagerListRow(index);
+            ShowVoyagerEventDetails(index, false);
+            JumpToVoyagerEvent(index, "метка на карте");
+        }
+
+        private void ToggleVoyagerOverlay()
+        {
+            if (voyager == null)
+            {
+                AddLog("Миссия «Вояджер-2» не загружена.");
+                return;
+            }
+
+            voyagerOverlayEnabled = !voyagerOverlayEnabled;
+            if (map != null) map.ShowVoyager = voyagerOverlayEnabled;
+            UpdateVoyagerToggleButton();
+            AddLog("Отображение «Вояджер-2» на карте: " + (voyagerOverlayEnabled ? "включено" : "выключено") + ".");
+        }
+
+        private void UpdateVoyagerToggleButton()
+        {
+            if (voyagerToggleButton == null) return;
+            bool available = voyager != null;
+            voyagerToggleButton.Enabled = available;
+            bool on = available && voyagerOverlayEnabled;
+            voyagerToggleButton.Text = on ? "Вояджер-2 ✓" : "Вояджер-2";
+            voyagerToggleButton.UseVisualStyleBackColor = false;
+            voyagerToggleButton.BackColor = on ? Color.FromArgb(255, 235, 210) : SystemColors.Control;
+        }
+
+        private void UpdateVoyagerLive()
+        {
+            if (voyagerStateBox == null || voyagerStateBox.IsDisposed) return;
+            if (voyager == null)
+            {
+                voyagerStateBox.Text = "Миссия «Вояджер-2» не загружена.";
+                return;
+            }
+
+            var sb = new StringBuilder();
+            sb.AppendLine("ВОЯДЖЕР-2 · " + clock.FormatUtc(currentSeconds) + " UTC · T+ " + GravityStandClock.FormatElapsed(currentSeconds));
+            if (voyager.TryEvaluateAu(currentSeconds, out double xAu, out double yAu, out double zAu, out double speed))
+            {
+                double r = Math.Sqrt(xAu * xAu + yAu * yAu + zAu * zAu);
+                double lon = Math.Atan2(yAu, xAu) * 180d / Math.PI;
+                if (lon < 0d) lon += 360d;
+                double lat = r > 0d ? Math.Asin(Math.Max(-1d, Math.Min(1d, zAu / r))) * 180d / Math.PI : 0d;
+                sb.AppendLine("Положение (гелиоцентрически, эклиптика J2000):");
+                sb.AppendLine("  r = " + r.ToString("F4", CultureInfo.InvariantCulture) + " а.е. ("
+                    + (r * Voyager2Mission.AuKm / 1e6).ToString("N1", CultureInfo.InvariantCulture) + " млн км)");
+                sb.AppendLine("  v = " + speed.ToString("F3", CultureInfo.InvariantCulture) + " км/с");
+                sb.AppendLine("  x = " + xAu.ToString("F5", CultureInfo.InvariantCulture) + " · y = "
+                    + yAu.ToString("F5", CultureInfo.InvariantCulture) + " · z = "
+                    + zAu.ToString("F5", CultureInfo.InvariantCulture) + " а.е.");
+                sb.AppendLine("  λ = " + lon.ToString("F2", CultureInfo.InvariantCulture) + "° · β = "
+                    + lat.ToString("F2", CultureInfo.InvariantCulture) + "°");
+                if (system != null)
+                {
+                    OrbitingBody earth = FindBody("Earth");
+                    OrbitingBody sun = FindBody("Sun");
+                    if (earth != null)
+                    {
+                        try
+                        {
+                            earth.EvaluateWorldState(currentSeconds, out Vector3d ep, out _);
+                            if (sun != null)
+                            {
+                                sun.EvaluateWorldState(currentSeconds, out Vector3d sp, out _);
+                                ep = ep - sp;
+                            }
+
+                            var vp = new Vector3d(xAu * Voyager2Mission.AuKm * 1000d, yAu * Voyager2Mission.AuKm * 1000d,
+                                zAu * Voyager2Mission.AuKm * 1000d);
+                            double distEarthAu = (vp - ep).Magnitude / AuMeters;
+                            sb.AppendLine("  расстояние от Земли = " + distEarthAu.ToString("F4", CultureInfo.InvariantCulture)
+                                + " а.е. (" + (distEarthAu * AuMeters / 1e6).ToString("N1", CultureInfo.InvariantCulture) + " млн км)");
+                        }
+                        catch { }
+                    }
+                }
+            }
+            else if (currentSeconds < voyager.StartSeconds)
+            {
+                sb.AppendLine("Трасса Horizons начинается " + clock.FormatUtc(voyager.StartSeconds) + " UTC (примерно через час после старта).");
+            }
+            else
+            {
+                sb.AppendLine("Текущее время вне загруженной трассы Вояджера-2 [" + clock.FormatUtc(voyager.StartSeconds)
+                    + " … " + clock.FormatUtc(voyager.EndSeconds) + "].");
+            }
+
+            sb.AppendLine("Трасса: JPL Horizons (-32), " + voyager.SampleCount + " точек, " + clock.FormatUtc(voyager.StartSeconds)
+                + " … " + clock.FormatUtc(voyager.EndSeconds) + " UTC.");
+            if (system != null)
+                sb.AppendLine("Загруженный интервал эфемерид: " + clock.FormatUtc(0d) + " … " + clock.FormatUtc(spanSeconds) + " UTC.");
+            else
+                sb.AppendLine("Эфемериды планет ещё не загружены.");
+            int prev = voyager.FindPreviousEventIndex(currentSeconds);
+            int next = voyager.FindNextEventIndex(currentSeconds);
+            if (prev >= 0)
+            {
+                Voyager2Mission.EventRecord ev = voyager.Events[prev];
+                sb.AppendLine("Предыдущее событие: " + ev.dateShort + " — " + ev.title);
+            }
+            else
+            {
+                sb.AppendLine("Предыдущее событие: — (до старта)");
+            }
+
+            if (next >= 0)
+            {
+                Voyager2Mission.EventRecord ev = voyager.Events[next];
+                double days = (ev.Seconds - currentSeconds) / 86400d;
+                sb.AppendLine("Следующее событие: " + ev.dateShort + " — " + ev.title + " (через "
+                    + days.ToString("F2", CultureInfo.InvariantCulture) + " д)");
+            }
+            else
+            {
+                sb.AppendLine("Следующее событие: — (после 08.07.2019)");
+            }
+
+            voyagerStateBox.Text = sb.ToString();
         }
 
         private void StartDefaultLoad()
@@ -1114,6 +1577,9 @@ namespace GravityStand.Win
 
             map.SetSystem(dataset, loadedResult.Build, system, spanSeconds);
             map.SetSelected(selectedIndex);
+            map.SetVoyagerMission(voyager);
+            map.ShowVoyager = voyager != null && voyagerOverlayEnabled;
+            UpdateVoyagerToggleButton();
             BuildComparison();
             ApplyTime(0d, true);
             SelectBody(selectedIndex, false);
@@ -1684,6 +2150,7 @@ namespace GravityStand.Win
                 + " · TDB " + currentSeconds.ToString("N0", CultureInfo.InvariantCulture) + " с · "
                 + (currentSeconds / (365d * 86400d)).ToString("F3", CultureInfo.InvariantCulture) + " лет";
             map.SetTime(currentSeconds);
+            UpdateVoyagerLive();
             UpdateComparisonCursor();
             UpdateSelectedDetails();
             double now = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
@@ -1961,6 +2428,10 @@ namespace GravityStand.Win
                 {
                     map.SetView(0d, 0d, 6.5d);
                 }
+                else if (ProductReadyTask.IsCompleted && smokeFit == "voyager")
+                {
+                    if (map.HasVoyager) map.FitVoyagerMission();
+                }
 
                 if (ProductReadyTask.IsCompleted && !string.IsNullOrEmpty(smokeCompare) && dataset != null && comparisonCombo != null)
                 {
@@ -1987,6 +2458,18 @@ namespace GravityStand.Win
                     }
                 }
 
+                if (ProductReadyTask.IsCompleted && !string.IsNullOrEmpty(smokeEvent) && voyager != null)
+                {
+                    for (int ei = 0; ei < voyager.Events.Length; ei++)
+                    {
+                        if (string.Equals(voyager.Events[ei].id, smokeEvent, StringComparison.OrdinalIgnoreCase))
+                        {
+                            OnVoyagerEventPickedFromMap(ei);
+                            break;
+                        }
+                    }
+                }
+
                 string text = "ready=" + ProductReadyTask.IsCompleted + " loaded=" + (loaded != null) + " bodies=" + (dataset != null ? dataset.Count : 0)
                     + " span=" + spanSeconds.ToString("F0", CultureInfo.InvariantCulture) + "\r\n"
                     + "verify=" + (verification != null ? verification.worstBaryKm.ToString("F2", CultureInfo.InvariantCulture) : "null") + "\r\n"
@@ -1997,6 +2480,10 @@ namespace GravityStand.Win
                     + "comparisonState:\r\n" + (comparisonStateBox != null ? comparisonStateBox.Text : "") + "\r\n"
                     + "current=" + clock.FormatUtc(currentSeconds) + "\r\n"
                     + "selected=" + (dataset != null && selectedIndex < dataset.Count ? dataset.bodies[selectedIndex].name : "null") + "\r\n"
+                    + "voyagerEvents=" + (voyager != null ? voyager.Events.Length.ToString(CultureInfo.InvariantCulture) : "null") + "\r\n"
+                    + "voyagerSamples=" + (voyager != null ? voyager.SampleCount.ToString(CultureInfo.InvariantCulture) : "null") + "\r\n"
+                    + "voyagerState:\r\n" + (voyagerStateBox != null ? voyagerStateBox.Text : "") + "\r\n"
+                    + "voyagerEventDetails:\r\n" + (voyagerEventDetails != null ? voyagerEventDetails.Text : "") + "\r\n"
                     + "details:\r\n" + detailsBox.Text + "\r\n";
                 if (smokeImagePath != null)
                 {
