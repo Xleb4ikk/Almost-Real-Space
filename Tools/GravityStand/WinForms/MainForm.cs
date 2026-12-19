@@ -43,6 +43,7 @@ namespace GravityStand.Win
         private TextBox endDateBox;
         private ComboBox ephemerisCombo;
         private Button ephemerisRefreshButton;
+        private Button ephemerisDeleteButton;
         private ToolTip ephemerisTip;
         private bool ephemerisListUpdating;
         private List<EphemerisEntry> ephemerisEntries = new List<EphemerisEntry>();
@@ -240,11 +241,15 @@ namespace GravityStand.Win
                 OnEphemerisSelected();
             };
             readyRow.Controls.Add(ephemerisCombo);
-            ephemerisRefreshButton = new Button { Text = "↻", Width = 28, Height = 24, Margin = new Padding(0, 2, 8, 1) };
+            ephemerisRefreshButton = new Button { Text = "↻", Width = 28, Height = 24, Margin = new Padding(0, 2, 4, 1) };
             ephemerisRefreshButton.Click += (s, e) => OnRefreshEphemerisListClicked();
             ephemerisTip = new ToolTip();
             ephemerisTip.SetToolTip(ephemerisRefreshButton, "Обновить список готовых эфемерид (предвычисленная + кэш)");
             readyRow.Controls.Add(ephemerisRefreshButton);
+            ephemerisDeleteButton = new Button { Text = "Удалить", AutoSize = true, Height = 24, Margin = new Padding(0, 2, 8, 1), Enabled = false };
+            ephemerisDeleteButton.Click += (s, e) => OnDeleteEphemerisClicked();
+            ephemerisTip.SetToolTip(ephemerisDeleteButton, "Удалить выбранную готовую эфемериду из кэша (с подтверждением)");
+            readyRow.Controls.Add(ephemerisDeleteButton);
             progressBar = new ProgressBar { Width = 220, Height = 16, Margin = new Padding(8, 6, 6, 3), Style = ProgressBarStyle.Continuous, Maximum = 1000 };
             readyRow.Controls.Add(progressBar);
             progressLabel = new Label { Text = "ожидание…", AutoSize = true, Margin = new Padding(2, 7, 3, 3), ForeColor = SystemColors.GrayText };
@@ -1781,6 +1786,10 @@ namespace GravityStand.Win
             }
 
             ephemerisCombo.Enabled = !jobRunning && entries.Count > 0;
+            if (ephemerisDeleteButton != null)
+            {
+                ephemerisDeleteButton.Enabled = !jobRunning && entries.Count > 0;
+            }
         }
 
         private void SelectEphemerisInCombo(string directory)
@@ -1838,6 +1847,168 @@ namespace GravityStand.Win
         {
             RefreshEphemerisCombo(loaded != null ? loaded.Directory : null);
             AddLog("Список готовых эфемерид обновлён: " + ephemerisEntries.Count + " шт.");
+        }
+
+        private void OnDeleteEphemerisClicked()
+        {
+            if (jobRunning)
+            {
+                AddLog("Дождитесь окончания текущей операции.");
+                return;
+            }
+
+            int idx = ephemerisCombo.SelectedIndex;
+            if (idx < 0 || idx >= ephemerisEntries.Count)
+            {
+                AddLog("Нет выбранной готовой эфемериды для удаления.");
+                return;
+            }
+
+            EphemerisEntry entry = ephemerisEntries[idx];
+            if (entry.Prebaked)
+            {
+                AddLog("Предвычисленная эфемерида лежит в StreamingAssets проекта и не удаляется: " + entry.Directory);
+                MessageBox.Show(this,
+                    "Предвычисленная эфемерида находится в файлах проекта:\n" + entry.Directory
+                    + "\n\nОна нужна игре и предзагрузке стенда, поэтому не удаляется.",
+                    "Удаление эфемериды", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            string cacheRoot = DataPaths.CacheRoot;
+            if (!IsInsideDirectory(entry.Directory, cacheRoot))
+            {
+                AddLog("Отказ удалить каталог вне кэша эфемерид: " + entry.Directory);
+                return;
+            }
+
+            bool isLoaded = loaded != null && SamePath(loaded.Directory, entry.Directory);
+            string sizeText = DescribeDirectory(entry.Directory);
+            string question = "Удалить готовую эфемериду?\n\n" + entry.Display + "\n" + entry.Directory + "\n" + sizeText
+                + "\n\nФайлы будут удалены с диска без возможности восстановления.";
+            if (isLoaded)
+            {
+                question += "\n\nЭфемерида сейчас загружена — после удаления стенд переключится на предвычисленную эфемериду.";
+            }
+
+            DialogResult answer = MessageBox.Show(this, question, "Удаление эфемериды",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if (answer != DialogResult.Yes)
+            {
+                AddLog("Удаление эфемериды отменено: " + entry.Display);
+                return;
+            }
+
+            if (isLoaded)
+            {
+                EphemerisEntry prebaked = FindPrebakedEntry();
+                if (prebaked == null)
+                {
+                    AddLog("Не удалось удалить загруженную эфемериду: нет предвычисленной для переключения.");
+                    MessageBox.Show(this,
+                        "Сейчас загружена именно эта эфемерида, а предвычисленной эфемериды для переключения нет.\n"
+                        + "Сначала загрузите или сгенерируйте другую эфемериду, затем удалите эту.",
+                        "Удаление эфемериды", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+
+                // Release the baked file handles / planner state of the loaded product before
+                // removing its folder, then immediately load the prebaked product so the stand
+                // never stays in an empty state.
+                UnloadLoadedProduct();
+                TryDeleteDirectory(entry, sizeText);
+                RefreshEphemerisCombo(prebaked.Directory);
+                AddLog("Загрузка предвычисленной эфемериды после удаления: " + prebaked.Display);
+                StartLoadWorker(prebaked.Directory, prebaked.EndSeconds, true);
+                return;
+            }
+
+            if (TryDeleteDirectory(entry, sizeText))
+            {
+                RefreshEphemerisCombo(loaded != null ? loaded.Directory : null);
+            }
+        }
+
+        private EphemerisEntry FindPrebakedEntry()
+        {
+            for (int i = 0; i < ephemerisEntries.Count; i++)
+            {
+                if (ephemerisEntries[i].Prebaked)
+                {
+                    return ephemerisEntries[i];
+                }
+            }
+
+            return BuildEphemerisEntry(DataPaths.PrebakedDirectory, true);
+        }
+
+        private void UnloadLoadedProduct()
+        {
+            DisposeSystem();
+            loaded = null;
+            loadedInfo = null;
+            verification = null;
+            comparison = null;
+            spanSeconds = 0d;
+            currentSeconds = 0d;
+            playing = false;
+            UpdatePlayButton();
+            StopParkingPlayback();
+            statusMain.Text = "эфемериды не загружены";
+        }
+
+        private static bool IsInsideDirectory(string path, string root)
+        {
+            if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(root)) return false;
+            string fullPath = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return fullPath.StartsWith(fullRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(fullPath, fullRoot, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string DescribeDirectory(string dir)
+        {
+            try
+            {
+                long bytes = 0L;
+                int files = 0;
+                foreach (string file in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+                {
+                    try
+                    {
+                        bytes += new FileInfo(file).Length;
+                        files++;
+                    }
+                    catch
+                    {
+                        // A locked/vanished file still counts toward the listing; size stays best-effort.
+                    }
+                }
+
+                return files + " файлов · " + (bytes / 1048576d).ToString("F2", CultureInfo.InvariantCulture) + " МБ";
+            }
+            catch
+            {
+                return "размер неизвестен";
+            }
+        }
+
+        private bool TryDeleteDirectory(EphemerisEntry entry, string sizeText)
+        {
+            try
+            {
+                Directory.Delete(entry.Directory, true);
+                AddLog("Эфемерида удалена: " + entry.Display + " · " + sizeText + " · " + entry.Directory);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                AddLog("ОШИБКА удаления эфемериды " + entry.Display + ": " + ex.Message);
+                MessageBox.Show(this,
+                    "Не удалось удалить эфемериду:\n" + entry.Directory + "\n\n" + ex.Message,
+                    "Удаление эфемериды", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return false;
+            }
         }
 
         private void SelectEphemerisForSmoke(string spec)
@@ -2084,6 +2255,7 @@ namespace GravityStand.Win
             endDateBox.Enabled = !running;
             if (ephemerisCombo != null) ephemerisCombo.Enabled = !running && ephemerisEntries.Count > 0;
             if (ephemerisRefreshButton != null) ephemerisRefreshButton.Enabled = !running;
+            if (ephemerisDeleteButton != null) ephemerisDeleteButton.Enabled = !running && ephemerisEntries.Count > 0;
         }
 
         private void OnGenerateClicked()
