@@ -35,6 +35,9 @@ namespace Galilego.Tablet
         public double AutoMaxFlightDays = 0d;
         /// <summary>Абсолютная граница прибытия (универсум-секунды), 0 — нет. Стенд ставит конец эфемериды.</summary>
         public double HorizonS = 0d;
+        /// <summary>Окно отлёта для поиска маршрутов (секунды); 0 — штатные 1.5 синодического периода.
+        /// Стенд задаёт широкое окно, чтобы планировщик сам нашёл лучшую дату отлёта по всему интервалу.</summary>
+        public double SearchSpanS = 0d;
         public bool UseCurrentOrbit = true;
         public double ParkAltitudeKm = 300d;                 // «Задать»: высота перицентра орбиты отлёта
         public double ParkApoapsisKm = 300d;                 // «Задать»: высота апоцентра орбиты отлёта
@@ -58,6 +61,8 @@ namespace Galilego.Tablet
         public bool Busy { get { return draftBusy || Searching; } }
         public bool Searching { get; private set; }
         public int Shots { get; private set; }
+        public int SearchProgressDone { get; private set; }
+        public int SearchProgressTotal { get; private set; }
         public int Version { get; private set; }
         private bool draftBusy;
         private Task<List<RouteSolution>> searchTask;
@@ -140,6 +145,8 @@ namespace Galilego.Tablet
             Windows.Clear(); Routes.Clear(); Grid = null; Draft = null; Selected = -1; Version++; WindowsVersion++;
             EffectiveMaxFlightDays = 0d;
             AutoFlightLimitApplied = false;
+            SearchProgressDone = 0;
+            SearchProgressTotal = 0;
             if (World == null) { Status = "Нет мира."; return false; }
             if (World is IPlannerShipState shipState && !shipState.ShipIsFreeFlying)
             {
@@ -225,11 +232,17 @@ namespace Galilego.Tablet
                     Capture = capture, ArrivalAltitudeM = arrKm * 1e3, CaptureEccentricity = captureE,
                     MaxFlightDays = routeMaxDays,
                     MaxArrivalTimeS = Settings.HorizonS > 0d ? Settings.HorizonS : 0d,
+                    SearchSpanS = Settings.SearchSpanS,
                     // Снимок орбиты корабля для фоновой проверки реального отлёта: воркер не имеет
                     // права трогать World.TryShipState/ShipBody (не потокобезопасны).
                     HasShipSnapshot = true,
                     ShipRelPosAtNow = sp - bp,
                     ShipRelVelAtNow = sv - bvStart,
+                    Progress = (done, total, startS) =>
+                    {
+                        SearchProgressDone = done;
+                        SearchProgressTotal = total;
+                    },
                 };
 
                 // Поиск маршрутов — в фоновый поток (правило Unity из навыка gravity-assist-mga:

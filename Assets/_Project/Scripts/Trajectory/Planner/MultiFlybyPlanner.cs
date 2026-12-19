@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
+using System.Threading.Tasks;
 using Galilego.Core;
 
 namespace Galilego.Planning
@@ -15,6 +17,12 @@ namespace Galilego.Planning
         public CaptureKind Capture = CaptureKind.Circular;
         public double ArrivalAltitudeM = 400e3, CaptureEccentricity;
         public double SearchSpanS;
+        /// <summary>Абсолютное начало окна поиска дат отлёта (секунды мира); 0 — now + LeadTimeS.</summary>
+        public double SearchStartS;
+        /// <summary>Считать таблицы Ламберта без вложенного Parallel.For (параллельный скан окон стенда).</summary>
+        public bool SerialLegTables;
+        /// <summary>Ускоренный скан широкого диапазона дат (меньше стартов/итераций уточнения).</summary>
+        public bool FastScan;
         public double MaxFlightDays;          // 0 — не ограничивать полное время перелёта
         /// <summary>Абсолютный предел времени прибытия (секунды от эпохи мира), 0 — нет.
         /// Не даёт планировщику улететь за конец запечённой эфемериды.</summary>
@@ -26,6 +34,8 @@ namespace Galilego.Planning
         /// <summary>Снимок состояния корабля относительно тела старта на момент now (для фонового поиска: TryShipState/ShipBody только главный поток).</summary>
         public bool HasShipSnapshot;
         public Vector3d ShipRelPosAtNow, ShipRelVelAtNow;
+        /// <summary>Прогресс широкого скана дат (выполнено окон, всего окон, начало окна); вызывается из фонового потока.</summary>
+        public Action<int, int, double> Progress;
     }
 
     /// <summary>Движок маршрутов с несколькими пролётами: сборка спецификации, перебор порядков и черновик плана.</summary>
@@ -96,7 +106,8 @@ namespace Galilego.Planning
                 StopSoiRadius = new double[stops],
                 MuTo = w.Mu(to), ParkRadiusTo = w.Radius(to) + rq.ArrivalAltitudeM,
                 Capture = rq.Capture, CaptureEccentricity = rq.CaptureEccentricity,
-                SearchSpanS = rq.SearchSpanS, LeadTimeS = rq.LeadTimeS,
+                SearchSpanS = rq.SearchSpanS, SearchStartS = rq.SearchStartS, SerialLegTables = rq.SerialLegTables, FastScan = rq.FastScan,
+                LeadTimeS = rq.LeadTimeS,
                 MaxFlightS = rq.MaxFlightDays > 0d ? rq.MaxFlightDays * 86400d : 0d,
                 MaxTimeS = rq.MaxArrivalTimeS > 0d ? rq.MaxArrivalTimeS : 0d,
             };
@@ -186,6 +197,144 @@ namespace Galilego.Planning
             CancellationToken ct = default)
         {
             why = "";
+            if (w == null || rq == null) return new List<RouteSolution>();
+            // Широкое окно отлёта (стенд просит искать лучшую дату по всему интервалу эфемерид):
+            // штатный DefaultWindows берёт 1.5 синодического периода от now, поэтому режем диапазон
+            // на перекрывающиеся окна ~4 периода и считаем их по очереди (внутри окна таблицы
+            // Ламберта уже параллельны), затем сливаем по ΔV.
+            if (!(rq.SearchSpanS > 0d))
+            {
+                return FindRoutesSingle(w, rq, now, shipRadius, out why, ct);
+            }
+
+            double defaultSpan = DefaultChunkSpan(w, rq, now, shipRadius);
+            if (!(defaultSpan > 0d) || rq.SearchSpanS <= 2.2d * defaultSpan)
+            {
+                return FindRoutesSingle(w, rq, now, shipRadius, out why, ct);
+            }
+
+            int[] via = rq.Via ?? new int[0];
+            int stops = via.Length + 2;
+            double width = 4d * defaultSpan;
+            double t0Lo = rq.SearchStartS > 0d ? rq.SearchStartS : now + Math.Max(0d, rq.LeadTimeS);
+            double total = rq.SearchSpanS;
+            double t0Hi = t0Lo + total;
+            if (rq.MaxArrivalTimeS > 0d)
+            {
+                double latest = rq.MaxArrivalTimeS - (86400d * Math.Max(1, stops - 1));
+                if (t0Hi > latest) { t0Hi = latest; }
+            }
+
+            if (!(t0Hi - t0Lo > 2.2d * defaultSpan))
+            {
+                return FindRoutesSingle(w, rq, now, shipRadius, out why, ct);
+            }
+
+            total = t0Hi - t0Lo;
+            if (total > width * 64d) { width = total / 64d; }
+            var starts = new List<double>();
+            if (total <= width * 1.02d)
+            {
+                starts.Add(t0Lo);
+                width = total;
+            }
+            else
+            {
+                double step = width * 0.85d;
+                int count = (int)Math.Ceiling((total - width) / step) + 1;
+                if (count < 2) { count = 2; }
+                if (count > 64) { count = 64; }
+                double actualStep = (total - width) / (count - 1);
+                for (int i = 0; i < count; i++) { starts.Add(t0Lo + (actualStep * i)); }
+            }
+
+            var lists = new List<RouteSolution>[starts.Count];
+            var chunkWhys = new string[starts.Count];
+            for (int i = 0; i < starts.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                RouteRequest chunk = CloneRequest(rq);
+                chunk.SearchStartS = starts[i];
+                chunk.SearchSpanS = Math.Min(width, t0Hi - starts[i]);
+                chunk.FastScan = true;
+                lists[i] = FindRoutesSingle(w, chunk, now, shipRadius, out chunkWhys[i], ct);
+                if (rq.Progress != null)
+                {
+                    try { rq.Progress(i + 1, starts.Count, starts[i]); } catch { }
+                }
+            }
+
+            var all = new List<RouteSolution>();
+            for (int i = 0; i < lists.Length; i++)
+            {
+                if (lists[i] != null && lists[i].Count > 0) { all.AddRange(lists[i]); }
+            }
+
+            all.Sort(RouteSearch.CompareFeasibleFirst);
+            var result = new List<RouteSolution>();
+            foreach (RouteSolution sol in all)
+            {
+                bool duplicate = false;
+                foreach (RouteSolution kept in result)
+                {
+                    if (RouteSearch.SameBodies(kept.Bodies, sol.Bodies) && RouteSearch.CloseInTime(kept, sol)) { duplicate = true; break; }
+                }
+
+                if (!duplicate) { result.Add(sol); if (result.Count >= rq.TopK) { break; } }
+            }
+
+            if (result.Count == 0)
+            {
+                for (int i = 0; i < chunkWhys.Length; i++)
+                {
+                    if (!string.IsNullOrEmpty(chunkWhys[i])) { why = chunkWhys[i]; break; }
+                }
+
+                if (string.IsNullOrEmpty(why))
+                {
+                    why = "Маршруты не найдены (проверено окон отлёта: " + starts.Count.ToString(CultureInfo.InvariantCulture) + ").";
+                }
+            }
+
+            return result;
+        }
+
+        private static RouteRequest CloneRequest(RouteRequest rq)
+        {
+            return new RouteRequest
+            {
+                From = rq.From, To = rq.To, Via = rq.Via != null ? (int[])rq.Via.Clone() : new int[0],
+                OptimizeOrder = rq.OptimizeOrder, Capture = rq.Capture, ArrivalAltitudeM = rq.ArrivalAltitudeM,
+                CaptureEccentricity = rq.CaptureEccentricity, SearchSpanS = rq.SearchSpanS, SearchStartS = rq.SearchStartS,
+                SerialLegTables = rq.SerialLegTables, FastScan = rq.FastScan,
+                MaxFlightDays = rq.MaxFlightDays, MaxArrivalTimeS = rq.MaxArrivalTimeS, LeadTimeS = rq.LeadTimeS,
+                ShortHorizonS = rq.ShortHorizonS, MaxVias = rq.MaxVias, TopK = rq.TopK,
+                HasShipSnapshot = rq.HasShipSnapshot, ShipRelPosAtNow = rq.ShipRelPosAtNow, ShipRelVelAtNow = rq.ShipRelVelAtNow,
+            };
+        }
+
+        /// <summary>Ширина штатного окна отлёта (1.5 maxSyn): 0 — геометрия недоступна.</summary>
+        private static double DefaultChunkSpan(IPlannerWorld w, RouteRequest rq, double now, double shipRadius)
+        {
+            int[] via = rq.Via ?? new int[0];
+            if (via.Length == 0) { return 0d; }
+            var bodies = new int[via.Length + 2];
+            bodies[0] = rq.From;
+            Array.Copy(via, 0, bodies, 1, via.Length);
+            bodies[bodies.Length - 1] = rq.To;
+            RouteRequest probe = CloneRequest(rq);
+            probe.SearchSpanS = 0d;
+            probe.SearchStartS = 0d;
+            if (!TryBuildSpec(w, probe, bodies, now, shipRadius, out RouteSpec spec, out _)) { return 0d; }
+            if (!RouteSearch.DefaultWindows(spec, now, out RouteWindows win)) { return 0d; }
+            double span = win.Hi[0] - win.Lo[0];
+            return span > 0d && double.IsFinite(span) ? span : 0d;
+        }
+
+        private static List<RouteSolution> FindRoutesSingle(IPlannerWorld w, RouteRequest rq, double now, double shipRadius, out string why,
+            CancellationToken ct)
+        {
+            why = "";
             var all = new List<RouteSolution>();
             if (w == null || rq == null) { why = "Нет мира."; return all; }
             int[] via = rq.Via ?? new int[0];
@@ -221,6 +370,27 @@ namespace Galilego.Planning
             }
             if (!haveShip) { why = "Нет состояния корабля."; return all; }
 
+            // Фактический отлёт с орбиты корабля ищется в окне [T0 − период, T0 + период], поэтому он
+            // может сдвинуться раньше оптимума маршрута на период орбиты. Оптимизатор ΔV при
+            // ограничении времени всегда ложится на саму границу лимита, и без запаса такой маршрут
+            // после пересчёта отлёта отвергался целиком («выходит за заданный лимит»). Оставляем
+            // запас под сдвиг в поиске, а приёмку сравниваем с полным лимитом.
+            double departureSlackS = 0d;
+            double muFromSlack = w.Mu(rq.From);
+            double rSlack = shipRel.Magnitude;
+            if (muFromSlack > 0d && rSlack > 0d)
+            {
+                double invA = (2d / rSlack) - (shipVel.SqrMagnitude / muFromSlack);
+                if (invA > 0d)
+                {
+                    double orbitPeriod = 2d * Math.PI * Math.Sqrt(Math.Pow(1d / invA, 3d) / muFromSlack);
+                    if (double.IsFinite(orbitPeriod) && orbitPeriod > 0d)
+                    {
+                        departureSlackS = Math.Min(orbitPeriod, 3d * 86400d) + 60d;
+                    }
+                }
+            }
+
             List<int[]> orders = UniqueOrders(via, rq.OptimizeOrder);
             int perOrder = orders.Count > 1 ? Math.Min(8, rq.TopK) : rq.TopK;
             string lastWhy = "";
@@ -244,11 +414,19 @@ namespace Galilego.Planning
                     continue;
                 }
 
+                double hardMaxFlightS = spec.MaxFlightS;
+                if (hardMaxFlightS > 0d && departureSlackS > 0d)
+                {
+                    double slack = Math.Min(departureSlackS, 0.5d * hardMaxFlightS);
+                    spec.MaxFlightS = Math.Max(1e-3d, hardMaxFlightS - slack);
+                }
+
                 List<RouteSolution> found = RouteSearch.Search(spec, win, perOrder, ct);
+                spec.MaxFlightS = hardMaxFlightS;
                 foreach (RouteSolution sol in found)
                 {
                     ct.ThrowIfCancellationRequested();
-                    if (ApplyActualDeparture(w, rq, spec, sol, now, shipRel, shipVel, out string rejectWhy))
+                    if (ApplyActualDeparture(w, rq, spec, sol, now, shipRel, shipVel, hardMaxFlightS, out string rejectWhy))
                     {
                         all.Add(sol);
                     }
@@ -277,7 +455,12 @@ namespace Galilego.Planning
             if (result.Count == 0)
             {
                 if (!string.IsNullOrEmpty(lastWhy)) { why = lastWhy; }
-                else if (!string.IsNullOrEmpty(firstRejectWhy)) { why = firstRejectWhy; }
+                else if (!string.IsNullOrEmpty(firstRejectWhy))
+                {
+                    why = (rq.MaxFlightDays > 0d
+                        ? "За " + rq.MaxFlightDays.ToString("0.##", CultureInfo.InvariantCulture) + " сут выполнимый маршрут не найден: "
+                        : "") + firstRejectWhy;
+                }
                 else if (rq.MaxFlightDays > 0d) { why = "За " + rq.MaxFlightDays.ToString("0.##") + " сут маршрут не найден: увеличьте лимит или измените тела."; }
                 else { why = "Маршруты не найдены: измените набор тел или цель."; }
             }
@@ -292,7 +475,7 @@ namespace Galilego.Planning
         /// лимит времени), отбрасываются; стоимость и Feasible обновляются до сортировки.
         /// </summary>
         private static bool ApplyActualDeparture(IPlannerWorld w, RouteRequest rq, RouteSpec spec, RouteSolution sol,
-            double now, Vector3d shipRel, Vector3d shipVel, out string why)
+            double now, Vector3d shipRel, Vector3d shipVel, double maxFlightS, out string why)
         {
             why = "";
             if (sol == null || !sol.Valid || sol.Flybys == null || sol.Flybys.Length == 0
@@ -323,9 +506,10 @@ namespace Galilego.Planning
                 return false;
             }
 
-            if (spec.MaxFlightS > 0d && (sol.Times[sol.Times.Length - 1] - dep.BurnTime) > spec.MaxFlightS + 1e-3d)
+            if (maxFlightS > 0d && (sol.Times[sol.Times.Length - 1] - dep.BurnTime) > maxFlightS + 1e-3d)
             {
-                why = "Отлёт с текущей орбиты выходит за заданный лимит времени перелёта.";
+                why = "Отлёт с текущей орбиты выходит за лимит времени перелёта ("
+                    + (maxFlightS / 86400d).ToString("0.##", CultureInfo.InvariantCulture) + " сут).";
                 return false;
             }
 

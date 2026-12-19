@@ -871,6 +871,7 @@ namespace GravityStand.Win
             }
 
             ctl.Settings.HorizonS = spanSeconds > 0d ? Math.Max(0d, spanSeconds - 1d) : 0d;
+            ctl.Settings.SearchSpanS = flyby ? Math.Max(0d, spanSeconds - departureSeconds) : 0d;
             ctl.Settings.Mode = flyby ? PlannerMode.Flyby : PlannerMode.Transfer;
             ctl.Settings.To = to.Index;
             ctl.Settings.OptimizeOrder = chkOrder.Checked;
@@ -1132,6 +1133,12 @@ namespace GravityStand.Win
                 lastStatus = st;
                 SetStatus(st);
                 RefreshControlStates();
+            }
+
+            if (ctl.Searching && ctl.SearchProgressTotal > 0)
+            {
+                SetStatus(st + " · окно дат " + ctl.SearchProgressDone.ToString(CultureInfo.InvariantCulture)
+                    + "/" + ctl.SearchProgressTotal.ToString(CultureInfo.InvariantCulture));
             }
 
             if (ctl.Busy && !ctl.Searching && ctl.Shots > 0 && !draftPatchedOnly)

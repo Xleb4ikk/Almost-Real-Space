@@ -37,6 +37,13 @@ namespace Galilego.Planning
         /// Нужен стенду с ограниченной эфемеридой: за её концом тела идут кеплеровым продолжением.</summary>
         public double MaxTimeS;
         public double SearchSpanS;
+        /// <summary>Абсолютное начало окна поиска дат отлёта (секунды мира); 0 — now + LeadTimeS.</summary>
+        public double SearchStartS;
+        /// <summary>Строить таблицы Ламберта последовательно (когда несколько окон считаются параллельно —
+        /// вложенный Parallel.For только душит потоки).</summary>
+        public bool SerialLegTables;
+        /// <summary>Ускоренный скан (стенд, широкий диапазон дат): меньше стартов симплекса и итераций.</summary>
+        public bool FastScan;
         public double LeadTimeS = 300d;
 
         public int StopCount { get { return Bodies.Length; } }
@@ -255,7 +262,7 @@ namespace Galilego.Planning
 
             double span = s.SearchSpanS > 0d ? s.SearchSpanS : 1.5d * maxSyn;
             if (!(span > 0d)) { span = 2d * tStart; }
-            double t0Lo = now + Math.Max(0d, s.LeadTimeS);
+            double t0Lo = s.SearchStartS > 0d ? s.SearchStartS : now + Math.Max(0d, s.LeadTimeS);
             double t0Hi = t0Lo + span;
 
             bool limited = s.MaxFlightS > 0d;
@@ -404,9 +411,8 @@ namespace Galilego.Planning
                 NA = na, NB = nb,
                 Ok = new bool[na * nb], V1 = new Vector3d[na * nb], V2 = new Vector3d[na * nb],
             };
-            Parallel.For(0, na, i =>
+            Action<int> fillRow = i =>
             {
-                ct.ThrowIfCancellationRequested();
                 if (!okA[i]) { return; }
                 int row = i * nb;
                 for (int j = 0; j < nb; j++)
@@ -426,7 +432,24 @@ namespace Galilego.Planning
                     table.V1[row + j] = v1;
                     table.V2[row + j] = v2;
                 }
-            });
+            };
+            if (s.SerialLegTables)
+            {
+                for (int i = 0; i < na; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    fillRow(i);
+                }
+            }
+            else
+            {
+                Parallel.For(0, na, i =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    fillRow(i);
+                });
+            }
+
             return table;
         }
 
@@ -525,7 +548,8 @@ namespace Galilego.Planning
                 MuVia = s.MuVia, ViaMinPeriapsis = s.ViaMinPeriapsis, ViaSoiRadius = s.ViaSoiRadius, ViaRadius = s.ViaRadius,
                 StopSoiRadius = s.StopSoiRadius,
                 MuTo = s.MuTo, ParkRadiusTo = s.ParkRadiusTo, Capture = s.Capture, CaptureEccentricity = s.CaptureEccentricity,
-                MinLegS = s.MinLegS, MaxFlightS = s.MaxFlightS, MaxTimeS = s.MaxTimeS, SearchSpanS = s.SearchSpanS, LeadTimeS = s.LeadTimeS,
+                MinLegS = s.MinLegS, MaxFlightS = s.MaxFlightS, MaxTimeS = s.MaxTimeS, SearchSpanS = s.SearchSpanS, SearchStartS = s.SearchStartS,
+                SerialLegTables = s.SerialLegTables, FastScan = s.FastScan, LeadTimeS = s.LeadTimeS,
             };
         }
 
@@ -732,6 +756,13 @@ namespace Galilego.Planning
 
             RouteSpec refineSpec = BuildRefineSpec(s, w);
             int maxIter = stops <= 3 ? 1500 : stops == 4 ? 2600 : stops == 5 ? 3600 : 4500;
+            if (s.FastScan)
+            {
+                int fastSeeds = 2;
+                if (pickedIdx.Count > fastSeeds) { pickedIdx.RemoveRange(fastSeeds, pickedIdx.Count - fastSeeds); }
+                maxIter = Math.Min(maxIter, stops <= 3 ? 400 : stops == 4 ? 550 : stops == 5 ? 750 : 950);
+            }
+
             var refined = new List<RouteSolution>();
             foreach (int[] idx in pickedIdx)
             {
