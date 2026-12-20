@@ -84,7 +84,15 @@ namespace Galilego.Building
         /// with the crosshair, or sit in a chair and press Alt to bind six keys
         /// around the lever (pitch ±, yaw ±, roll ±). Not a stack node.
         /// </summary>
-        Joystick = 14
+        Joystick = 14,
+
+        /// <summary>
+        /// M-11 top porthole: a universal lid like the M-08 (stack part, the part below is the
+        /// parent, the plate takes the top radius) with an armoured glass dome in the centre.
+        /// The left drag changes only the glass DIAMETER; the dome height follows it (no separate height setting). The glass radius
+        /// is stored in PlacedPart.FloorHole (blueprints and history already save that field).
+        /// </summary>
+        Porthole = 15
     }
 
     /// <summary>

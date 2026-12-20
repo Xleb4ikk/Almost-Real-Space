@@ -243,6 +243,10 @@ namespace Galilego.Building
             AddIconJob(PartKind.HullCap, null,
                 PartCatalog.MeasureHullCap(PartCatalog.HullCapDefaultRadius), null);
 
+            // M-11 porthole: the default Ø 3 m plate with the default armoured glass.
+            AddIconJob(PartKind.Porthole, null,
+                PartCatalog.MeasurePorthole(PartCatalog.PortholeDefaultRadius), null);
+
             // M-09 operator chair: fixed model; the card shows it standing.
             AddIconJob(PartKind.Chair, null, PartCatalog.MeasureChair(), null);
 
@@ -344,7 +348,7 @@ namespace Galilego.Building
             Vector3 previousFloor = floor != null ? floor.transform.localScale : Vector3.one;
 
             float iconMargin = kind == PartKind.Shelf ? IconMargin * 1.16f
-                : kind == PartKind.Floor || kind == PartKind.HullCap ? IconMargin * 1.20f
+                : kind == PartKind.Floor || kind == PartKind.HullCap || kind == PartKind.Porthole ? IconMargin * 1.20f
                 : kind == PartKind.Tv ? IconMargin * 1.14f : IconMargin;
             Frame(iconHeight, iconRadius, ViewDirection(kind), iconMargin, onGrid);
 
@@ -893,7 +897,7 @@ namespace Galilego.Building
                 // but keep a 3/4 side so the trim and the brackets show.
                 direction = (direction + (Vector3.up * (kind == PartKind.Floor ? 0.85f : 0.65f))).normalized;
             }
-            else if (kind == PartKind.HullCap)
+            else if (kind == PartKind.HullCap || kind == PartKind.Porthole)
             {
                 // A lid is a 4 cm disc: a low camera would show a stripe. Look
                 // down steeply so the bolts, the field and the hatch read.
@@ -1119,7 +1123,7 @@ namespace Galilego.Building
             visualCenterLocal = new Vector3(0f, frameHeight * 0.5f, 0f) - spinner.localPosition;
 
             float previewMargin = kind == PartKind.Shelf ? FrameMargin * 1.10f
-                : kind == PartKind.Floor || kind == PartKind.HullCap ? FrameMargin * 1.14f
+                : kind == PartKind.Floor || kind == PartKind.HullCap || kind == PartKind.Porthole ? FrameMargin * 1.14f
                 : kind == PartKind.Tv ? FrameMargin * 1.10f : FrameMargin;
             Frame(frameHeight, frameRadius, ViewDirection(kind), previewMargin);
             BuildStudioLights(Mathf.Max(frameHeight, frameRadius * 2f), kind);

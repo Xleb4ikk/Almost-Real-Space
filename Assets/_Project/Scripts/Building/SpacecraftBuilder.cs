@@ -205,6 +205,8 @@ namespace Galilego.Building
         private float ghostRadius;
         private float ghostTopRadius;
         private float ghostHeight;
+        private float ghostGlass;
+        private float lastPortholeGlass;
         private bool ghostHullRingSealed;
         private string ghostEngineId;
         private int deleteTarget = -1;
@@ -1963,6 +1965,15 @@ namespace Galilego.Building
                         Radius = PartCatalog.HullCapDefaultRadius,
                         Height = PartCatalog.MeasureHullCap(PartCatalog.HullCapDefaultRadius).Height,
                     };
+                case PartKind.Porthole:
+                    // The host supplies the plate radius, the left drag the glass diameter.
+                    // The preset carries only a demo radius for the card and the hotbar icon.
+                    return new PartPreset
+                    {
+                        Kind = kind,
+                        Radius = PartCatalog.PortholeDefaultRadius,
+                        Height = PartCatalog.MeasurePorthole(PartCatalog.PortholeDefaultRadius).Height,
+                    };
                 case PartKind.Chair:
                     // Fixed model: the chair has no sizes of its own. The host
                     // ring supplies the deck; the chair keeps its global yaw.
@@ -2056,6 +2067,12 @@ namespace Galilego.Building
                 return PartCatalog.MeasureHullCap(PartCatalog.HullCapDefaultRadius);
             }
 
+            if (preset.Kind == PartKind.Porthole)
+            {
+                // Plate and glass come from the aimed ring; until then the card shows the default.
+                return PartCatalog.MeasurePorthole(PartCatalog.PortholeDefaultRadius);
+            }
+
             if (preset.Kind == PartKind.Chair)
             {
                 return PartCatalog.MeasureChair();
@@ -2145,6 +2162,16 @@ namespace Galilego.Building
                 rotation = Quaternion.Euler(0f,
                     PartCatalog.InteriorYawDegrees(kind, floorAngle, 0f), 0f);
             }
+            else if (kind == PartKind.Porthole)
+            {
+                // floorHole is the glass radius. Clamp it for the actual host and re-measure:
+                // the mass and the dome height follow the glass.
+                PartKind hostKind = parentIndex >= 0 && parentIndex < parts.Count
+                    ? parts[parentIndex].Kind
+                    : PartKind.HullRing;
+                floorHole = PartCatalog.ClampPortholeGlass(metrics.Radius, floorHole, hostKind);
+                metrics = PartCatalog.MeasurePorthole(metrics.Radius, floorHole, hostKind);
+            }
 
             var part = new PlacedPart
             {
@@ -2186,7 +2213,7 @@ namespace Galilego.Building
                 ShelfArc = kind == PartKind.Shelf ? shelfArc : 0f,
                 ShelfDepth = kind == PartKind.Shelf ? shelfDepth : 0f,
                 ShelfAngle = kind == PartKind.Shelf ? shelfAngle : 0f,
-                FloorHole = kind == PartKind.Floor ? floorHole : 0f,
+                FloorHole = kind == PartKind.Floor || kind == PartKind.Porthole ? floorHole : 0f,
                 FloorAngle = kind == PartKind.Floor ? floorAngle : 0f,
                 LadderMode = kind == PartKind.Ladder ? Mathf.Clamp(ladderMode, 0, 2) : 0,
                 TvMode = kind == PartKind.Tv ? Mathf.Clamp(tvMode, 0, 1) : 0,
@@ -2231,7 +2258,7 @@ namespace Galilego.Building
 
             // The lid was built for the plain M-05 wall; on a glazed M-05W the
             // spigot and the ceiling liner follow the 10 mm thicker wall.
-            if (kind == PartKind.HullCap && parentIndex >= 0 && parentIndex < parts.Count
+            if (PartCatalog.IsCap(kind) && parentIndex >= 0 && parentIndex < parts.Count
                 && part.Visual != null && part.Visual.Root != null
                 && PartCatalog.IsHullRing(parts[parentIndex].Kind))
             {
@@ -2241,6 +2268,14 @@ namespace Galilego.Building
                     cap.BoreRadius = Mathf.Max(0.05f, metrics.Radius
                         - PartCatalog.HullRingWallThickness(parts[parentIndex].Kind));
                     cap.Rebuild();
+                }
+
+                ProceduralPorthole porthole = part.Visual.Root.GetComponent<ProceduralPorthole>();
+                if (porthole != null)
+                {
+                    porthole.BoreRadius = Mathf.Max(0.05f, metrics.Radius
+                        - PartCatalog.HullRingWallThickness(parts[parentIndex].Kind));
+                    porthole.Rebuild();
                 }
 
                 // An auto fitting (HullCaps = Always) on that ring is now redundant
@@ -2372,7 +2407,8 @@ namespace Galilego.Building
                 {
                     if (i != index && parts[i].ParentIndex == index
                         && (parts[i].Kind == PartKind.Shelf || parts[i].Kind == PartKind.Floor
-                            || parts[i].Kind == PartKind.HullCap || parts[i].Kind == PartKind.Chair
+                            || parts[i].Kind == PartKind.HullCap || parts[i].Kind == PartKind.Porthole
+                            || parts[i].Kind == PartKind.Chair
                             || parts[i].Kind == PartKind.Tv || parts[i].Kind == PartKind.Joystick))
                     {
                         RemoveAt(i);
@@ -2799,7 +2835,8 @@ namespace Galilego.Building
 
             bool hasSnap = false;
             BuildMath.SnapHit snap = default;
-            if (SelectedPreset.Kind == PartKind.HullCap)
+            float inHandGlass = 0f;
+            if (PartCatalog.IsCap(SelectedPreset.Kind))
             {
                 // A lid is a universal cap: aim anywhere at the top of the stack.
                 // The generous top aim catches a wide ring's opening (the strict
@@ -2813,8 +2850,20 @@ namespace Galilego.Building
                         && snap.OnTop);
                 if (hasSnap)
                 {
-                    metrics = PartCatalog.MeasureHullCap(
-                        Mathf.Max(0.05f, parts[snap.PartIndex].Metrics.TopRadius));
+                    float topRadius = Mathf.Max(0.05f, parts[snap.PartIndex].Metrics.TopRadius);
+                    if (SelectedPreset.Kind == PartKind.Porthole)
+                    {
+                        // Left drag sets the glass (stackPendingRadius); it is clamped to what
+                        // this particular top can carry; the dome height follows it.
+                        PartKind hostKind = parts[snap.PartIndex].Kind;
+                        inHandGlass = PartCatalog.ClampPortholeGlass(
+                            topRadius, stackPendingRadius, hostKind);
+                        metrics = PartCatalog.MeasurePorthole(topRadius, inHandGlass, hostKind);
+                    }
+                    else
+                    {
+                        metrics = PartCatalog.MeasureHullCap(topRadius);
+                    }
                 }
             }
             else
@@ -2922,7 +2971,8 @@ namespace Galilego.Building
                 }
             }
 
-            EnsureGhost(SelectedPreset.Kind, metrics, selectedEngine);
+            lastPortholeGlass = inHandGlass;
+            EnsureGhost(SelectedPreset.Kind, metrics, selectedEngine, false, inHandGlass);
             if (ghost == null)
             {
                 HideGhost();
@@ -3423,7 +3473,7 @@ namespace Galilego.Building
             // A lid on a ring whose chair or joystick stands above the rim would
             // cut through it: the furniture may only protrude through an OPEN ring
             // (an auto lid is left off such a ring, IsHullRingTopFree).
-            if (kind == PartKind.HullCap && ignoreIndex >= 0 && ignoreIndex < parts.Count)
+            if (PartCatalog.IsCap(kind) && ignoreIndex >= 0 && ignoreIndex < parts.Count)
             {
                 for (int i = 0; i < parts.Count; i++)
                 {
@@ -3620,7 +3670,8 @@ namespace Galilego.Building
                 lastSnapFound ? lastSnap.PartIndex : -1,
                 lastSnapFound && lastSnap.OnTop,
                 selectedEngine,
-                lastRotation);
+                lastRotation,
+                floorHole: lastPortholeGlass);
             if (part != null)
             {
                 Debug.Log("[Build] поставлена деталь " + part.Kind + ", всего " + parts.Count);
@@ -3631,7 +3682,7 @@ namespace Galilego.Building
 
         private void EnsureGhost(
             PartKind kind, PartMetrics metrics, PartCatalog.EngineTemplate engineTemplate,
-            bool hullRingSealed = false)
+            bool hullRingSealed = false, float glass = 0f)
         {
             string engineId = engineTemplate != null && engineTemplate.Spec != null
                 ? engineTemplate.Spec.Id
@@ -3642,7 +3693,8 @@ namespace Galilego.Building
                 && ghostHullRingSealed == hullRingSealed
                 && Mathf.Abs(ghostRadius - metrics.Radius) < 1e-4f
                 && Mathf.Abs(ghostTopRadius - metrics.TopRadius) < 1e-4f
-                && Mathf.Abs(ghostHeight - metrics.Height) < 1e-4f;
+                && Mathf.Abs(ghostHeight - metrics.Height) < 1e-4f
+                && Mathf.Abs(ghostGlass - glass) < 1e-4f;
             if (same)
             {
                 return;
@@ -3656,7 +3708,8 @@ namespace Galilego.Building
             ghost = PartCatalog.CreateVisual(
                 kind, metrics, engineTemplate,
                 TankSideMaterial, TankCapMaterial, SeparatorMaterial, Zone.transform,
-                withCollider: false, hullRingSealed: hullRingSealed);
+                withCollider: false, hullRingSealed: hullRingSealed, floorHole: glass);
+            ghostGlass = glass;
             ghostKind = kind;
             ghostEngineId = engineId;
             ghostHullRingSealed = hullRingSealed;

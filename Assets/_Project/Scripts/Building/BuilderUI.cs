@@ -72,6 +72,7 @@ namespace Galilego.Building
             entries.Add(new CatalogEntry(PartKind.Shelf, null));
             entries.Add(new CatalogEntry(PartKind.Floor, null));
             entries.Add(new CatalogEntry(PartKind.HullCap, null));
+            entries.Add(new CatalogEntry(PartKind.Porthole, null));
             entries.Add(new CatalogEntry(PartKind.Chair, null));
             entries.Add(new CatalogEntry(PartKind.Ladder, null));
             entries.Add(new CatalogEntry(PartKind.Tv, null));
@@ -1017,12 +1018,12 @@ namespace Galilego.Building
             bool hullRing = PartCatalog.IsHullRing(kind);
             bool shelf = kind == PartKind.Shelf;
             bool floor = kind == PartKind.Floor;
-            bool hullCap = kind == PartKind.HullCap;
+            bool hullCap = kind == PartKind.HullCap || kind == PartKind.Porthole;
             bool chair = kind == PartKind.Chair;
             bool tv = kind == PartKind.Tv;
             bool joystick = kind == PartKind.Joystick;
             bool hasSize = kind != PartKind.Engine && kind != PartKind.Shelf
-                && kind != PartKind.Floor && kind != PartKind.HullCap
+                && kind != PartKind.Floor && kind != PartKind.HullCap && kind != PartKind.Porthole
                 && kind != PartKind.Chair && kind != PartKind.Ladder
                 && kind != PartKind.Tv && kind != PartKind.Joystick && !rcs && !hullRing;
             int editors = tank ? (slot.Preset.Form == TankForm.Cone ? 3 : 2) : (hullRing ? 2 : 1);
@@ -1138,6 +1139,12 @@ namespace Galilego.Building
                 AddRow(px, ref py, pw, "Лаз", "Ø " + (PartCatalog.FloorDefaultHole * 2f).ToString("F1")
                     + " м по умолчанию");
                 AddRow(px, ref py, pw, "ЛКМ в кольце", "←/→ поворот 90° · ↑/↓ размер");
+            }
+            else if (kind == PartKind.Porthole)
+            {
+                AddRow(px, ref py, pw, "Установка", "на верхнюю деталь стопки");
+                AddRow(px, ref py, pw, "Окно", "ЛКМ ←/→ — диаметр стекла");
+                AddRow(px, ref py, pw, "Масса", FormatMass(Builder.MetricsFor(preset).MassKg));
             }
             else if (hullCap)
             {
@@ -1450,6 +1457,11 @@ namespace Galilego.Building
             else if (preset.Kind == PartKind.HullCap)
             {
                 dims = "Ø " + (m.Radius * 2f).ToString("F1") + " м  ·  по кольцу";
+            }
+            else if (preset.Kind == PartKind.Porthole)
+            {
+                dims = "Ø " + (m.Radius * 2f).ToString("F1") + " м  ·  окно Ø "
+                    + (PartCatalog.PortholeDefaultGlass(m.Radius) * 2f).ToString("F2") + " м";
             }
             else if (preset.Kind == PartKind.Chair)
             {
@@ -2192,7 +2204,7 @@ namespace Galilego.Building
                 case 3: return kind == PartKind.Separator || kind == PartKind.Capsule
                     || kind == PartKind.Fairing || PartCatalog.IsHullRing(kind)
                     || kind == PartKind.Shelf || kind == PartKind.Floor
-                    || kind == PartKind.HullCap || kind == PartKind.Chair
+                    || kind == PartKind.HullCap || kind == PartKind.Porthole || kind == PartKind.Chair
                     || kind == PartKind.Ladder || kind == PartKind.Tv
                     || kind == PartKind.Joystick;
                 default: return true;
@@ -2633,6 +2645,10 @@ namespace Galilego.Building
                 case PartKind.HullCap:
                     return "Ø " + (p.Metrics.Radius * 2f).ToString("F2") + " м · крышка";
 
+                case PartKind.Porthole:
+                    return "Ø " + (p.Metrics.Radius * 2f).ToString("F2") + " м · окно Ø "
+                        + (p.FloorHole * 2f).ToString("F2") + " м";
+
                 case PartKind.Chair:
                 {
                     PartCatalog.ChairTemplate chair = PartCatalog.Chair;
@@ -2763,7 +2779,7 @@ namespace Galilego.Building
             bool hullRing = PartCatalog.IsHullRing(kind);
             bool shelf = kind == PartKind.Shelf;
             bool floor = kind == PartKind.Floor;
-            bool hullCap = kind == PartKind.HullCap;
+            bool hullCap = kind == PartKind.HullCap || kind == PartKind.Porthole;
             bool chair = kind == PartKind.Chair;
             bool ladder = kind == PartKind.Ladder;
             bool tv = kind == PartKind.Tv;
@@ -2972,6 +2988,18 @@ namespace Galilego.Building
                         + " м · сталь, ручка");
                     break;
                 }
+                case PartKind.Porthole:
+                {
+                    PartCatalog.PortholeGlassRange(m.Radius, out float glassMin, out float glassMax);
+                    AddStat(x, ref y, w, "Установка", "на верхнюю деталь стопки");
+                    AddStat(x, ref y, w, "Плита", "Ø " + (m.Radius * 2f).ToString("F2")
+                        + " м по верхней детали");
+                    AddStat(x, ref y, w, "Окно", "Ø " + (glassMin * 2f).ToString("F2") + "–"
+                        + (glassMax * 2f).ToString("F2") + " м · ЛКМ ←/→");
+                    AddStat(x, ref y, w, "Купол", "≈ 0,4 радиуса окна · высота сама, не настраивается");
+                    AddStat(x, ref y, w, "Стекло", "выпуклый купол, триплекс 24 мм");
+                    break;
+                }
                 case PartKind.RcsBlock:
                 {
                     int ring = RcsBlockPlacement.ClampCount(layout.Preset.Count);
@@ -3027,7 +3055,7 @@ namespace Galilego.Building
 
             if (kind == PartKind.Engine || kind == PartKind.Capsule
                 || kind == PartKind.Shelf || kind == PartKind.Floor
-                || kind == PartKind.HullCap || kind == PartKind.Chair
+                || kind == PartKind.HullCap || kind == PartKind.Porthole || kind == PartKind.Chair
                 || kind == PartKind.Ladder || kind == PartKind.Tv
                 || kind == PartKind.Joystick)
             {
@@ -3450,6 +3478,11 @@ namespace Galilego.Building
                         + "\n<b>С зажатой СКМ: ←/→ — поворот крышки вокруг вертикальной оси на 90°, ↑/↓ — наклон на бок на 90° (4 положения).</b>"
                         + "\n<b>Без крышки M-08 торец кольца остаётся открытым и при запуске сам не закрывается — крышку нужно поставить вручную.</b>"
                         + "\n<b>Крышка — обычная деталь: масса входит в ΔV, чертёж и история её хранят. Снятие нижней детали снимает и крышку.</b>";
+                case PartKind.Porthole:
+                    return "Иллюминатор M-11: крышка верха стопки со стеклом. Алюминиевая плита на болтах по кругу кольца, по центру — стальной фланец проёма и умеренно выпуклое стекло, поверх стекла — редкий армирующий каркас из крупных прутьев (ступица, меридианы, кольца). Ставится на верх кольца вместо крышки M-08, на другой детали берёт диаметр её верха."
+                        + "\n<b>Прицельтесь в верхнюю деталь и нажмите ПКМ. С зажатой ЛКМ: ←/→ — диаметр окна (шаг 0,1 м, от малого до почти всего диаметра кольца). Высоту не задать: купол умеренно выпуклый, его высота следует за диаметром окна. Отпустите — размер остаётся, ПКМ — поставить.</b>"
+                        + "\n<b>С зажатой СКМ: ←/→ — поворот вокруг вертикальной оси на 90°, ↑/↓ — наклон на бок.</b>"
+                        + "\n<b>Иллюминатор — обычная деталь: масса входит в ΔV, чертёж и история хранят диаметр окна. Снятие нижней детали снимает и иллюминатор.</b>";
                 case PartKind.Chair:
                     return "Кресло оператора M-09: интерьерная деталь кольца корпуса. Стоит на настиле — пол M-07 или дно кольца — и сохраняет глобальную ориентацию: где бы оно ни стояло внутри кольца, оно смотрит в одну сторону, а не разворачивается по окружности стенки. Настоящая деталь аппарата: масса и инерция идут в расчёт, чертёж и историю."
                         + "\n<b>Прицельтесь во внутреннюю стенку кольца M-05/M-05W или в настил и нажмите ПКМ. Кресло встаёт у стенки или в точке прицела на самом верхнем полу этого кольца не выше прицела; если пола нет — на дно кольца.</b>"
@@ -4097,6 +4130,7 @@ namespace Galilego.Building
                 case PartKind.Shelf: return "Полка корпуса M-06 · дуговая";
                 case PartKind.Floor: return "Пол корпуса M-07 · круглый лаз";
                 case PartKind.HullCap: return "Крышка корпуса M-08 · на верхнюю деталь";
+                case PartKind.Porthole: return "Иллюминатор M-11 · окно на верхнюю деталь";
                 case PartKind.Chair: return "Кресло оператора M-09 · интерьер";
                 case PartKind.Ladder: return "Лестница M-10 · на стенку или кромку полки";
                 case PartKind.Tv: return "Телевизор M-12 · экран данных / навигация · гнётся по кольцу";

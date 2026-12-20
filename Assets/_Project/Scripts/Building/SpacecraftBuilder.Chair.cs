@@ -609,7 +609,7 @@ namespace Galilego.Building
                     continue;                                  // another stack
                 }
 
-                if (p.Kind == PartKind.HullCap)
+                if (PartCatalog.IsCap(p.Kind))
                 {
                     // The M-08 pivot is the gasket face on the ring top: its bottom.
                     if (p.Pivot.y > deck + 0.01f)

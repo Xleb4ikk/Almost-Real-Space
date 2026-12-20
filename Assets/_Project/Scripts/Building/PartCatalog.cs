@@ -187,6 +187,7 @@ namespace Galilego.Building
                 case PartKind.Ladder: return "Лестница M-10";
                 case PartKind.Tv: return "Телевизор M-12";
                 case PartKind.Joystick: return "Джойстик управления M-13";
+                case PartKind.Porthole: return "Иллюминатор верхний M-11";
                 default: return "Отделитель";
             }
         }
@@ -243,6 +244,11 @@ namespace Galilego.Building
                     // only the demo size.
                     radius = Mathf.Clamp(radius, HullRingMinRadius, HullRingMaxRadius);
                     height = MeasureHullCap(radius).Height;
+                    break;
+                case PartKind.Porthole:
+                    // The plate takes the host's radius; the height here is the default-glass demo.
+                    radius = Mathf.Clamp(radius, HullRingMinRadius, HullRingMaxRadius);
+                    height = MeasurePorthole(radius).Height;
                     break;
                 case PartKind.Chair:
                     // Fixed by the model: the chair is not resizable.
@@ -352,6 +358,9 @@ namespace Galilego.Building
 
                 case PartKind.HullCap:
                     return MeasureHullCap(bottomRadius);
+
+                case PartKind.Porthole:
+                    return MeasurePorthole(bottomRadius);
 
                 case PartKind.Chair:
                     // The chair's dimensions are fixed by the model.
@@ -2032,6 +2041,11 @@ namespace Galilego.Building
                     break;
                 }
 
+                case PartKind.Porthole:
+                    // floorHole carries the glass radius (0 — the default for this ring).
+                    BuildPortholeVisual(root, metrics, floorHole, tankSide, withCollider);
+                    break;
+
                 case PartKind.Chair:
                 {
                     // The imported operator chair. The prefab keeps its authored
@@ -2188,7 +2202,7 @@ namespace Galilego.Building
                         BuildFloorColliders(root.transform, floor);
                     }
                 }
-                else if (kind == PartKind.HullCap)
+                else if (kind == PartKind.HullCap || kind == PartKind.Porthole)
                 {
                     // The lid built its own convex prism collider in
                     // ProceduralHullCap.RefreshCollider. A capsule or the full

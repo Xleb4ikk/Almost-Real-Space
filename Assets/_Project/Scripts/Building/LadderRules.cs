@@ -228,6 +228,7 @@ namespace Galilego.Building
                     return false;
 
                 case PartKind.HullCap:
+                case PartKind.Porthole:
                     reason = "на крышку лестницу не поставить: прицельтесь в стенку";
                     return false;
 

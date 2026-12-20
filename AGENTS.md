@@ -324,6 +324,28 @@ the node, so no second lid appears. The collider is a convex 32-gon prism; in
 added `MeshCollider` cooks the lid's 11k vertices convex and floods the console with
 the 256-polygon warning. Full write-up: **[`Docs/HullCap.md`](Docs/HullCap.md)**.
 
+## Porthole — the M-11 armoured window on top of a ring
+
+`PartKind.Porthole` (M-11, `Иллюминатор верхний M-11`) is a catalog part that
+takes the M-08's place on a stack top (`PartCatalog.IsCap`): aimed anywhere at
+the top, it takes the host's top radius. A bolted plate carries a raised steel
+flange, a domed laminated glass and a bronze armour cage over the glass (hub,
+meridians, parallel rings, thick collar that rests on the steel flange; the
+meridians run past the glass edge into the collar, so nothing ends in the
+air). **Only the glass diameter is
+editable**: LMB held ←/→ in hand changes it by 0.1 m per step, clamped by
+`PortholeGlassRange` to the host's bolt circle / spigot channel (Ø 3 m ring:
+glass Ø 0.30…2.62 m, default Ø 1.65 m). **Height is not a setting** — the dome
+rise is 0.4 × glass radius, so height (0.140…0.619 m on Ø 3 m) and mass
+(141…1212 kg) follow the glass. The glass radius is stored in
+`PlacedPart.FloorHole` (blueprints/history already save it; re-clamped in
+`AddPart` for the actual host, M-05W has a 10 mm narrower channel). The part
+occupies the top node (so an `Always` auto lid stays off), is removed with the
+part below, and floors an M-08 install on the same ring. Full write-up:
+**[`Docs/Porthole.md`](Docs/Porthole.md)**; probes
+`AgentScripts/PortholeProbe.cs`, `AgentScripts/PortholePlayProbe.cs`,
+renders `AgentScripts/PortholeShot.cs`.
+
 ## M-09 operator chair — imported furniture inside a hull ring
 
 `PartKind.Chair` is the M-09 operator chair: the imported `Operator_Chair.obj`

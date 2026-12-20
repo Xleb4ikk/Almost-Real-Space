@@ -50,7 +50,8 @@ namespace Galilego.Building
         /// <summary>Parts whose size the left drag edits (rotation is on MMB for all).</summary>
         public static bool HasLeftShapeDrag(PartKind kind)
         {
-            return kind == PartKind.FuelTank || kind == PartKind.Separator;
+            // The porthole (M-11): left drag ←/→ changes only the glass diameter.
+            return kind == PartKind.FuelTank || kind == PartKind.Separator || kind == PartKind.Porthole;
         }
 
         /// <summary>Metrics of the part in hand with the pending left-drag shape applied.</summary>
@@ -90,7 +91,7 @@ namespace Galilego.Building
             {
                 Kind = preset.Kind,
                 Form = preset.Form,
-                StartRadius = current.Radius,
+                StartRadius = preset.Kind == PartKind.Porthole ? CurrentPortholeGlass() : current.Radius,
                 StartTopRadius = current.TopRadius,
                 StartHeight = current.Height,
                 Drag = Vector2.zero,
@@ -129,6 +130,13 @@ namespace Galilego.Building
             int stepsY = StepWithHysteresis(st.Drag.y / step, st.StepsY);
             st.StepsX = stepsX;
             st.StepsY = stepsY;
+
+            if (st.Kind == PartKind.Porthole)
+            {
+                // Pending radius = the glass radius; the height is not editable.
+                stackPendingRadius = ComputePortholeGlass(st.StartRadius, stepsX);
+                return;
+            }
 
             ComputeStackShape(st.Kind, st.Form, st.StartRadius, st.StartTopRadius, st.StartHeight,
                 stepsX, stepsY, out float radius, out float top, out float height);
@@ -213,6 +221,13 @@ namespace Galilego.Building
                 DrawHullRingReadout(new Vector2(centerX, centerY + (76f * scale)),
                     "Ø", (m.Radius * 2f).ToString("F2") + " м", scale);
                 hint = "←/→ диаметр   ·   ↑/↓ длина   ·   ПКМ — поставить";
+            }
+            else if (st.Kind == PartKind.Porthole)
+            {
+                float glass = lastPortholeGlass > 0f ? lastPortholeGlass : CurrentPortholeGlass();
+                DrawHullRingReadout(new Vector2(centerX, centerY - (76f * scale)),
+                    "ОКНО Ø", (glass * 2f).ToString("F2") + " м", scale);
+                hint = "←/→ диаметр окна   ·   ПКМ — поставить";
             }
             else
             {

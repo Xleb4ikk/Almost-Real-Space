@@ -93,6 +93,7 @@ namespace Galilego.Building
                 || kind == PartKind.Capsule
                 || kind == PartKind.Fairing
                 || kind == PartKind.HullCap
+                || kind == PartKind.Porthole
                 || PartCatalog.IsHullRing(kind);
         }
 

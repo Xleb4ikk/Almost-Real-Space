@@ -95,6 +95,8 @@ namespace Galilego.Building
 
                     return floor;
                 case PartKind.HullCap:
+                case PartKind.Porthole:
+                    // Fallback 2D icon: the flat lid. The real card/hotbar icon is rendered by BuilderPreview.
                     if (hullCap == null)
                     {
                         hullCap = DrawHullCap();
