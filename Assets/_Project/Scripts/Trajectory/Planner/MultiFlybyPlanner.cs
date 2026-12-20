@@ -257,7 +257,7 @@ namespace Galilego.Planning
             }
             else
             {
-                double step = width * 0.85d;
+                double step = width * 0.90d;
                 int count = (int)Math.Ceiling((total - width) / step) + 1;
                 if (count < 2) { count = 2; }
                 if (count > 64) { count = 64; }
@@ -265,26 +265,255 @@ namespace Galilego.Planning
                 for (int i = 0; i < count; i++) { starts.Add(t0Lo + (actualStep * i)); }
             }
 
-            var lists = new List<RouteSolution>[starts.Count];
-            var chunkWhys = new string[starts.Count];
-            for (int i = 0; i < starts.Count; i++)
+            return FindRoutesWide(w, rq, now, shipRadius, starts, width, t0Hi, out why, ct);
+        }
+
+        private sealed class WideBatchInfo
+        {
+            public RouteSearch.RouteSeedBatch Batch;
+            public RouteSpec Spec;
+            public RouteWindows Win;
+            public double HardMaxFlightS;
+            public int ChunkIndex;
+            public int OrderIndex;
+        }
+
+        private sealed class WideSeedInfo
+        {
+            public WideBatchInfo Owner;
+            public RouteSearch.RouteSeedCandidate Seed;
+            public int SeedIndex;
+        }
+
+        private static int CompareSeedIndices(int[] a, int[] b)
+        {
+            if (ReferenceEquals(a, b)) { return 0; }
+            if (a == null) { return b == null ? 0 : 1; }
+            if (b == null) { return -1; }
+            int n = Math.Min(a.Length, b.Length);
+            for (int i = 0; i < n; i++)
             {
-                ct.ThrowIfCancellationRequested();
-                RouteRequest chunk = CloneRequest(rq);
-                chunk.SearchStartS = starts[i];
-                chunk.SearchSpanS = Math.Min(width, t0Hi - starts[i]);
-                chunk.FastScan = true;
-                lists[i] = FindRoutesSingle(w, chunk, now, shipRadius, out chunkWhys[i], ct);
-                if (rq.Progress != null)
+                int c = a[i].CompareTo(b[i]);
+                if (c != 0) { return c; }
+            }
+
+            return a.Length.CompareTo(b.Length);
+        }
+
+        private static List<RouteSolution> FindRoutesWide(IPlannerWorld w, RouteRequest rq, double now, double shipRadius,
+            List<double> starts, double width, double t0Hi, out string why, CancellationToken ct)
+        {
+            why = "";
+            var all = new List<RouteSolution>();
+            if (w == null || rq == null) { why = "Нет мира."; return all; }
+            int[] via = rq.Via ?? new int[0];
+            if (via.Length == 0) { why = "Добавьте промежуточное тело кнопкой «+»."; return all; }
+            if (via.Length > rq.MaxVias) { why = "Слишком много промежуточных тел (до " + rq.MaxVias + ")."; return all; }
+            if (rq.From < 0 || rq.From >= w.BodyCount) { why = "Не определено тело старта."; return all; }
+            if (rq.To < 0 || rq.To >= w.BodyCount) { why = "Выберите цель."; return all; }
+            if (rq.From == rq.To) { why = "Старт и цель совпадают."; return all; }
+
+            int parent = w.ParentOf(rq.From);
+            for (int i = 0; i < via.Length; i++)
+            {
+                int b = via[i];
+                if (b < 0 || b >= w.BodyCount) { why = "Некорректное промежуточное тело."; return all; }
+                if (b == rq.To) { why = "Промежуточное тело совпадает с целью."; return all; }
+                if (w.ParentOf(b) != parent) { why = "Тело " + w.BodyName(b) + " обращается вокруг другого тела."; return all; }
+            }
+
+            bool haveShip = false;
+            Vector3d shipRel = Vector3d.Zero, shipVel = Vector3d.Zero;
+            if (rq.HasShipSnapshot)
+            {
+                shipRel = rq.ShipRelPosAtNow; shipVel = rq.ShipRelVelAtNow;
+                haveShip = shipRel.IsFinite && shipVel.IsFinite;
+            }
+            else if (w.ShipBody() == rq.From && w.TryShipState(out Vector3d sp0, out Vector3d sv0)
+                && w.TryBodyState(rq.From, now, out Vector3d bp0, out Vector3d bv0))
+            {
+                shipRel = sp0 - bp0; shipVel = sv0 - bv0;
+                haveShip = shipRel.IsFinite && shipVel.IsFinite;
+            }
+            if (!haveShip) { why = "Нет состояния корабля."; return all; }
+
+            double departureSlackS = 0d;
+            double muFromSlack = w.Mu(rq.From);
+            double rSlack = shipRel.Magnitude;
+            if (muFromSlack > 0d && rSlack > 0d)
+            {
+                double invA = (2d / rSlack) - (shipVel.SqrMagnitude / muFromSlack);
+                if (invA > 0d)
                 {
-                    try { rq.Progress(i + 1, starts.Count, starts[i]); } catch { }
+                    double orbitPeriod = 2d * Math.PI * Math.Sqrt(Math.Pow(1d / invA, 3d) / muFromSlack);
+                    if (double.IsFinite(orbitPeriod) && orbitPeriod > 0d)
+                    {
+                        departureSlackS = Math.Min(orbitPeriod, 3d * 86400d) + 60d;
+                    }
                 }
             }
 
-            var all = new List<RouteSolution>();
-            for (int i = 0; i < lists.Length; i++)
+            List<int[]> orders = UniqueOrders(via, rq.OptimizeOrder);
+            int batchStops = via.Length + 2;
+            var batchInfos = new List<WideBatchInfo>();
+            string lastWhy = "";
+            int chunkCount = starts.Count;
+            for (int ci = 0; ci < chunkCount; ci++)
             {
-                if (lists[i] != null && lists[i].Count > 0) { all.AddRange(lists[i]); }
+                ct.ThrowIfCancellationRequested();
+                double start = starts[ci];
+                RouteRequest chunk = CloneRequest(rq);
+                chunk.SearchStartS = start;
+                chunk.SearchSpanS = Math.Min(width, t0Hi - start);
+                // FastScan здесь не форсируется: широкий скан идёт через общий пул стартов
+                // и глубокое уточнение лучших из них (см. FindRoutesWide). Явный rq.FastScan
+                // лишь слегка уменьшает число стартов/перезапусков, но не режет до 2 стартов.
+                for (int oi = 0; oi < orders.Count; oi++)
+                {
+                    int[] order = orders[oi];
+                    ct.ThrowIfCancellationRequested();
+                    var bodies = new int[order.Length + 2];
+                    bodies[0] = rq.From;
+                    Array.Copy(order, 0, bodies, 1, order.Length);
+                    bodies[bodies.Length - 1] = rq.To;
+                    if (!TryBuildSpec(w, chunk, bodies, now, shipRadius, out RouteSpec spec, out string specWhy))
+                    {
+                        if (string.IsNullOrEmpty(lastWhy)) { lastWhy = specWhy; }
+                        continue;
+                    }
+
+                    if (!RouteSearch.DefaultWindows(spec, now, out RouteWindows win))
+                    {
+                        if (string.IsNullOrEmpty(lastWhy)) { lastWhy = "Нет эфемерид или окно поиска не помещается в доступный интервал времени."; }
+                        continue;
+                    }
+
+                    double hardMaxFlightS = spec.MaxFlightS;
+                    if (hardMaxFlightS > 0d && departureSlackS > 0d)
+                    {
+                        double slack = Math.Min(departureSlackS, 0.5d * hardMaxFlightS);
+                        spec.MaxFlightS = Math.Max(1e-3d, hardMaxFlightS - slack);
+                    }
+
+                    int seedBudget = RouteSearch.SeedBudget(batchStops, chunk.FastScan);
+                    RouteSearch.RouteSeedBatch batch = RouteSearch.CollectSeeds(spec, win, seedBudget, ct);
+                    if (batch == null || batch.Seeds.Count == 0)
+                    {
+                        spec.MaxFlightS = hardMaxFlightS;
+                        continue;
+                    }
+
+                    batchInfos.Add(new WideBatchInfo
+                    {
+                        Batch = batch, Spec = spec, Win = win, HardMaxFlightS = hardMaxFlightS,
+                        ChunkIndex = ci, OrderIndex = oi,
+                    });
+                }
+
+                if (rq.Progress != null)
+                {
+                    try { rq.Progress(ci + 1, chunkCount, start); } catch { }
+                }
+            }
+
+            if (batchInfos.Count == 0)
+            {
+                why = !string.IsNullOrEmpty(lastWhy)
+                    ? lastWhy
+                    : "Маршруты не найдены (проверено окон отлёта: " + chunkCount.ToString(CultureInfo.InvariantCulture) + ").";
+                return all;
+            }
+
+            var pool = new List<WideSeedInfo>();
+            for (int bi = 0; bi < batchInfos.Count; bi++)
+            {
+                WideBatchInfo info = batchInfos[bi];
+                for (int si = 0; si < info.Batch.Seeds.Count; si++)
+                {
+                    pool.Add(new WideSeedInfo { Owner = info, Seed = info.Batch.Seeds[si], SeedIndex = si });
+                }
+            }
+
+            pool.Sort((a, b) =>
+            {
+                int c = a.Seed.Score.CompareTo(b.Seed.Score);
+                if (c != 0) { return c; }
+                c = a.Owner.ChunkIndex.CompareTo(b.Owner.ChunkIndex);
+                if (c != 0) { return c; }
+                c = a.Owner.OrderIndex.CompareTo(b.Owner.OrderIndex);
+                if (c != 0) { return c; }
+                c = CompareSeedIndices(a.Seed.Indices, b.Seed.Indices);
+                if (c != 0) { return c; }
+                return a.SeedIndex.CompareTo(b.SeedIndex);
+            });
+
+            int globalBudget = RouteSearch.GlobalSeedBudget(batchStops);
+            int take = Math.Min(globalBudget, pool.Count);
+            var selected = new List<WideSeedInfo>(take + orders.Count);
+            for (int i = 0; i < take; i++) { selected.Add(pool[i]); }
+            // Для перебора нескольких порядков сохраняем хотя бы лучший старт каждого порядка.
+            if (orders.Count > 1)
+            {
+                var present = new HashSet<int>();
+                for (int i = 0; i < selected.Count; i++) { present.Add(selected[i].Owner.OrderIndex); }
+                for (int oi = 0; oi < orders.Count; oi++)
+                {
+                    if (present.Contains(oi)) { continue; }
+                    for (int i = 0; i < pool.Count; i++)
+                    {
+                        if (pool[i].Owner.OrderIndex != oi || selected.Contains(pool[i])) { continue; }
+                        selected.Add(pool[i]);
+                        break;
+                    }
+                }
+            }
+            var refined = new RouteSolution[selected.Count];
+            if (selected.Count == 1 || rq.SerialLegTables)
+            {
+                for (int i = 0; i < selected.Count; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    refined[i] = RouteSearch.RefineSeed(selected[i].Owner.Batch, selected[i].Seed, ct);
+                }
+            }
+            else
+            {
+                var po = new ParallelOptions { CancellationToken = ct };
+                try
+                {
+                    Parallel.For(0, selected.Count, po, i =>
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        refined[i] = RouteSearch.RefineSeed(selected[i].Owner.Batch, selected[i].Seed, ct);
+                    });
+                }
+                catch (Exception) when (ct.IsCancellationRequested)
+                {
+                    throw new OperationCanceledException(ct);
+                }
+            }
+
+            for (int bi = 0; bi < batchInfos.Count; bi++)
+            {
+                WideBatchInfo info = batchInfos[bi];
+                info.Spec.MaxFlightS = info.HardMaxFlightS;
+            }
+
+            string firstRejectWhy = "";
+            for (int i = 0; i < selected.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                RouteSolution sol = refined[i];
+                if (sol == null) { continue; }
+                WideSeedInfo ws = selected[i];
+                if (ApplyActualDeparture(w, rq, ws.Owner.Spec, sol, now, shipRel, shipVel, ws.Owner.HardMaxFlightS, out string rejectWhy))
+                {
+                    all.Add(sol);
+                }
+                else if (string.IsNullOrEmpty(firstRejectWhy))
+                {
+                    firstRejectWhy = rejectWhy;
+                }
             }
 
             all.Sort(RouteSearch.CompareFeasibleFirst);
@@ -302,15 +531,15 @@ namespace Galilego.Planning
 
             if (result.Count == 0)
             {
-                for (int i = 0; i < chunkWhys.Length; i++)
+                if (!string.IsNullOrEmpty(lastWhy)) { why = lastWhy; }
+                else if (!string.IsNullOrEmpty(firstRejectWhy))
                 {
-                    if (!string.IsNullOrEmpty(chunkWhys[i])) { why = chunkWhys[i]; break; }
+                    why = (rq.MaxFlightDays > 0d
+                        ? "За " + rq.MaxFlightDays.ToString("0.##", CultureInfo.InvariantCulture) + " сут выполнимый маршрут не найден: "
+                        : "") + firstRejectWhy;
                 }
-
-                if (string.IsNullOrEmpty(why))
-                {
-                    why = "Маршруты не найдены (проверено окон отлёта: " + starts.Count.ToString(CultureInfo.InvariantCulture) + ").";
-                }
+                else if (rq.MaxFlightDays > 0d) { why = "За " + rq.MaxFlightDays.ToString("0.##") + " сут маршрут не найден: увеличьте лимит или измените тела."; }
+                else { why = "Маршруты не найдены: измените набор тел или цель."; }
             }
 
             return result;

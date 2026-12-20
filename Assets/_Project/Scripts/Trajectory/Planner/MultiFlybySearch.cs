@@ -42,7 +42,8 @@ namespace Galilego.Planning
         /// <summary>Строить таблицы Ламберта последовательно (когда несколько окон считаются параллельно —
         /// вложенный Parallel.For только душит потоки).</summary>
         public bool SerialLegTables;
-        /// <summary>Ускоренный скан (стенд, широкий диапазон дат): меньше стартов симплекса и итераций.</summary>
+        /// <summary>Ускоренный скан (стенд, широкий диапазон дат): мягко уменьшает число стартов и перезапусков
+        /// уточнения, но не режет финалистов до 2 стартов и не снимает перезапуски/проекцию.</summary>
         public bool FastScan;
         public double LeadTimeS = 300d;
 
@@ -101,11 +102,37 @@ namespace Galilego.Planning
     /// </summary>
     public static class RouteSearch
     {
-        private const int NDepart = 52;
-        private const int NStop = 56;
-        private const int NFinal = 80;
-        private const int BeamPerNode = 4;
-        private const int T0Buckets = 4;
+        private const int NDepart = 60;
+        private const int NStop = 64;
+        private const int NFinal = 88;
+        private const int BeamPerNode = 6;
+        private const int T0Buckets = 6;
+
+        // Сколько разнообразных стартов уточнять в одном окне (до объединения окон).
+        private const int RefineSeedsShort = 20;
+        private const int RefineSeedsMedium = 28;
+        private const int RefineSeedsLong = 22;
+        private const int RefineSeedsVeryLong = 16;
+        // Сколько стартов из общего пула окон уточнять глубоким поиском в широком скане.
+        private const int GlobalSeedsShort = 18;
+        private const int GlobalSeedsMedium = 24;
+        private const int GlobalSeedsLong = 24;
+        private const int GlobalSeedsVeryLong = 18;
+
+        internal sealed class RouteSeedBatch
+        {
+            public RouteSpec Spec;
+            public RouteSpec RefineSpec;
+            public RouteWindows Win;
+            public List<RouteSeedCandidate> Seeds;
+        }
+
+        internal sealed class RouteSeedCandidate
+        {
+            public double[] Times;
+            public double Score;
+            public int[] Indices;
+        }
 
         public static bool Evaluate(RouteSpec s, double[] times, out RouteSolution sol)
         {
@@ -472,7 +499,21 @@ namespace Galilego.Planning
                 if (list == null) { continue; }
                 if (list.Count > maxPerBucket)
                 {
-                    list.Sort((a, b) => a.Cost.CompareTo(b.Cost));
+                    list.Sort((a, b) =>
+                    {
+                        int c = a.Cost.CompareTo(b.Cost);
+                        if (c != 0) { return c; }
+                        c = a.TimeIdx.CompareTo(b.TimeIdx);
+                        if (c != 0) { return c; }
+                        c = a.T0Idx.CompareTo(b.T0Idx);
+                        if (c != 0) { return c; }
+                        c = a.Parent.CompareTo(b.Parent);
+                        if (c != 0) { return c; }
+                        c = a.VInfIn.X.CompareTo(b.VInfIn.X);
+                        if (c != 0) { return c; }
+                        c = a.VInfIn.Y.CompareTo(b.VInfIn.Y);
+                        return c != 0 ? c : a.VInfIn.Z.CompareTo(b.VInfIn.Z);
+                    });
                     list.RemoveRange(maxPerBucket, list.Count - maxPerBucket);
                 }
 
@@ -559,6 +600,92 @@ namespace Galilego.Planning
         /// симплекса (замер: 18 мкс → 219 мкс на оценку). Для непрерывного уточнения такое тело заменяется
         /// эрмитовой выборкой с шагом 0.5 сут (ошибка положения ≈ 40 м), а итог всё равно пересчитывается точно.
         /// </summary>
+        /// <summary>
+        /// Потокобезопасная ленивая эрмитова выборка состояний тела для непрерывного уточнения:
+        /// BakedEphemeris читает окно из файла на каждый вызов, а Нелдер–Мид делает десятки тысяч
+        /// близких по времени обращений. Узлы (шаг 0.25 сут) считаются один раз на окно/батч стартов;
+        /// итоговое решение всегда пересчитывается по точным трекам (Evaluate с исходным RouteSpec).
+        /// </summary>
+        private sealed class CachedHermiteTrack : IOrbitTrack
+        {
+            private struct Node
+            {
+                public Vector3d P, V;
+                public bool Ok;
+            }
+
+            private readonly IOrbitTrack source;
+            private readonly double step;
+            private readonly Dictionary<long, Node> nodes = new Dictionary<long, Node>();
+            private readonly object gate = new object();
+
+            public CachedHermiteTrack(IOrbitTrack source, double step)
+            {
+                this.source = source;
+                this.step = step > 0d ? step : 21600d;
+            }
+
+            private Node Get(long idx)
+            {
+                lock (gate)
+                {
+                    if (nodes.TryGetValue(idx, out Node memo)) { return memo; }
+                }
+
+                var n = new Node();
+                if (source != null)
+                {
+                    double t = idx * step;
+                    if (source.TryEvaluate(t, out Vector3d p, out Vector3d v) && p.IsFinite && v.IsFinite)
+                    {
+                        n.P = p; n.V = v; n.Ok = true;
+                    }
+                }
+
+                lock (gate) { nodes[idx] = n; }
+                return n;
+            }
+
+            public bool TryEvaluate(double t, out Vector3d r, out Vector3d vel)
+            {
+                r = vel = Vector3d.Zero;
+                if (source == null || !double.IsFinite(t)) { return false; }
+                double x = t / step;
+                if (!double.IsFinite(x) || x > 4e18d || x < -4e18d) { return false; }
+                long i = (long)Math.Floor(x);
+                double u = x - i;
+                Node a = Get(i);
+                Node b = Get(i + 1);
+                if (u <= 1e-12d)
+                {
+                    if (!a.Ok) { return false; }
+                    r = a.P; vel = a.V;
+                    return true;
+                }
+
+                if (u >= 1d - 1e-12d)
+                {
+                    if (!b.Ok) { return false; }
+                    r = b.P; vel = b.V;
+                    return true;
+                }
+
+                if (!a.Ok || !b.Ok) { return false; }
+                double u2 = u * u, u3 = u2 * u;
+                double h00 = (2d * u3) - (3d * u2) + 1d;
+                double h10 = u3 - (2d * u2) + u;
+                double h01 = (-2d * u3) + (3d * u2);
+                double h11 = u3 - u2;
+                r = (a.P * h00) + (a.V * (h10 * step)) + (b.P * h01) + (b.V * (h11 * step));
+                double d00 = (6d * u2) - (6d * u);
+                double d10 = (3d * u2) - (4d * u) + 1d;
+                double d01 = (-6d * u2) + (6d * u);
+                double d11 = (3d * u2) - (2d * u);
+                vel = ((a.P * d00) + (a.V * (d10 * step)) + (b.P * d01) + (b.V * (d11 * step))) * (1d / step);
+                return r.IsFinite && vel.IsFinite;
+            }
+        }
+
         private static RouteSpec BuildRefineSpec(RouteSpec s, RouteWindows w)
         {
             int stops = s.Bodies.Length;
@@ -600,17 +727,31 @@ namespace Galilego.Planning
             return any ? CopySpec(s, optTracks) : s;
         }
 
-        public static List<RouteSolution> Search(RouteSpec s, RouteWindows w, int topK, CancellationToken ct = default)
+        internal static int SeedBudget(int stops, bool fastScan)
         {
-            var results = new List<RouteSolution>();
-            if (s == null || w == null) { return results; }
-            ct.ThrowIfCancellationRequested();
+            int n = stops <= 3 ? RefineSeedsShort : stops == 4 ? RefineSeedsMedium : stops == 5 ? RefineSeedsLong : RefineSeedsVeryLong;
+            if (fastScan) { n = Math.Max(8, (n + 1) / 2); }
+            return n;
+        }
+
+        internal static int GlobalSeedBudget(int stops)
+        {
+            return stops <= 3 ? GlobalSeedsShort : stops == 4 ? GlobalSeedsMedium : stops == 5 ? GlobalSeedsLong : GlobalSeedsVeryLong;
+        }
+
+        /// <summary>
+        /// Строит сетку/лучевой поиск для одного окна и возвращает разнообразные стартовые расписания
+        /// для непрерывного уточнения (без самого уточнения). Позволяет объединять окна широкого диапазона
+        /// и уточнять только лучшие старты по всему горизонту.
+        /// </summary>
+        private static RouteSeedBatch CollectSeedBatch(RouteSpec s, RouteWindows w, int seedBudget, CancellationToken ct)
+        {
             int stops = s.Bodies.Length;
             int legsCount = stops - 1;
-            if (legsCount < 1) { return results; }
+            if (legsCount < 1 || seedBudget < 1) { return null; }
             for (int k = 0; k < stops; k++)
             {
-                if (w.N[k] < 2 || !(w.Hi[k] > w.Lo[k])) { return results; }
+                if (w.N[k] < 2 || !(w.Hi[k] > w.Lo[k])) { return null; }
             }
 
             double[] t0 = Times(w, 0);
@@ -681,7 +822,7 @@ namespace Galilego.Planning
                 // недопустимые по времени состояния. Иначе необязывающий лимит менял бы результат поиска.
                 int buckets = n1 * T0Buckets;
                 layers[1] = PruneBuckets(cand, buckets, st => (st.TimeIdx * T0Buckets) + T0Bucket(st.T0Idx, n0), BeamPerNode);
-                if (layers[1].Count == 0) { return results; }
+                if (layers[1].Count == 0) { return null; }
             }
 
             // --- слои 2..stops-1: пролёт у промежуточной остановки и переход к следующей
@@ -727,17 +868,31 @@ namespace Galilego.Planning
                 int bucketsCount = last ? nNext : nNext * T0Buckets;
                 layers[k + 1] = PruneBuckets(cand, bucketsCount,
                     st => last ? st.TimeIdx : (st.TimeIdx * T0Buckets) + T0Bucket(st.T0Idx, w.N[0]), BeamPerNode);
-                if (layers[k + 1].Count == 0) { return results; }
+                if (layers[k + 1].Count == 0) { return null; }
             }
 
             // --- отбор стартов для непрерывного уточнения: разные бассейны по сетке
             List<BeamState> finalStates = layers[stops - 1];
             var ordered = new List<int>(finalStates.Count);
             for (int i = 0; i < finalStates.Count; i++) { ordered.Add(i); }
-            ordered.Sort((a, b) => finalStates[a].Cost.CompareTo(finalStates[b].Cost));
+            ordered.Sort((a, b) =>
+            {
+                int c = finalStates[a].Cost.CompareTo(finalStates[b].Cost);
+                if (c != 0) { return c; }
+                c = finalStates[a].TimeIdx.CompareTo(finalStates[b].TimeIdx);
+                if (c != 0) { return c; }
+                c = finalStates[a].T0Idx.CompareTo(finalStates[b].T0Idx);
+                if (c != 0) { return c; }
+                c = finalStates[a].Parent.CompareTo(finalStates[b].Parent);
+                if (c != 0) { return c; }
+                c = finalStates[a].VInfIn.X.CompareTo(finalStates[b].VInfIn.X);
+                if (c != 0) { return c; }
+                c = finalStates[a].VInfIn.Y.CompareTo(finalStates[b].VInfIn.Y);
+                return c != 0 ? c : finalStates[a].VInfIn.Z.CompareTo(finalStates[b].VInfIn.Z);
+            });
 
-            int refineCount = stops <= 3 ? 12 : stops == 4 ? 16 : stops == 5 ? 10 : 7;
             var pickedIdx = new List<int[]>();
+            var pickedScores = new List<double>();
             foreach (int fi in ordered)
             {
                 int[] idx = Reconstruct(finalStates, layers, fi, stops);
@@ -751,63 +906,412 @@ namespace Galilego.Planning
 
                 if (!far) { continue; }
                 pickedIdx.Add(idx);
-                if (pickedIdx.Count >= refineCount) { break; }
+                pickedScores.Add(finalStates[fi].Cost);
+                if (pickedIdx.Count >= seedBudget) { break; }
             }
 
-            RouteSpec refineSpec = BuildRefineSpec(s, w);
-            int maxIter = stops <= 3 ? 1500 : stops == 4 ? 2600 : stops == 5 ? 3600 : 4500;
-            if (s.FastScan)
+            if (pickedIdx.Count == 0) { return null; }
+            // Ленивый кэш состояний (эрмитова выборка 0.25 сут) на каждое тело: одинаковые тела
+            // в разных остановках делят один кэш, а точный RouteSpec остаётся для финального Evaluate.
+            const double cacheStepS = 21600d; // ~2.5 м эрмитовой ошибки; финал всегда пересчитывается точно
+            var fastTracks = new IOrbitTrack[stops];
+            var byBody = new Dictionary<int, CachedHermiteTrack>();
+            for (int k = 0; k < stops; k++)
             {
-                int fastSeeds = 2;
-                if (pickedIdx.Count > fastSeeds) { pickedIdx.RemoveRange(fastSeeds, pickedIdx.Count - fastSeeds); }
-                maxIter = Math.Min(maxIter, stops <= 3 ? 400 : stops == 4 ? 550 : stops == 5 ? 750 : 950);
+                int body = s.Bodies != null && k < s.Bodies.Length ? s.Bodies[k] : k;
+                if (!byBody.TryGetValue(body, out CachedHermiteTrack cached))
+                {
+                    IOrbitTrack src = s.Tracks != null && k < s.Tracks.Length ? s.Tracks[k] : null;
+                    cached = new CachedHermiteTrack(src, cacheStepS);
+                    byBody[body] = cached;
+                }
+
+                fastTracks[k] = cached;
+            }
+
+            var batch = new RouteSeedBatch
+            {
+                Spec = s,
+                RefineSpec = CopySpec(s, fastTracks),
+                Win = w,
+            };
+            batch.Seeds = new List<RouteSeedCandidate>(pickedIdx.Count);
+            for (int i = 0; i < pickedIdx.Count; i++)
+            {
+                int[] idx = pickedIdx[i];
+                var x0 = new double[stops];
+                for (int k = 0; k < stops; k++) { x0[k] = times[k][idx[k]]; }
+                batch.Seeds.Add(new RouteSeedCandidate { Times = x0, Score = pickedScores[i], Indices = idx });
+            }
+
+            return batch;
+        }
+
+        internal static RouteSeedBatch CollectSeeds(RouteSpec s, RouteWindows w, int seedBudget, CancellationToken ct)
+        {
+            if (s == null || w == null) { return null; }
+            ct.ThrowIfCancellationRequested();
+            int stops = s.Bodies.Length;
+            if (stops < 2) { return null; }
+            return CollectSeedBatch(s, w, seedBudget, ct);
+        }
+
+        private static double EvaluateCost(RouteSpec s, double[] times, Vector3d[] r, Vector3d[] v, Vector3d[] vDep, Vector3d[] vArr)
+        {
+            int stops = s.Bodies.Length;
+            if (times == null || times.Length != stops) { return double.NaN; }
+            for (int k = 0; k + 1 < stops; k++)
+            {
+                if (!(times[k + 1] - times[k] >= s.MinLegS)) { return double.NaN; }
+            }
+
+            double flight = times[stops - 1] - times[0];
+            if (!(flight > 0d)) { return double.NaN; }
+            if (s.MaxFlightS > 0d && flight > s.MaxFlightS + 1e-6d) { return double.NaN; }
+            if (s.MaxTimeS > 0d && times[stops - 1] > s.MaxTimeS + 1e-3d) { return double.NaN; }
+
+            for (int k = 0; k < stops; k++)
+            {
+                if (s.Tracks[k] == null || !s.Tracks[k].TryEvaluate(times[k], out r[k], out v[k])) { return double.NaN; }
+            }
+
+            int legsCount = stops - 1;
+            for (int k = 0; k < legsCount; k++)
+            {
+                double dt = times[k + 1] - times[k];
+                if (!LambertPrograde.TrySolve(s.MuCentral, r[k], r[k + 1], dt, s.Normal, s.Prograde, out Vector3d v1, out Vector3d v2))
+                {
+                    return double.NaN;
+                }
+
+                if (!(TransferScanner.ArcMinRadius(s.MuCentral, r[k], v1, r[k + 1]) >= s.MinCentralRadius)) { return double.NaN; }
+                double soiA = StopSoi(s, k), soiB = StopSoi(s, k + 1);
+                if (!LegClearsSoi(s.MuCentral, r[k], v1, dt, r[k], v[k], soiA, r[k + 1], v[k + 1], soiB,
+                    (v1 - v[k]).Magnitude, (v2 - v[k + 1]).Magnitude))
+                {
+                    return double.NaN;
+                }
+
+                vDep[k] = v1;
+                vArr[k] = v2;
+            }
+
+            Vector3d vInfDep = vDep[0] - v[0];
+            double dep = ConicMath.EscapeDvCircular(s.MuFrom, s.ParkRadiusFrom, vInfDep.Magnitude);
+            if (!double.IsFinite(dep)) { return double.NaN; }
+
+            double flybyDv = 0d, deficit = 0d;
+            for (int i = 1; i <= stops - 2; i++)
+            {
+                Vector3d vInfIn = vArr[i - 1] - v[i];
+                Vector3d vInfOut = vDep[i] - v[i];
+                FlybyResult fl = FlybyGeometry.Evaluate(s.MuVia[i], s.ViaMinPeriapsis[i], s.ViaSoiRadius[i], vInfIn, vInfOut);
+                if (!(fl.PeriapsisRadius > 0d)) { return double.NaN; }
+                if (!double.IsFinite(fl.PoweredDv + fl.DeficitDv)) { return double.NaN; }
+                flybyDv += fl.PoweredDv;
+                deficit += fl.DeficitDv;
+            }
+
+            Vector3d vInfArr = vArr[legsCount - 1] - v[stops - 1];
+            double arr = 0d;
+            if (s.Capture == CaptureKind.Circular) { arr = ConicMath.CaptureDvCircular(s.MuTo, s.ParkRadiusTo, vInfArr.Magnitude); }
+            else if (s.Capture == CaptureKind.Elliptic) { arr = ConicMath.CaptureDvEllipse(s.MuTo, s.ParkRadiusTo, s.CaptureEccentricity, vInfArr.Magnitude); }
+            if (!double.IsFinite(arr)) { return double.NaN; }
+
+            double total = dep + flybyDv + deficit + arr;
+            return double.IsFinite(total) ? total : double.NaN;
+        }
+
+        /// <summary>
+        /// Уточнение одного стартового расписания: ограниченный (проекция в окна и лимит полёта)
+        /// Нелдер–Мид с детерминированными перезапусками. Перезапуски сбрасывают вырожденный симплекс
+        /// на изломах |v∞out|−|v∞in| и на границе лимита полёта/времени, поэтому оптимум не зависит от
+        /// случайного схлопывания симплекса.
+        /// </summary>
+        internal static RouteSolution RefineSeed(RouteSeedBatch batch, RouteSeedCandidate seed, CancellationToken ct)
+        {
+            if (batch == null || seed == null || seed.Times == null) { return null; }
+            RouteSpec s = batch.Spec;
+            RouteSpec refineSpec = batch.RefineSpec;
+            RouteWindows w = batch.Win;
+            int stops = s.Bodies.Length;
+            if (stops < 2 || seed.Times.Length != stops) { return null; }
+
+            var lo = new double[stops];
+            var hi = new double[stops];
+            for (int k = 0; k < stops; k++)
+            {
+                lo[k] = k == 0 ? w.Lo[k] : w.Lo[k] - w.Step[k];
+                hi[k] = w.Hi[k] + w.Step[k];
+                if (!double.IsFinite(lo[k]) || !double.IsFinite(hi[k])) { return null; }
+            }
+
+            if (s.MaxTimeS > 0d && hi[stops - 1] > s.MaxTimeS) { hi[stops - 1] = s.MaxTimeS; }
+            // Capture = None + MaxFlightS: стоимость прибытия не ограничивает время прибытия
+            // напрямую, поэтому вдоль t_last − t_0 = MaxFlightS есть плоское направление, и
+            // оптимум часто лежит на этой границе. Проекция симплекса держит границу точно, а
+            // детерминированные перезапуски не дают симплексу схлопнуться на изломе/границе.
+            double maxFlight = s.MaxFlightS;
+            bool limited = maxFlight > 0d;
+            double minLeg = s.MinLegS;
+
+            void ProjectInPlace(double[] x)
+            {
+                for (int k = 0; k < stops; k++)
+                {
+                    if (!double.IsFinite(x[k])) { x[k] = lo[k]; }
+                    if (x[k] < lo[k]) { x[k] = lo[k]; }
+                    else if (x[k] > hi[k]) { x[k] = hi[k]; }
+                }
+
+                if (limited && x[stops - 1] - x[0] > maxFlight)
+                {
+                    x[stops - 1] = x[0] + maxFlight;
+                }
+
+                for (int k = 1; k < stops; k++)
+                {
+                    double minT = x[k - 1] + minLeg;
+                    if (x[k] < minT)
+                    {
+                        x[k] = minT;
+                        if (x[k] > hi[k]) { x[k] = hi[k]; }
+                    }
+                }
+
+                if (limited && x[stops - 1] - x[0] > maxFlight)
+                {
+                    x[stops - 1] = x[0] + maxFlight;
+                }
+            }
+
+            bool IsFeasible(double[] x)
+            {
+                for (int k = 0; k < stops; k++)
+                {
+                    if (!double.IsFinite(x[k]) || x[k] < lo[k] - 1e-9d || x[k] > hi[k] + 1e-9d) { return false; }
+                }
+
+                if (limited && x[stops - 1] - x[0] > maxFlight + 1e-3d) { return false; }
+                if (s.MaxTimeS > 0d && x[stops - 1] > s.MaxTimeS + 1e-3d) { return false; }
+                for (int k = 0; k + 1 < stops; k++)
+                {
+                    if (x[k + 1] - x[k] < minLeg - 1e-9d) { return false; }
+                }
+
+                return true;
+            }
+
+            var rScratch = new Vector3d[stops];
+            var vScratch = new Vector3d[stops];
+            var vDepScratch = new Vector3d[stops - 1];
+            var vArrScratch = new Vector3d[stops - 1];
+            double Eval(double[] x)
+            {
+                if (ct.IsCancellationRequested) { throw new OperationCanceledException(ct); }
+                if (!IsFeasible(x)) { return 1e15d; }
+                double total = EvaluateCost(refineSpec, x, rScratch, vScratch, vDepScratch, vArrScratch);
+                return double.IsNaN(total) ? 1e15d : total;
+            }
+
+            var best = (double[])seed.Times.Clone();
+            ProjectInPlace(best);
+            if (!IsFeasible(best)) { return null; }
+            double bestVal = Eval(best);
+            if (!(bestVal < 1e14d)) { return null; }
+
+            int restarts = s.FastScan ? 10 : 16;
+            int maxIterPerRestart = s.FastScan ? 3000 : 4000;
+            var sc = new double[stops];
+            for (int k = 0; k < stops; k++) { sc[k] = Math.Max(1d, w.Step[k]) * 0.5d; }
+
+            var simplex = new double[stops + 1][];
+            for (int i = 0; i <= stops; i++) { simplex[i] = new double[stops]; }
+            var values = new double[stops + 1];
+            var centroid = new double[stops];
+            var xr = new double[stops];
+            var xe = new double[stops];
+            var xc = new double[stops];
+
+            void MakePoint(double t, double[] src, double[] dst)
+            {
+                for (int d = 0; d < stops; d++) { dst[d] = centroid[d] + (t * (src[d] - centroid[d])); }
+                ProjectInPlace(dst);
+            }
+
+            for (int restart = 0; restart < restarts; restart++)
+            {
+                ct.ThrowIfCancellationRequested();
+                int seedCode = restart + 1;
+                Array.Copy(best, simplex[0], stops);
+                ProjectInPlace(simplex[0]);
+                values[0] = Eval(simplex[0]);
+
+                for (int i = 0; i < stops; i++)
+                {
+                    double[] p = simplex[i + 1];
+                    Array.Copy(best, p, stops);
+                    int sgn;
+                    unchecked { sgn = ((((seedCode * 1103515245) + 12345) >> (i + 1)) & 1) == 0 ? 1 : -1; }
+                    p[i] += sgn * sc[i];
+                    ProjectInPlace(p);
+                    bool same = true;
+                    for (int d = 0; d < stops; d++)
+                    {
+                        if (Math.Abs(p[d] - simplex[0][d]) > 1e-9d * Math.Max(1d, sc[d])) { same = false; break; }
+                    }
+
+                    if (same)
+                    {
+                        Array.Copy(best, p, stops);
+                        p[i] -= sgn * sc[i];
+                        ProjectInPlace(p);
+                    }
+
+                    values[i + 1] = Eval(p);
+                }
+
+                for (int iter = 0; iter < maxIterPerRestart; iter++)
+                {
+                    int loI = 0, hiI = 0;
+                    for (int i = 1; i <= stops; i++)
+                    {
+                        if (values[i] < values[loI]) { loI = i; }
+                        if (values[i] > values[hiI]) { hiI = i; }
+                    }
+
+                    int second = hiI == 0 ? 1 : 0;
+                    for (int i = 0; i <= stops; i++)
+                    {
+                        if (i != hiI && values[i] > values[second]) { second = i; }
+                    }
+
+                    double size = 0d;
+                    for (int i = 0; i <= stops; i++)
+                    {
+                        for (int d = 0; d < stops; d++)
+                        {
+                            double dz = Math.Abs(simplex[i][d] - simplex[loI][d]) / sc[d];
+                            if (dz > size) { size = dz; }
+                        }
+                    }
+
+                    if (size < 1e-10d) { break; }
+
+                    for (int d = 0; d < stops; d++) { centroid[d] = 0d; }
+                    for (int i = 0; i <= stops; i++)
+                    {
+                        if (i == hiI) { continue; }
+                        for (int d = 0; d < stops; d++) { centroid[d] += simplex[i][d] / stops; }
+                    }
+
+                    MakePoint(-1d, simplex[hiI], xr);
+                    double fr = Eval(xr);
+                    if (fr < values[loI])
+                    {
+                        MakePoint(-2d, simplex[hiI], xe);
+                        double fe = Eval(xe);
+                        if (fe < fr) { Array.Copy(xe, simplex[hiI], stops); values[hiI] = fe; }
+                        else { Array.Copy(xr, simplex[hiI], stops); values[hiI] = fr; }
+                    }
+                    else if (fr < values[second])
+                    {
+                        Array.Copy(xr, simplex[hiI], stops); values[hiI] = fr;
+                    }
+                    else
+                    {
+                        MakePoint(fr < values[hiI] ? -0.5d : 0.5d, simplex[hiI], xc);
+                        double fc = Eval(xc);
+                        if (fc < Math.Min(fr, values[hiI]))
+                        {
+                            Array.Copy(xc, simplex[hiI], stops); values[hiI] = fc;
+                        }
+                        else
+                        {
+                            for (int i = 0; i <= stops; i++)
+                            {
+                                if (i == loI) { continue; }
+                                double[] row = simplex[i];
+                                for (int d = 0; d < stops; d++)
+                                {
+                                    row[d] = simplex[loI][d] + (0.5d * (row[d] - simplex[loI][d]));
+                                }
+
+                                ProjectInPlace(row);
+                                values[i] = Eval(row);
+                            }
+                        }
+                    }
+                }
+
+                int bestI = 0;
+                for (int i = 1; i <= stops; i++) { if (values[i] < values[bestI]) { bestI = i; } }
+                double candVal = Eval(simplex[bestI]);
+                if (candVal < bestVal - 1e-12d)
+                {
+                    Array.Copy(simplex[bestI], best, stops);
+                    bestVal = candVal;
+                }
+
+                for (int k = 0; k < stops; k++)
+                {
+                    sc[k] *= (restart % 4 == 3) ? 2d : 0.7d;
+                }
+            }
+
+            if (!IsFeasible(best)) { return null; }
+            if (limited && best[stops - 1] - best[0] > maxFlight + 1e-3d) { return null; }
+            if (s.MaxTimeS > 0d && best[stops - 1] > s.MaxTimeS + 1e-3d) { return null; }
+            if (!Evaluate(s, best, out RouteSolution sol) || sol == null || !sol.Valid) { return null; }
+            return sol;
+        }
+
+        public static List<RouteSolution> Search(RouteSpec s, RouteWindows w, int topK, CancellationToken ct = default)
+        {
+            var results = new List<RouteSolution>();
+            if (s == null || w == null) { return results; }
+            ct.ThrowIfCancellationRequested();
+            int stops = s.Bodies.Length;
+            int legsCount = stops - 1;
+            if (legsCount < 1) { return results; }
+            for (int k = 0; k < stops; k++)
+            {
+                if (w.N[k] < 2 || !(w.Hi[k] > w.Lo[k])) { return results; }
+            }
+
+            RouteSeedBatch batch = CollectSeedBatch(s, w, SeedBudget(stops, s.FastScan), ct);
+            if (batch == null || batch.Seeds.Count == 0) { return results; }
+
+            var slots = new RouteSolution[batch.Seeds.Count];
+            if (batch.Seeds.Count == 1 || s.SerialLegTables)
+            {
+                for (int i = 0; i < batch.Seeds.Count; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    slots[i] = RefineSeed(batch, batch.Seeds[i], ct);
+                }
+            }
+            else
+            {
+                var po = new ParallelOptions { CancellationToken = ct };
+                try
+                {
+                    Parallel.For(0, batch.Seeds.Count, po, i =>
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        slots[i] = RefineSeed(batch, batch.Seeds[i], ct);
+                    });
+                }
+                catch (Exception) when (ct.IsCancellationRequested)
+                {
+                    throw new OperationCanceledException(ct);
+                }
             }
 
             var refined = new List<RouteSolution>();
-            foreach (int[] idx in pickedIdx)
+            for (int i = 0; i < slots.Length; i++)
             {
-                ct.ThrowIfCancellationRequested();
-                var x0 = new double[stops];
-                var scale = new double[stops];
-                for (int k = 0; k < stops; k++)
-                {
-                    x0[k] = times[k][idx[k]];
-                    scale[k] = Math.Max(1d, w.Step[k]);
-                }
-
-                double Cost(double[] x)
-                {
-                    if (ct.IsCancellationRequested) { throw new OperationCanceledException(ct); }
-                    for (int k = 0; k < stops; k++)
-                    {
-                        // Промежуточным остановкам разрешён выход на ±шаг сетки (оптимум часто лежит
-                        // на границе окна), но отлёт не может быть раньше now + LeadTimeS: иначе
-                        // дата отлёта уезжала в прошлое (отрицательный depDay).
-                        double loK = k == 0 ? w.Lo[k] : w.Lo[k] - w.Step[k];
-                        double hiK = w.Hi[k] + w.Step[k];
-                        if (x[k] < loK || x[k] > hiK) { return 1e15d; }
-                    }
-
-                    if (limited && (x[stops - 1] - x[0]) > maxFlight + flightEps) { return 1e15d; }
-                    if (s.MaxTimeS > 0d && x[stops - 1] > s.MaxTimeS + 1e-3d) { return 1e15d; }
-                    return Evaluate(refineSpec, x, out RouteSolution sl) ? sl.Total : 1e15d;
-                }
-
-                double[] xb = NelderMead.Minimize(Cost, x0, scale, 1e-10d, maxIter, out double fmin);
-                if (fmin < 1e14d && Evaluate(s, xb, out RouteSolution best))
-                {
-                    bool within = true;
-                    for (int k = 0; k < stops; k++)
-                    {
-                        double loK = k == 0 ? w.Lo[k] : w.Lo[k] - w.Step[k];
-                        double hiK = w.Hi[k] + w.Step[k];
-                        if (xb[k] < loK || xb[k] > hiK) { within = false; break; }
-                    }
-
-                    if (limited && (xb[stops - 1] - xb[0]) > maxFlight + flightEps) { within = false; }
-                    if (s.MaxTimeS > 0d && xb[stops - 1] > s.MaxTimeS + 1e-3d) { within = false; }
-                    if (within) { refined.Add(best); }
-                }
+                if (slots[i] != null) { refined.Add(slots[i]); }
             }
 
             refined.Sort(CompareFeasibleFirst);
@@ -819,7 +1323,11 @@ namespace Galilego.Planning
                     if (SameBodies(kept.Bodies, sol.Bodies) && CloseInTime(kept, sol)) { same = true; break; }
                 }
 
-                if (!same) { results.Add(sol); if (results.Count >= topK) { break; } }
+                if (!same)
+                {
+                    results.Add(sol);
+                    if (results.Count >= topK) { break; }
+                }
             }
 
             return results;
@@ -831,7 +1339,51 @@ namespace Galilego.Planning
             if (a == null) { return b == null ? 0 : 1; }
             if (b == null) { return -1; }
             if (a.Feasible != b.Feasible) { return a.Feasible ? -1 : 1; }
-            return a.Total.CompareTo(b.Total);
+            int cmp = a.Total.CompareTo(b.Total);
+            if (cmp != 0) { return cmp; }
+            // Детерминированный tie-break для равных (в пределах double) стоимостей:
+            // иначе порядок мог бы зависеть от порядка уточнения/потоков.
+            cmp = CompareIntArrays(a.Bodies, b.Bodies);
+            if (cmp != 0) { return cmp; }
+            cmp = CompareDoubleArrays(a.Times, b.Times);
+            if (cmp != 0) { return cmp; }
+            cmp = a.DepDv.CompareTo(b.DepDv);
+            if (cmp != 0) { return cmp; }
+            cmp = a.FlybyDv.CompareTo(b.FlybyDv);
+            if (cmp != 0) { return cmp; }
+            cmp = a.DeficitDv.CompareTo(b.DeficitDv);
+            if (cmp != 0) { return cmp; }
+            return a.ArrDv.CompareTo(b.ArrDv);
+        }
+
+        private static int CompareIntArrays(int[] a, int[] b)
+        {
+            if (ReferenceEquals(a, b)) { return 0; }
+            if (a == null) { return b == null ? 0 : 1; }
+            if (b == null) { return -1; }
+            int n = Math.Min(a.Length, b.Length);
+            for (int i = 0; i < n; i++)
+            {
+                int c = a[i].CompareTo(b[i]);
+                if (c != 0) { return c; }
+            }
+
+            return a.Length.CompareTo(b.Length);
+        }
+
+        private static int CompareDoubleArrays(double[] a, double[] b)
+        {
+            if (ReferenceEquals(a, b)) { return 0; }
+            if (a == null) { return b == null ? 0 : 1; }
+            if (b == null) { return -1; }
+            int n = Math.Min(a.Length, b.Length);
+            for (int i = 0; i < n; i++)
+            {
+                int c = a[i].CompareTo(b[i]);
+                if (c != 0) { return c; }
+            }
+
+            return a.Length.CompareTo(b.Length);
         }
 
         /// <summary>Один и тот же бассейн дат: все остановки сдвинуты не больше чем на 0.6 % полёта (и ≥ 3 сут).</summary>

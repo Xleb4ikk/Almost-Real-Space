@@ -64,6 +64,48 @@ internal sealed class CircularWorld : IPlannerWorld
     public int ShipBody() => 1;
 }
 
+/// <summary>
+/// Метровая модель ошибки эфемерид: те же орбиты, но положение каждого тела смещено на ~1 м.
+/// Регрессия авто-поиска: малая разница эфемерид не должна менять лучшую последовательность и ΔV.
+/// </summary>
+internal sealed class PerturbedWorld : IPlannerWorld
+{
+    private readonly CircularWorld inner;
+    private readonly Vector3d[] offsets;
+
+    public PerturbedWorld(CircularWorld inner, double amplitudeMeters)
+    {
+        this.inner = inner;
+        int n = inner.BodyCount;
+        offsets = new Vector3d[n];
+        for (int i = 1; i < n; i++)
+        {
+            offsets[i] = new Vector3d(
+                amplitudeMeters * Math.Sin(1.7d * i + 0.3d),
+                amplitudeMeters * Math.Cos(0.9d * i + 1.1d),
+                amplitudeMeters * Math.Sin(2.3d * i - 0.4d));
+        }
+    }
+
+    public double UniverseNow => inner.UniverseNow;
+    public int BodyCount => inner.BodyCount;
+    public string BodyName(int i) => inner.BodyName(i);
+    public int ParentOf(int i) => inner.ParentOf(i);
+    public double Mu(int i) => inner.Mu(i);
+    public double Radius(int i) => inner.Radius(i);
+    public double SoiRadius(int i) => inner.SoiRadius(i);
+    public double SafeAltitude(int i) => inner.SafeAltitude(i);
+    public bool TryShipState(out Vector3d p, out Vector3d v) => inner.TryShipState(out p, out v);
+    public int ShipBody() => inner.ShipBody();
+
+    public bool TryBodyState(int i, double t, out Vector3d p, out Vector3d v)
+    {
+        if (!inner.TryBodyState(i, t, out p, out v)) { return false; }
+        if (i >= 1 && i < offsets.Length) { p += offsets[i]; }
+        return true;
+    }
+}
+
 internal static class Program
 {
     private static int failures = 0;
@@ -623,6 +665,26 @@ internal static class Program
             catch (OperationCanceledException) { autoCanceled = true; }
             Check(autoCanceled, "cancelled auto search throws OperationCanceledException");
             autoCts.Dispose();
+
+            // Regression: a metre-scale ephemeris perturbation must keep the same auto route sequence
+            // and the same optimal ΔV (the old under-refined FastScan flipped optima between budgets).
+            {
+                var perturbedWorld = new PerturbedWorld(MakeWorld(), 1.0d);
+                List<RouteSolution> perturbed = MultiFlybyPlanner.FindRoutes(perturbedWorld, rqAuto, now, shipR, out string whyPerturbed);
+                Check(perturbed.Count > 0, "perturbed auto search finds routes: " + whyPerturbed);
+                if (perturbed.Count > 0 && autoRoutes.Count > 0)
+                {
+                    RouteSolution baseBest = autoRoutes[0];
+                    RouteSolution pertBest = perturbed[0];
+                    Console.WriteLine("auto perturbation: base=" + F(baseBest.Total) + " perturbed=" + F(pertBest.Total)
+                        + " delta=" + F(pertBest.Total - baseBest.Total) + " baseSeq=" + string.Join("->", baseBest.Bodies)
+                        + " pertSeq=" + string.Join("->", pertBest.Bodies));
+                    Check(RouteSearch.SameBodies(baseBest.Bodies, pertBest.Bodies),
+                        "auto best sequence stable under 1 m ephemeris perturbation");
+                    Check(Math.Abs(pertBest.Total - baseBest.Total) <= 0.1d,
+                        "auto best dv stable under 1 m ephemeris perturbation: base=" + F(baseBest.Total) + " pert=" + F(pertBest.Total));
+                }
+            }
         }
 
         // Error handling.

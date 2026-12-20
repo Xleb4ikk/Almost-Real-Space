@@ -23,16 +23,16 @@ namespace Galilego.Planning
         /// <summary>Сколько тел-кандидатов максимум рассматривается как промежуточные (включая стартовое).</summary>
         public const int MaxCandidateBodies = 6;
         /// <summary>Сколько лучших последовательностей экрана уточняются полным поиском.</summary>
-        public const int AutoFinalistCount = 5;
+        public const int AutoFinalistCount = 7;
         /// <summary>Минимальный максимальный угол поворота тела на опорной v∞, чтобы считать его пригодным.</summary>
         private const double MinTurnRad = 4d * Math.PI / 180d;
 
-        // Сетка предварительного поиска: грубее штатной (52/56/80), но общая для всех последовательностей,
+        // Сетка предварительного поиска: плотнее прежней (30/24) и общая для всех последовательностей,
         // поэтому одна таблица Ламберта на пару тел переиспользуется всеми префиксами маршрута.
-        private const int ScreenDepartN = 30;
-        private const int ScreenStopN = 24;
-        private const int ScreenBeamPerBucket = 2;
-        private const int ScreenT0Buckets = 4;
+        private const int ScreenDepartN = 48;
+        private const int ScreenStopN = 36;
+        private const int ScreenBeamPerBucket = 3;
+        private const int ScreenT0Buckets = 6;
 
         private sealed class Candidate
         {
@@ -47,6 +47,7 @@ namespace Galilego.Planning
         {
             public int Cand;              // индекс в списке кандидатов (текущее тело)
             public int TimeIdx;           // индекс времени в сетке позиции
+            public int T0Idx;             // индекс времени отлёта (для лимита полёта)
             public int T0Bucket;
             public Vector3d VInfIn;       // входящая v∞ у текущего тела
             public double Cost;           // отлёт + уже учтённые пролёты (без пролёта у текущего тела)
@@ -357,7 +358,12 @@ namespace Galilego.Planning
                     {
                         if (a.Feasible != b.Feasible) { return a.Feasible ? -1 : 1; }
                         int c = a.Cost.CompareTo(b.Cost);
-                        return c != 0 ? c : a.SeqCode.CompareTo(b.SeqCode);
+                        if (c != 0) { return c; }
+                        c = a.T0Idx.CompareTo(b.T0Idx);
+                        if (c != 0) { return c; }
+                        c = a.ViaCount.CompareTo(b.ViaCount);
+                        if (c != 0) { return c; }
+                        return a.SeqCode.CompareTo(b.SeqCode);
                     });
                 }
 
@@ -611,13 +617,16 @@ namespace Galilego.Planning
                     for (int j = 0; j < n1; j++)
                     {
                         if (!leg.Ok[row + j] || !grids[biC].Ok[1][j]) { continue; }
+                        double flight1 = tGrid[1][j] - tGrid[0][i];
+                        if (s.MaxFlightS > 0d && flight1 > s.MaxFlightS + 1e-3d) { continue; }
+                        if (s.MaxTimeS > 0d && tGrid[1][j] > s.MaxTimeS + 1e-3d) { continue; }
                         Vector3d vInfDep = leg.V1[row + j] - grids[bFrom].V[0][i];
                         double dep = ConicMath.EscapeDvCircular(s.MuFrom, s.ParkRadiusFrom, vInfDep.Magnitude);
                         if (!double.IsFinite(dep)) { continue; }
                         Vector3d vInfIn = leg.V2[row + j] - grids[biC].V[1][j];
                         layer.Add(new ScreenState
                         {
-                            Cand = c, TimeIdx = j, T0Bucket = T0Bucket(i, n0),
+                            Cand = c, TimeIdx = j, T0Idx = i, T0Bucket = T0Bucket(i, n0),
                             VInfIn = vInfIn, Cost = dep, SeqCode = (ulong)c, ViaCount = 1, Feasible = true,
                         });
                     }
@@ -650,6 +659,9 @@ namespace Galilego.Planning
                         for (int l = 0; l < nNext; l++)
                         {
                             if (!legT.Ok[rowCur + l] || !grids[bTo].Ok[p + 1][l]) { continue; }
+                            double arrivalTime = tGrid[p + 1][l];
+                            if (s.MaxFlightS > 0d && (arrivalTime - tGrid[0][st.T0Idx]) > s.MaxFlightS + 1e-3d) { continue; }
+                            if (s.MaxTimeS > 0d && arrivalTime > s.MaxTimeS + 1e-3d) { continue; }
                             Vector3d vInfOut = legT.V1[rowCur + l] - vCur;
                             FlybyResult fl = FlybyGeometry.Evaluate(muOf(biCur), rpMinOf(biCur), soiOf(biCur), st.VInfIn, vInfOut);
                             if (!(fl.PeriapsisRadius > 0d) || !(fl.PoweredDv >= 0d) || !double.IsFinite(fl.PoweredDv + fl.DeficitDv)) { continue; }
@@ -687,6 +699,9 @@ namespace Galilego.Planning
                         for (int l = 0; l < nNext; l++)
                         {
                             if (!leg.Ok[rowCur + l] || !grids[biNext].Ok[p + 1][l]) { continue; }
+                            double nextTime = tGrid[p + 1][l];
+                            if (s.MaxFlightS > 0d && (nextTime - tGrid[0][st.T0Idx]) > s.MaxFlightS + 1e-3d) { continue; }
+                            if (s.MaxTimeS > 0d && nextTime > s.MaxTimeS + 1e-3d) { continue; }
                             Vector3d vInfOut = leg.V1[rowCur + l] - vCur;
                             FlybyResult fl = FlybyGeometry.Evaluate(muOf(biCur), rpMinOf(biCur), soiOf(biCur), st.VInfIn, vInfOut);
                             if (!(fl.PeriapsisRadius > 0d) || !(fl.PoweredDv >= 0d) || !double.IsFinite(fl.PoweredDv + fl.DeficitDv)) { continue; }
@@ -695,7 +710,7 @@ namespace Galilego.Planning
                             Vector3d vInfInNext = leg.V2[rowCur + l] - grids[biNext].V[p + 1][l];
                             nextStates.Add(new ScreenState
                             {
-                                Cand = c2, TimeIdx = l, T0Bucket = st.T0Bucket, VInfIn = vInfInNext,
+                                Cand = c2, TimeIdx = l, T0Idx = st.T0Idx, T0Bucket = st.T0Bucket, VInfIn = vInfInNext,
                                 Cost = cost, SeqCode = st.SeqCode | ((ulong)c2 << (3 * st.ViaCount)),
                                 ViaCount = st.ViaCount + 1, Feasible = st.Feasible && fl.Feasible,
                             });
@@ -723,15 +738,16 @@ namespace Galilego.Planning
             // Финалисты: лучший в целом, лучшие по числу пролётов (разные длины цепочек),
             // затем добор по общему рейтингу — до AutoFinalistCount.
             var picked = new List<ScreenRoute>();
-            void Pick(ScreenRoute r)
+            bool Pick(ScreenRoute r)
             {
-                if (r == null || picked.Count >= AutoFinalistCount) { return; }
+                if (r == null || picked.Count >= AutoFinalistCount) { return false; }
                 for (int i = 0; i < picked.Count; i++)
                 {
-                    if (picked[i].SeqCode == r.SeqCode && picked[i].ViaCount == r.ViaCount) { return; }
+                    if (picked[i].SeqCode == r.SeqCode && picked[i].ViaCount == r.ViaCount) { return false; }
                 }
 
                 picked.Add(r);
+                return true;
             }
 
             if (ranked.Count > 0) { Pick(ranked[0]); }
@@ -739,7 +755,8 @@ namespace Galilego.Planning
             {
                 for (int i = 0; i < ranked.Count; i++)
                 {
-                    if (ranked[i].ViaCount == v) { Pick(ranked[i]); break; }
+                    if (ranked[i].ViaCount != v) { continue; }
+                    if (Pick(ranked[i])) { break; }
                 }
             }
 
