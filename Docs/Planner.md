@@ -4,6 +4,62 @@ The tablet's **ПЛАНИРОВЩИК** window finds interplanetary windows, ref
 with the game's own n-body physics, and writes the impulses into the maneuver
 plan as ordinary, editable maneuvers.
 
+## Auto mode — flyby bodies chosen by the planner (2026-12-20)
+
+`PlannerMode.Auto` is the third mode segment **«Авто»** in the tablet planner and
+**«Авто (подбор пролётов)»** in Gravity Stand. The player sets only the start (the
+ship's current position/orbit around its body) and the target; the intermediate
+flyby bodies, their order and the dates are selected by the engine itself, ranked
+by total ΔV.
+
+* **Engine** — `AutoRouteSearch` (`Trajectory/Planner/AutoRouteSearch.cs`, pure C#):
+  * `SelectCandidateBodies` — all bodies with the same parent as start and target,
+    excluding the target. A body is eligible only if its maximum turn at reference
+    `v∞ = max(0.5 km/s, 0.25·v_circ(at its orbit))` is at least 4° (in the Solar
+    System this keeps the eight planets and rejects asteroids/TNOs; moon systems
+    use their own velocity scale). Bodies between the start and target orbits are
+    preferred; if there are fewer than four, the nearest outside bodies are added,
+    up to `MaxCandidateBodies = 6`. The start body is allowed as a later flyby
+    (a resonant return to the home planet).
+  * `ScreenSequences` — one shared coarse beam search (30 departure × 24 stop time
+    nodes) over all sequences of 1…`MaxVias` distinct candidate bodies. Lambert
+    tables are cached per body pair and reused by every prefix; states keep two
+    best (feasible-first, then ΔV) per `(body, time, departure bucket)`. This gives
+    up to `AutoFinalistCount = 5` finalist sequences: the overall best, the best
+    of each flyby count (different chain lengths) and the next best overall.
+  * Finalists are run through the normal exact `RouteSearch.Search` via
+    `MultiFlybyPlanner.FindRoutes` (with the usual whole-span date chunking), then
+    merged and deduplicated feasible-first by total ΔV (`TopK`, default 12).
+  * `SuggestAutoFlightDaysAuto` uses the same candidate pool for the automatic
+    flight-time horizon; `RouteRequest.AutoVias = true` is dispatched before the
+    outer date chunking, while every finalist uses the normal per-sequence
+    chunking. `Progress(done, total, _)` reports the finalist stage.
+* **Controller / route model** — `PlannerController` accepts `PlannerMode.Auto`
+  without a Via list and sends `AutoVias = true, Via = []`;
+  `NavRouteBuilder.Build` derives the actual flyby list of an auto-selected draft
+  from its `FlybyBurn` impulses (manual mode keeps using `Settings.Vias`).
+* **UI** — `PlannerView` adds the third segmented key «Авто» with a tooltip; the
+  route card shows «Пролёты: подбираются автоматически по минимальному ΔV»
+  and the «Куда» dropdown, hides the «Лучший порядок обхода» toggle (auto always
+  picks the order), keeps the optional time limit. Results, summary and the route
+  window show the selected bodies and every flyby exactly as in manual mode.
+* **Verification** — `Tools/RouteCheck` now runs 187 checks, 0 failures, including:
+  auto candidate selection excludes the target and wrong-parent bodies, an auto
+  route is found with no user vias, its ΔV is no worse than the best
+  hand-enumerated sequence, `MaxVias` is respected, progress/cancellation work,
+  the patched auto draft carries one flyby impulse per selected flyby, and
+  `NavRouteBuilder` builds the auto route from those impulses.
+  Gravity Stand links the same game sources and its Planner tab has the auto
+  mode + smoke key (`mode=auto`):
+  `GravityStand.exe --smoke out.png --smoke-plan "mode=auto;from=Earth;to=Saturn;time=1970-01-01T00:00:00Z;build=0"`.
+  Measured on the bundled 1970–1990 ephemeris: Earth→Saturn returns 6 routes in
+  ~3 s end-to-end, best Earth→Jupiter→Saturn (departure 06.11.1979, arrival
+  26.06.1984, 1694.8 d, ΔV 7919.0 m/s); Earth→Neptune returns 12 routes in ~4 s,
+  best Earth→Jupiter→Earth→Neptune (4558.7 d, ΔV 10268.5 m/s).
+  Limits: auto uses distinct candidate bodies as intermediate stops (a body cannot
+  be repeated, though the manual mode still allows repeats); 1-rev Lambert and the
+  same-parent rule of v1 apply.
+
 ## Multi-flyby routes and the time limit (2026-12-17)
 
 `PlannerMode.Flyby` is now a **multi-flyby route** search instead of one «Через» body:

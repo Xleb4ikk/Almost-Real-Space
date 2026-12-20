@@ -141,6 +141,9 @@
 
 .planner-modes > .planner-seg {
     min-height: 22px;
+    padding-left: 1px;
+    padding-right: 1px;
+    font-size: 9px;
 }
 
 .planner-from {

@@ -220,12 +220,27 @@ namespace Galilego.Tablet
                 return NavRouteModel.Empty("Старт и цель обращаются вокруг разных тел: общая схема не строится.");
             }
 
-            bool flyby = settings.Mode == PlannerMode.Flyby;
+            bool routeMode = settings.Mode != PlannerMode.Transfer;
             var vias = new List<int>();
-            if (flyby)
+            if (routeMode)
             {
-                if (settings.Vias != null) { for (int i = 0; i < settings.Vias.Count; i++) { if (settings.Vias[i] >= 0) { vias.Add(settings.Vias[i]); } } }
-                if (vias.Count == 0 && settings.Via >= 0) { vias.Add(settings.Via); }
+                // Ручной маршрут берёт список пролётов из настроек; в авто-режиме список пуст —
+                // выбранную последовательность даёт сам черновик (импульсы в перицентрах пролётов).
+                if (settings.Mode == PlannerMode.Flyby)
+                {
+                    if (settings.Vias != null) { for (int i = 0; i < settings.Vias.Count; i++) { if (settings.Vias[i] >= 0) { vias.Add(settings.Vias[i]); } } }
+                    if (vias.Count == 0 && settings.Via >= 0) { vias.Add(settings.Via); }
+                }
+
+                if (vias.Count == 0 && draft.Impulses != null)
+                {
+                    for (int i = 0; i < draft.Impulses.Count; i++)
+                    {
+                        PlannedImpulse imp = draft.Impulses[i];
+                        if (imp.Role == ImpulseRole.FlybyBurn && imp.FrameBody >= 0) { vias.Add(imp.FrameBody); }
+                    }
+                }
+
                 if (vias.Count == 0) { return NavRouteModel.Empty("В планировщике не выбрано тело гравитационного манёвра."); }
                 for (int i = 0; i < vias.Count; i++)
                 {

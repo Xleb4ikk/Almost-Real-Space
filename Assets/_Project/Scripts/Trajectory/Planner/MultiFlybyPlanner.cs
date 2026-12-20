@@ -11,9 +11,12 @@ namespace Galilego.Planning
     public sealed class RouteRequest
     {
         public int From, To;
-        /// <summary>Промежуточные тела: набор (если OptimizeOrder) или порядок обхода (если !OptimizeOrder).</summary>
+        /// <summary>Промежуточные тела: набор (если OptimizeOrder) или порядок обхода (если !OptimizeOrder).
+        /// В авто-режиме (AutoVias = true) игрок список не задаёт — движок подбирает тела и порядок сам.</summary>
         public int[] Via = new int[0];
         public bool OptimizeOrder = true;
+        /// <summary>Авто-подбор пролётных тел: Via игнорируется, кандидаты и последовательности ищет AutoRouteSearch.</summary>
+        public bool AutoVias;
         public CaptureKind Capture = CaptureKind.Circular;
         public double ArrivalAltitudeM = 400e3, CaptureEccentricity;
         public double SearchSpanS;
@@ -192,12 +195,26 @@ namespace Galilego.Planning
             return double.IsFinite(days) && days > 0d ? days : 0d;
         }
 
+        /// <summary>
+        /// Авто-горизонт для режима без списка пролётных тел: оценивает геометрию по старту, цели
+        /// и автоматически отобранным телам-кандидатам (между их орбитами и рядом с ними).
+        /// </summary>
+        public static double SuggestAutoFlightDaysAuto(IPlannerWorld w, int from, int to, double now)
+        {
+            int[] candidates = AutoRouteSearch.SelectCandidateBodies(w, from, to, now);
+            return SuggestAutoFlightDays(w, from, to, candidates, now);
+        }
+
         /// <summary>Поиск лучших маршрутов по набору промежуточных тел (с перебором порядков, если OptimizeOrder).</summary>
         public static List<RouteSolution> FindRoutes(IPlannerWorld w, RouteRequest rq, double now, double shipRadius, out string why,
             CancellationToken ct = default)
         {
             why = "";
             if (w == null || rq == null) return new List<RouteSolution>();
+            if (rq.AutoVias)
+            {
+                return AutoRouteSearch.FindRoutes(w, rq, now, shipRadius, out why, ct);
+            }
             // Широкое окно отлёта (стенд просит искать лучшую дату по всему интервалу эфемерид):
             // штатный DefaultWindows берёт 1.5 синодического периода от now, поэтому режем диапазон
             // на перекрывающиеся окна ~4 периода и считаем их по очереди (внутри окна таблицы
@@ -304,7 +321,7 @@ namespace Galilego.Planning
             return new RouteRequest
             {
                 From = rq.From, To = rq.To, Via = rq.Via != null ? (int[])rq.Via.Clone() : new int[0],
-                OptimizeOrder = rq.OptimizeOrder, Capture = rq.Capture, ArrivalAltitudeM = rq.ArrivalAltitudeM,
+                AutoVias = rq.AutoVias, OptimizeOrder = rq.OptimizeOrder, Capture = rq.Capture, ArrivalAltitudeM = rq.ArrivalAltitudeM,
                 CaptureEccentricity = rq.CaptureEccentricity, SearchSpanS = rq.SearchSpanS, SearchStartS = rq.SearchStartS,
                 SerialLegTables = rq.SerialLegTables, FastScan = rq.FastScan,
                 MaxFlightDays = rq.MaxFlightDays, MaxArrivalTimeS = rq.MaxArrivalTimeS, LeadTimeS = rq.LeadTimeS,

@@ -8,7 +8,7 @@ using Galilego.Planning;
 // Minimal stand-in for the controller-side diagnostics settings NavRouteBuilder only reads.
 namespace Galilego.Tablet
 {
-    public enum PlannerMode { Transfer = 0, Flyby = 1 }
+    public enum PlannerMode { Transfer = 0, Flyby = 1, Auto = 2 }
 
     public sealed class PlannerSettings
     {
@@ -495,6 +495,134 @@ internal static class Program
 
             Check(canceled, "cancelled route search throws OperationCanceledException");
             cts.Dispose();
+        }
+
+        // --- Auto mode: no user-specified flyby bodies; engine selects candidates and sequence itself.
+        {
+            int[] autoCandidates = AutoRouteSearch.SelectCandidateBodies(world, 1, 3, now);
+            Console.WriteLine("auto candidates: " + string.Join(",", autoCandidates));
+            Check(autoCandidates.Length >= 2, "auto selects candidate bodies itself");
+            bool hasTarget = false, hasWrongParent = false;
+            foreach (int b in autoCandidates)
+            {
+                if (b == 3) { hasTarget = true; }
+                if (b < 0 || b >= world.BodyCount || world.ParentOf(b) != 0) { hasWrongParent = true; }
+            }
+
+            Check(!hasTarget && !hasWrongParent, "auto candidates exclude target and stay on the common parent");
+
+            double autoDays = MultiFlybyPlanner.SuggestAutoFlightDaysAuto(world, 1, 3, now);
+            Check(autoDays > 300d && double.IsFinite(autoDays), "auto flight horizon sensible: " + F(autoDays) + " d");
+            var rqAuto = new RouteRequest
+            {
+                From = 1, To = 3, Via = new int[0], AutoVias = true,
+                Capture = CaptureKind.Circular, ArrivalAltitudeM = 300e3, LeadTimeS = 10d * 86400d,
+                MaxFlightDays = autoDays, TopK = 8,
+            };
+            int progressCalls = 0;
+            rqAuto.Progress = (done, total, startS) => { if (done > 0 && total > 0) { progressCalls++; } };
+            var swAuto = System.Diagnostics.Stopwatch.StartNew();
+            List<RouteSolution> autoRoutes = MultiFlybyPlanner.FindRoutes(world, rqAuto, now, shipR, out string whyAuto);
+            swAuto.Stop();
+            Console.WriteLine("auto: routes=" + autoRoutes.Count + " ms=" + swAuto.ElapsedMilliseconds + (autoRoutes.Count > 0
+                ? " best=" + F(autoRoutes[0].Total) + " seq=" + string.Join("->", autoRoutes[0].Bodies)
+                    + " vias=" + (autoRoutes[0].Bodies.Length - 2) + " flightD=" + F(autoRoutes[0].FlightS / 86400d)
+                : " why=" + whyAuto));
+            Check(autoRoutes.Count > 0, "auto mode finds routes without user-specified vias: " + whyAuto);
+            if (autoRoutes.Count > 0)
+            {
+                RouteSolution bestAuto = autoRoutes[0];
+                Check(bestAuto.Valid && bestAuto.Bodies.Length >= 3, "auto route has at least one intermediate flyby");
+                Check(bestAuto.Bodies[0] == 1 && bestAuto.Bodies[bestAuto.Bodies.Length - 1] == 3, "auto route endpoints");
+                Check(bestAuto.Flybys.Length == bestAuto.Bodies.Length - 2, "auto route flyby count");
+                for (int i = 1; i < bestAuto.Bodies.Length - 1; i++)
+                {
+                    Check(bestAuto.Bodies[i] != 3 && world.ParentOf(bestAuto.Bodies[i]) == 0, "auto intermediate body valid");
+                }
+
+                for (int i = 1; i < autoRoutes.Count; i++)
+                {
+                    Check(!(autoRoutes[i].Feasible && !autoRoutes[i - 1].Feasible), "auto routes sorted feasible-first");
+                    if (autoRoutes[i].Feasible && autoRoutes[i - 1].Feasible)
+                    {
+                        Check(autoRoutes[i].Total >= autoRoutes[i - 1].Total - 1e-9d, "auto feasible routes sorted by total dv");
+                    }
+                }
+
+                Check(progressCalls > 0, "auto search reports progress");
+                Check(bestAuto.FlightS <= autoDays * 86400d + 1e-3d, "auto best within horizon");
+                double recomputed = bestAuto.DepDv + bestAuto.FlybyDv + bestAuto.DeficitDv + bestAuto.ArrDv;
+                Near(bestAuto.Total, recomputed, 1e-12, "auto route total equals its parts");
+
+                // The automatic route must be no worse than the best hand-enumerated feasible route from
+                // the same pool of candidate bodies (compared at the same horizon).
+                double bestManual = double.PositiveInfinity;
+                int[][] manualSeqs = autoCandidates.Length >= 3
+                    ? new[]
+                    {
+                        new[] { 2 }, new[] { 4 }, new[] { 2, 4 }, new[] { 4, 2 },
+                        new[] { 1, 2 }, new[] { 1, 4 }, new[] { 2, 1 }, new[] { 4, 1 },
+                        new[] { 2, 4, 1 }, new[] { 4, 2, 1 }, new[] { autoCandidates[0], autoCandidates[1], autoCandidates[2] },
+                    }
+                    : new[] { new[] { 2 }, new[] { 4 }, new[] { 2, 4 }, new[] { 4, 2 } };
+                foreach (int[] seq in manualSeqs)
+                {
+                    var rqManual = new RouteRequest
+                    {
+                        From = 1, To = 3, Via = seq, OptimizeOrder = false,
+                        Capture = CaptureKind.Circular, ArrivalAltitudeM = 300e3, LeadTimeS = 10d * 86400d,
+                        MaxFlightDays = autoDays, TopK = 4,
+                    };
+                    List<RouteSolution> mr = MultiFlybyPlanner.FindRoutes(world, rqManual, now, shipR, out _);
+                    foreach (RouteSolution ms in mr)
+                    {
+                        if (ms.Feasible && ms.Total < bestManual) { bestManual = ms.Total; }
+                    }
+                }
+
+                Console.WriteLine("auto manual-reference best feasible=" + F(bestManual));
+                if (double.IsFinite(bestManual))
+                {
+                    Check(bestAuto.Total <= bestManual * 1.001d + 1d,
+                        "auto best dv is no worse than best hand-enumerated sequence: auto=" + F(bestAuto.Total) + " manual=" + F(bestManual));
+                }
+
+                // Explicit cleanup: auto draft for the chosen route builds and its impulses carry FlybyBurn bodies
+                // (NavRouteBuilder derives the auto-selected via list from them).
+                PlanDraft autoDraft = MultiFlybyPlanner.MakeDraft(world, rqAuto, bestAuto.Spec, bestAuto, null);
+                Check(autoDraft.Valid, "auto patched draft valid: " + autoDraft.Note);
+                if (autoDraft.Valid)
+                {
+                    int flybyBurns = 0;
+                    foreach (PlannedImpulse imp in autoDraft.Impulses) { if (imp.Role == ImpulseRole.FlybyBurn) { flybyBurns++; } }
+                    Check(flybyBurns == bestAuto.Flybys.Length, "auto draft has a flyby impulse per selected flyby");
+                    Near(autoDraft.PatchedDv, bestAuto.Total, 1e-6, "auto draft patched dv matches route total");
+                    var autoMapSettings = new Galilego.Tablet.PlannerSettings { Mode = Galilego.Tablet.PlannerMode.Auto, To = 3 };
+                    Galilego.Tablet.NavRouteModel autoMap = Galilego.Tablet.NavRouteBuilder.Build(world, null, autoDraft, autoMapSettings, 1, 1000d, 0d, 0d);
+                    Check(autoMap.Valid && autoMap.ViaBodies.Count == bestAuto.Flybys.Length,
+                        "auto map route derives selected flybys from draft (valid=" + autoMap.Valid + ", vias=" + autoMap.ViaBodies.Count + ")");
+                }
+            }
+
+            // MaxVias is respected (one intermediate stop only).
+            var rqAuto1 = new RouteRequest
+            {
+                From = 1, To = 3, Via = new int[0], AutoVias = true, MaxVias = 1,
+                Capture = CaptureKind.Circular, ArrivalAltitudeM = 300e3, LeadTimeS = 10d * 86400d,
+                MaxFlightDays = autoDays, TopK = 6,
+            };
+            List<RouteSolution> auto1 = MultiFlybyPlanner.FindRoutes(world, rqAuto1, now, shipR, out _);
+            Check(auto1.Count > 0, "auto mode MaxVias=1 finds routes");
+            foreach (RouteSolution s in auto1) { Check(s.Bodies.Length == 3 && s.Flybys.Length == 1, "auto MaxVias=1 caps sequence length"); }
+
+            // Cancellation contract is the same as for the manual route search.
+            bool autoCanceled = false;
+            var autoCts = new CancellationTokenSource();
+            autoCts.Cancel();
+            try { MultiFlybyPlanner.FindRoutes(world, rqAuto, now, shipR, out _, autoCts.Token); }
+            catch (OperationCanceledException) { autoCanceled = true; }
+            Check(autoCanceled, "cancelled auto search throws OperationCanceledException");
+            autoCts.Dispose();
         }
 
         // Error handling.

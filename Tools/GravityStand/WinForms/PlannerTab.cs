@@ -55,6 +55,8 @@ namespace GravityStand.Win
         private FlowLayoutPanel inputFlow;
         private ComboBox modeCombo, fromCombo, toCombo, viaCombo;
         private Panel viaPanel;
+        private FlowLayoutPanel viaEditRow;
+        private Label autoInfo;
         private ListBox viaList;
         private Button btnViaAdd, btnViaRemove, btnViaUp, btnViaDown;
         private CheckBox chkOrder, chkLimitTime, chkStay, chkUseCurrent;
@@ -138,8 +140,8 @@ namespace GravityStand.Win
             // Row: mode + start
             var r1 = Row(27);
             r1.Controls.Add(Lbl("Режим:"));
-            modeCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 135, Margin = new Padding(0, 2, 8, 0) };
-            modeCombo.Items.AddRange(new object[] { "Прямой перелёт", "Грав. манёвр (маршрут)" });
+            modeCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 190, Margin = new Padding(0, 2, 8, 0) };
+            modeCombo.Items.AddRange(new object[] { "Прямой перелёт", "Грав. манёвр (маршрут)", "Авто (подбор пролётов)" });
             modeCombo.SelectedIndex = 0;
             modeCombo.SelectedIndexChanged += (s, e) => { if (!suppressEvents) { UpdateModeUi(); OnInputChanged("Режим изменён: найдите окна или маршруты заново."); } };
             modeCombo.Tag = "mode";
@@ -185,7 +187,15 @@ namespace GravityStand.Win
             tip.SetToolTip(btnViaRemove, "Убрать выбранное пролётное тело");
             tip.SetToolTip(btnViaUp, "Переместить выше в порядке обхода");
             tip.SetToolTip(btnViaDown, "Переместить ниже в порядке обхода");
+            viaEditRow = rVia;
             viaPanel.Controls.Add(rVia);
+
+            autoInfo = new Label
+            {
+                Text = "Авто: укажите только старт и цель — промежуточные тела, порядок обхода и даты пролётов планировщик подберёт сам по минимальному ΔV.",
+                AutoSize = true, MaximumSize = new Size(RowWidth - 8, 0), Margin = new Padding(0, 2, 0, 2), Visible = false
+            };
+            viaPanel.Controls.Add(autoInfo);
 
             viaList = new ListBox
             {
@@ -577,29 +587,35 @@ namespace GravityStand.Win
 
         private void UpdateModeUi()
         {
-            bool flyby = modeCombo != null && modeCombo.SelectedIndex == 1;
-            if (viaPanel != null) viaPanel.Visible = flyby;
-            if (btnSearch != null) btnSearch.Text = flyby ? "Найти маршруты" : "Найти окна";
+            int mode = modeCombo != null ? modeCombo.SelectedIndex : 0;
+            bool routeMode = mode >= 1;          // ручной маршрут или авто-подбор пролётов
+            bool manual = mode == 1;
+            bool auto = mode == 2;
+            if (viaPanel != null) viaPanel.Visible = routeMode;
+            if (viaEditRow != null) viaEditRow.Visible = manual;
+            if (autoInfo != null) autoInfo.Visible = auto;
+            if (viaList != null) viaList.Visible = manual;
+            if (btnSearch != null) btnSearch.Text = routeMode ? "Найти маршруты" : "Найти окна";
             if (chkUseCurrent != null)
             {
-                chkUseCurrent.Text = flyby
+                chkUseCurrent.Text = routeMode
                     ? "Грав. манёвр: старт только с текущей орбиты аппарата"
                     : "Отлёт с текущей орбиты (снять — задать пери/апо)";
-                chkUseCurrent.Enabled = ready && !flyby;
+                chkUseCurrent.Enabled = ready && !routeMode;
             }
 
             bool useCur = chkUseCurrent != null && chkUseCurrent.Checked;
 
-            if (txtParkPeri != null) txtParkPeri.Enabled = ready && !flyby && !useCur;
-            if (txtParkApo != null) txtParkApo.Enabled = ready && !flyby && !useCur;
-            bool limit = flyby && chkLimitTime != null && chkLimitTime.Checked;
+            if (txtParkPeri != null) txtParkPeri.Enabled = ready && !routeMode && !useCur;
+            if (txtParkApo != null) txtParkApo.Enabled = ready && !routeMode && !useCur;
+            bool limit = routeMode && chkLimitTime != null && chkLimitTime.Checked;
             if (txtDays != null) txtDays.Enabled = ready && limit;
-            if (chkOrder != null) chkOrder.Enabled = ready && flyby;
-            if (chkLimitTime != null) chkLimitTime.Enabled = ready && flyby;
-            bool viaEnabled = ready && flyby;
+            if (chkOrder != null) { chkOrder.Visible = manual; chkOrder.Enabled = ready && manual; }
+            if (chkLimitTime != null) chkLimitTime.Enabled = ready && routeMode;
+            bool viaEnabled = ready && manual;
             if (viaList != null) viaList.Enabled = viaEnabled;
             if (viaCombo != null) viaCombo.Enabled = viaEnabled;
-            if (btnViaAdd != null) btnViaAdd.Enabled = viaEnabled;
+            if (btnViaAdd != null) btnViaAdd.Enabled = viaEnabled && viaItems.Count > 0 && viaList.Items.Count < 4;
             if (btnViaRemove != null) btnViaRemove.Enabled = viaEnabled;
             if (btnViaUp != null) btnViaUp.Enabled = viaEnabled;
             if (btnViaDown != null) btnViaDown.Enabled = viaEnabled;
@@ -717,7 +733,10 @@ namespace GravityStand.Win
 
         private bool TryReadUiInputs(out bool flyby, out double orbitAltKm, out double departureSeconds, out string error)
         {
-            flyby = modeCombo.SelectedIndex == 1;
+            // flyby = маршрутный режим (ручной список пролётов ИЛИ авто-подбор); auto уточняется ниже.
+            int modeIndex = modeCombo.SelectedIndex;
+            flyby = modeIndex >= 1;
+            bool auto = modeIndex == 2;
             orbitAltKm = 0d;
             departureSeconds = 0d;
             error = "";
@@ -782,20 +801,23 @@ namespace GravityStand.Win
                     if (v != null) vias.Add(v.Index);
                 }
 
-                if (vias.Count == 0)
+                if (!auto)
                 {
-                    error = "Добавьте промежуточное тело для гравитационного манёвра кнопкой «+».";
-                    return false;
-                }
+                    if (vias.Count == 0)
+                    {
+                        error = "Добавьте промежуточное тело для гравитационного манёвра кнопкой «+» (или включите режим «Авто (подбор пролётов)»).";
+                        return false;
+                    }
 
-                if (vias.Count > 4)
-                {
-                    error = "Слишком много промежуточных тел (до 4).";
-                    return false;
+                    if (vias.Count > 4)
+                    {
+                        error = "Слишком много промежуточных тел (до 4).";
+                        return false;
+                    }
                 }
 
                 ctl.Settings.Vias.Clear();
-                ctl.Settings.Vias.AddRange(vias);
+                if (!auto) { ctl.Settings.Vias.AddRange(vias); }
             }
             else
             {
@@ -872,7 +894,7 @@ namespace GravityStand.Win
 
             ctl.Settings.HorizonS = spanSeconds > 0d ? Math.Max(0d, spanSeconds - 1d) : 0d;
             ctl.Settings.SearchSpanS = flyby ? Math.Max(0d, spanSeconds - departureSeconds) : 0d;
-            ctl.Settings.Mode = flyby ? PlannerMode.Flyby : PlannerMode.Transfer;
+            ctl.Settings.Mode = auto ? PlannerMode.Auto : (flyby ? PlannerMode.Flyby : PlannerMode.Transfer);
             ctl.Settings.To = to.Index;
             ctl.Settings.OptimizeOrder = chkOrder.Checked;
             ctl.Settings.UseCurrentOrbit = flyby ? true : chkUseCurrent.Checked;
@@ -974,11 +996,15 @@ namespace GravityStand.Win
             map.SetPlannerRoute(null);
             host.NotifyPlannerOverlayChanged(false);
 
+            bool autoMode = ctl.Settings.Mode == PlannerMode.Auto;
             host.PlannerLog("Планировщик: старт " + from.Name + " (круговая орбита " + orbitAltKm.ToString("0.###", CultureInfo.InvariantCulture)
                 + " км), база поиска " + clock.FormatUtc(departureSeconds) + " UTC; "
-                + (flyby ? "поиск маршрутов с грав. манёврами (даты отлёта ищет планировщик"
-                    + (string.IsNullOrEmpty(routeLimitNote) ? ", авто-горизонт по геометрии маршрута" : ", " + routeLimitNote) + ")…"
-                    : "поиск окон перелёта (даты отлёта ищет планировщик)…"));
+                + (autoMode
+                    ? "авто-подбор маршрутов с грав. манёврами (промежуточные тела, порядок и даты ищет планировщик"
+                        + (string.IsNullOrEmpty(routeLimitNote) ? ", авто-горизонт по геометрии маршрута" : ", " + routeLimitNote) + ")…"
+                    : flyby ? "поиск маршрутов с грав. манёврами (даты отлёта ищет планировщик"
+                        + (string.IsNullOrEmpty(routeLimitNote) ? ", авто-горизонт по геометрии маршрута" : ", " + routeLimitNote) + ")…"
+                        : "поиск окон перелёта (даты отлёта ищет планировщик)…"));
             bool started = ctl.Search();
             if (!started && !ctl.Searching)
             {
@@ -1137,7 +1163,7 @@ namespace GravityStand.Win
 
             if (ctl.Searching && ctl.SearchProgressTotal > 0)
             {
-                SetStatus(st + " · окно дат " + ctl.SearchProgressDone.ToString(CultureInfo.InvariantCulture)
+                SetStatus(st + " · этап " + ctl.SearchProgressDone.ToString(CultureInfo.InvariantCulture)
                     + "/" + ctl.SearchProgressTotal.ToString(CultureInfo.InvariantCulture));
             }
 
@@ -1330,10 +1356,13 @@ namespace GravityStand.Win
             BodyItem from = fromCombo.SelectedItem as BodyItem;
             BodyItem to = toCombo.SelectedItem as BodyItem;
             bool flyby = ctl.Settings.Mode == PlannerMode.Flyby;
+            bool auto = ctl.Settings.Mode == PlannerMode.Auto;
+            bool routeMode = flyby || auto;
             sb.AppendLine("База поиска дат (лучшие даты отлёта/прилёта планировщик ищет сам): " + clock.FormatUtc(plannerNowSeconds) + " UTC · T+ "
                 + GravityStandClock.FormatElapsed(plannerNowSeconds));
             sb.AppendLine("Интервал эфемерид: " + clock.FormatUtc(0d) + " — " + clock.FormatUtc(spanSeconds) + " UTC");
-            sb.AppendLine("Режим: " + (flyby ? "гравитационный манёвр (маршрут)" : "прямой перелёт"));
+            sb.AppendLine("Режим: " + (auto ? "гравитационный манёвр (авто: промежуточные тела подбирает планировщик)"
+                : flyby ? "гравитационный манёвр (маршрут)" : "прямой перелёт"));
             if (from != null)
             {
                 OrbitingBody fb = system.AllBodies[from.Index];
@@ -1350,10 +1379,14 @@ namespace GravityStand.Win
                     + " км · " + (chkStay.Checked ? "остаться у тела (минимальный захват, эллипс до SOI)" : "пролёт без захвата"));
             }
 
-            if (flyby)
+            if (routeMode)
             {
                 var viaNames = new List<string>();
-                for (int i = 0; i < viaList.Items.Count; i++) viaNames.Add(viaList.Items[i].ToString());
+                if (!auto)
+                {
+                    for (int i = 0; i < viaList.Items.Count; i++) viaNames.Add(viaList.Items[i].ToString());
+                }
+
                 string limitText;
                 if (!string.IsNullOrEmpty(routeLimitNote))
                 {
@@ -1372,9 +1405,17 @@ namespace GravityStand.Win
                 {
                     limitText = "без лимита времени";
                 }
-                sb.AppendLine("Пролётные тела: " + (viaNames.Count > 0 ? string.Join(" → ", viaNames) : "(не заданы)")
-                    + " · " + (chkOrder.Checked ? "лучший порядок обхода" : "порядок как в списке")
-                    + " · " + limitText);
+
+                if (auto)
+                {
+                    sb.AppendLine("Пролётные тела: подбираются автоматически по минимальному ΔV (порядок обхода — тоже) · " + limitText);
+                }
+                else
+                {
+                    sb.AppendLine("Пролётные тела: " + (viaNames.Count > 0 ? string.Join(" → ", viaNames) : "(не заданы)")
+                        + " · " + (chkOrder.Checked ? "лучший порядок обхода" : "порядок как в списке")
+                        + " · " + limitText);
+                }
             }
             else
             {
@@ -1786,7 +1827,9 @@ namespace GravityStand.Win
                 if (kv.TryGetValue("mode", out string mode))
                 {
                     string m = mode.ToLowerInvariant();
-                    modeCombo.SelectedIndex = (m.StartsWith("fly") || m.StartsWith("grav") || m.StartsWith("via") || m == "1") ? 1 : 0;
+                    if (m.StartsWith("auto") || m.StartsWith("авто") || m == "2") modeCombo.SelectedIndex = 2;
+                    else if (m.StartsWith("fly") || m.StartsWith("grav") || m.StartsWith("via") || m == "1") modeCombo.SelectedIndex = 1;
+                    else modeCombo.SelectedIndex = 0;
                 }
 
                 if (kv.TryGetValue("from", out string fromName))

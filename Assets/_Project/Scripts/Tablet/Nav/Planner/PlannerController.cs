@@ -8,7 +8,7 @@ using Galilego.Planning;
 
 namespace Galilego.Tablet
 {
-    public enum PlannerMode { Transfer = 0, Flyby = 1 }
+    public enum PlannerMode { Transfer = 0, Flyby = 1, Auto = 2 }
 
     public sealed class PlannerSettings
     {
@@ -210,13 +210,16 @@ namespace Galilego.Tablet
             }
             else
             {
-                if (Settings.Vias.Count == 0) { Status = "Добавьте промежуточное тело кнопкой «+»."; return false; }
-                if (Settings.Vias.Count > 4) { Status = "Слишком много промежуточных тел (до 4)."; return false; }
+                bool auto = Settings.Mode == PlannerMode.Auto;
+                if (!auto && Settings.Vias.Count == 0) { Status = "Добавьте промежуточное тело кнопкой «+»."; return false; }
+                if (!auto && Settings.Vias.Count > 4) { Status = "Слишком много промежуточных тел (до 4)."; return false; }
                 if (Settings.LimitFlightTime && !(Settings.MaxFlightDays > 0d)) { Status = "Задайте максимальное время полёта в сутках."; return false; }
                 AutoFlightLimitApplied = !Settings.LimitFlightTime && !(Settings.AutoMaxFlightDays > 0d);
                 double routeMaxDays = Settings.LimitFlightTime ? Settings.MaxFlightDays
                     : (Settings.AutoMaxFlightDays > 0d ? Settings.AutoMaxFlightDays
-                        : MultiFlybyPlanner.SuggestAutoFlightDays(World, FromBody, Settings.To, Settings.Vias.ToArray(), now));
+                        : (auto
+                            ? MultiFlybyPlanner.SuggestAutoFlightDaysAuto(World, FromBody, Settings.To, now)
+                            : MultiFlybyPlanner.SuggestAutoFlightDays(World, FromBody, Settings.To, Settings.Vias.ToArray(), now)));
                 if (routeMaxDays > 0d && Settings.HorizonS > 0d)
                 {
                     double remainingDays = (Settings.HorizonS - now) / 86400d;
@@ -228,7 +231,8 @@ namespace Galilego.Tablet
                 EffectiveMaxFlightDays = routeMaxDays;
                 rRq = new RouteRequest
                 {
-                    From = FromBody, To = Settings.To, Via = Settings.Vias.ToArray(), OptimizeOrder = Settings.OptimizeOrder,
+                    From = FromBody, To = Settings.To, Via = auto ? new int[0] : Settings.Vias.ToArray(),
+                    AutoVias = auto, OptimizeOrder = auto ? true : Settings.OptimizeOrder,
                     Capture = capture, ArrivalAltitudeM = arrKm * 1e3, CaptureEccentricity = captureE,
                     MaxFlightDays = routeMaxDays,
                     MaxArrivalTimeS = Settings.HorizonS > 0d ? Settings.HorizonS : 0d,
@@ -260,7 +264,7 @@ namespace Galilego.Tablet
                 CancellationToken exit = ExitToken;
                 searchCts = CancellationTokenSource.CreateLinkedTokenSource(exit);
                 CancellationToken token = searchCts.Token;
-                Status = "Поиск маршрутов…";
+                Status = auto ? "Авто-подбор маршрутов…" : "Поиск маршрутов…";
                 searchTask = Task.Run(() =>
                 {
                     List<RouteSolution> found = MultiFlybyPlanner.FindRoutes(world, request, nowSnapshot, shipRadiusSnapshot, out string routeWhy, token);
