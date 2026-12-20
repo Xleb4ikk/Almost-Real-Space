@@ -67,6 +67,8 @@ namespace Galilego.Stand
         public int degree;
         public double phasePerStep;
         public double maxStepSeconds;
+        public bool compress;
+        public double quantBudgetMeters;
         public bool solar1Pn;
         public bool useUniformSteps;
         public bool useBodyOblateness;
@@ -216,6 +218,8 @@ namespace Galilego.Stand
                 degree = settings.degree,
                 phasePerStep = settings.phasePerStep,
                 maxStepSeconds = settings.maxStepSeconds,
+                compress = false,
+                quantBudgetMeters = settings.quantBudgetMeters,
                 solar1Pn = settings.solar1Pn,
                 useUniformSteps = settings.useUniformSteps,
                 useBodyOblateness = settings.useBodyOblateness,
@@ -225,20 +229,35 @@ namespace Galilego.Stand
                 directory = outputDirectory
             };
 
+            WriteMeta(outputDirectory, info);
+            if (progress != null) progress(1d, "Готово");
+            return info;
+        }
+
+        /// <summary>
+        /// Writes the product's meta.json (the same fields TryReadMeta reads). Used by the
+        /// bake and by the Gravity Stand's BE2 → BG3 compression window, which copies the
+        /// metadata and sets compress/quantBudgetMeters to the compressed product.
+        /// </summary>
+        public static void WriteMeta(string directory, GravityStandBakeInfo info)
+        {
+            if (info == null) throw new ArgumentNullException(nameof(info));
             string meta = "{\n"
-                + " \"startUtc\": \"" + info.startUtc + "\",\n"
-                + " \"endUtc\": \"" + info.endUtc + "\",\n"
+                + " \"startUtc\": \"" + (info.startUtc ?? string.Empty) + "\",\n"
+                + " \"endUtc\": \"" + (info.endUtc ?? string.Empty) + "\",\n"
                 + " \"spanYears\": " + info.spanYears.ToString("R", CultureInfo.InvariantCulture) + ",\n"
                 + " \"spanSeconds\": " + info.spanSeconds.ToString("R", CultureInfo.InvariantCulture) + ",\n"
                 + " \"bodyCount\": " + info.bodyCount + ",\n"
                 + " \"segmentCount\": " + info.segmentCount + ",\n"
                 + " \"bytes\": " + info.bytes + ",\n"
                 + " \"bakeSeconds\": " + info.bakeSeconds.ToString("R", CultureInfo.InvariantCulture) + ",\n"
-                + " \"createdAtUtc\": \"" + info.createdAtUtc + "\",\n"
-                + " \"settingsDescription\": \"" + info.settingsDescription.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\",\n"
+                + " \"createdAtUtc\": \"" + (info.createdAtUtc ?? string.Empty) + "\",\n"
+                + " \"settingsDescription\": \"" + (info.settingsDescription ?? string.Empty).Replace("\\", "\\\\").Replace("\"", "\\\"") + "\",\n"
                 + " \"degree\": " + info.degree + ",\n"
                 + " \"phasePerStep\": " + info.phasePerStep.ToString("R", CultureInfo.InvariantCulture) + ",\n"
                 + " \"maxStepSeconds\": " + info.maxStepSeconds.ToString("R", CultureInfo.InvariantCulture) + ",\n"
+                + " \"compress\": " + (info.compress ? "true" : "false") + ",\n"
+                + " \"quantBudgetMeters\": " + info.quantBudgetMeters.ToString("R", CultureInfo.InvariantCulture) + ",\n"
                 + " \"solar1Pn\": " + (info.solar1Pn ? "true" : "false") + ",\n"
                 + " \"useUniformSteps\": " + (info.useUniformSteps ? "true" : "false") + ",\n"
                 + " \"useBodyOblateness\": " + (info.useBodyOblateness ? "true" : "false") + ",\n"
@@ -246,9 +265,7 @@ namespace Galilego.Stand
                 + " \"perturberCount\": " + info.perturberCount + ",\n"
                 + " \"perturberTotalGmM3S2\": " + info.perturberTotalGmM3S2.ToString("R", CultureInfo.InvariantCulture) + "\n"
                 + "}\n";
-            File.WriteAllText(Path.Combine(outputDirectory, "meta.json"), meta, new UTF8Encoding(false));
-            if (progress != null) progress(1d, "Готово");
-            return info;
+            File.WriteAllText(Path.Combine(directory, "meta.json"), meta, new UTF8Encoding(false));
         }
 
         public sealed class LoadedEphemeris
@@ -381,6 +398,8 @@ namespace Galilego.Stand
                 info.degree = (int)ReadJsonDouble(text, "degree");
                 info.phasePerStep = ReadJsonDouble(text, "phasePerStep");
                 info.maxStepSeconds = ReadJsonDouble(text, "maxStepSeconds");
+                info.compress = text.Contains("\"compress\": true");
+                info.quantBudgetMeters = ReadJsonDouble(text, "quantBudgetMeters");
                 info.solar1Pn = text.Contains("\"solar1Pn\": true");
                 info.useUniformSteps = text.Contains("\"useUniformSteps\": true");
                 info.useBodyOblateness = text.Contains("\"useBodyOblateness\": true");

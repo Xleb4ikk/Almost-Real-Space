@@ -190,13 +190,16 @@ namespace Galilego.Universe
         /// <summary>
         /// Quantization K from the error budget: quantum step 2^(E−bits) = 2^−K &lt;= budget/13
         /// guarantees a position error &lt;= budget/2 (worst case Σ|T_j(x)| &lt;= 13).
+        /// K is the quantization resolution in bits: negative K is coarser than 1 m
+        /// (step 2^|K| m — the Gravity Stand compression presets use budgets up to 1000 m,
+        /// K = −6). The lower clamp only keeps the per-axis exponent inside a byte.
         /// </summary>
         internal static int KFromBudget(double budget)
         {
             double k = Math.Ceiling(Math.Log(13d / budget, 2d));
-            if (k < 1d)
+            if (k < -12d)
             {
-                k = 1d;
+                k = -12d;
             }
 
             return (int)k;
@@ -231,15 +234,27 @@ namespace Galilego.Universe
                     e = 0;
                 }
 
-                if (e > 63 || e + k > 45)
+                // bits = e + k is the bit width of the quantized integer q. For a coarse
+                // budget (k < 0) an axis with a tiny amplitude (e < |k|) is clamped to
+                // bits = 0: its quantum step is 2^e < 2^|k| <= budget/13, still inside budget.
+                // The 58-bit cap (was 45) lets BG3 hold 40–500 AU TNOs (E up to ~47, budget
+                // 0.5 m → 52 bits); zigzag is ≤ 59 bits → ≤ 9-byte varint, fits the 10-byte
+                // per-coefficient buffer and the 64-bit provider.
+                int bits = e + k;
+                if (bits < 0)
+                {
+                    bits = 0;
+                }
+
+                if (e > 63 || bits > 58)
                 {
                     throw new InvalidOperationException(
-                        "Амплитуда рельсы " + max.ToString("E2") + " (E=" + e + ") вне диапазона BG2 при бюджете " +
+                        "Амплитуда рельсы " + max.ToString("E2") + " (E=" + e + ", bits=" + bits + ") вне диапазона BG3 при бюджете " +
                         budget.ToString("F1") + " м — уменьшите масштаб системы или увеличьте бюджет квантования.");
                 }
 
                 dest[p++] = (byte)e;
-                dest[p++] = (byte)(e + k);
+                dest[p++] = (byte)bits;
             }
 
             for (int ax = 0; ax < 3; ax++)
@@ -836,6 +851,120 @@ namespace Galilego.Universe
                 }
 
                 fs.Write(tail, 0, tail.Length);
+            }
+        }
+
+        /// <summary>
+        /// Transcodes an uncompressed BE2 file into a compressed BG3 container without
+        /// re-running any physics: every float64 Chebyshev segment is re-encoded with
+        /// EncodeSegmentV2 at quantBudgetMeters and gzip, the 48-byte Keplerian continuation
+        /// tail is copied as-is. Produces the same BG3 payload BakeToFiles(..., compress: true)
+        /// writes for the same coefficients. Returns the number of bytes written.
+        /// </summary>
+        public static long CompressPlainFile(string sourcePath, string destinationPath, double quantBudgetMeters)
+        {
+            if (string.IsNullOrEmpty(sourcePath))
+            {
+                throw new ArgumentNullException(nameof(sourcePath));
+            }
+
+            if (string.IsNullOrEmpty(destinationPath))
+            {
+                throw new ArgumentNullException(nameof(destinationPath));
+            }
+
+            if (!(quantBudgetMeters > 0d) || double.IsNaN(quantBudgetMeters) || double.IsInfinity(quantBudgetMeters))
+            {
+                throw new ArgumentOutOfRangeException(nameof(quantBudgetMeters), quantBudgetMeters, "Бюджет квантования обязан быть положительным числом.");
+            }
+
+            string fullSource = Path.GetFullPath(sourcePath);
+            string fullDestination = Path.GetFullPath(destinationPath);
+            if (string.Equals(fullSource, fullDestination, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new IOException("Источник и приёмник совпадают: " + fullSource);
+            }
+
+            string destinationDir = Path.GetDirectoryName(fullDestination);
+            if (!string.IsNullOrEmpty(destinationDir))
+            {
+                Directory.CreateDirectory(destinationDir);
+            }
+
+            byte[] head = new byte[27];
+            byte[] tail = new byte[ContinuationBytes];
+            int degree;
+            int segCount;
+            int stride;
+            using (var src = new FileStream(fullSource, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                if (src.Length < 27L + ContinuationBytes || !ReadFully(src, head))
+                {
+                    throw new InvalidDataException("Файл эфемериды слишком короткий: " + fullSource);
+                }
+
+                if (head[0] != MagicPlain2[0] || head[1] != MagicPlain2[1] || head[2] != MagicPlain2[2])
+                {
+                    throw new InvalidDataException("Источник не в формате BE2 (уже сжат или чужой файл): " + fullSource);
+                }
+
+                degree = ReadInt32(head, 3);
+                segCount = ReadInt32(head, 7);
+                if (degree < 1 || degree > 32 || segCount <= 0)
+                {
+                    throw new InvalidDataException("Некорректный заголовок BE2: " + fullSource);
+                }
+
+                stride = AxisStride(degree);
+                long expected = 27L + ((long)segCount * stride * 8L) + ContinuationBytes;
+                if (src.Length != expected)
+                {
+                    throw new InvalidDataException(
+                        "Размер BE2 не совпадает с заголовком: " + src.Length + " байт вместо " + expected + " (" + fullSource + ")");
+                }
+
+                src.Seek(-ContinuationBytes, SeekOrigin.End);
+                if (!ReadFully(src, tail))
+                {
+                    throw new InvalidDataException("Не удалось прочитать хвост BE2: " + fullSource);
+                }
+
+                src.Seek(27L, SeekOrigin.Begin);
+                byte[] inBuf = new byte[stride * 8];
+                double[] coeffs = new double[stride];
+                byte[] outBuf = new byte[6 + (stride * 10)];
+
+                using (var dst = new FileStream(fullDestination, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    dst.WriteByte(MagicGz3[0]);
+                    dst.WriteByte(MagicGz3[1]);
+                    dst.WriteByte(MagicGz3[2]);
+                    using (var gz = new System.IO.Compression.GZipStream(dst, System.IO.Compression.CompressionLevel.Optimal, true))
+                    {
+                        // BG3 convention (FileSink): the inner payload header is "BE1".
+                        byte[] innerHead = (byte[])head.Clone();
+                        innerHead[2] = MagicPlain[2];
+                        gz.Write(innerHead, 0, innerHead.Length);
+                        for (int s = 0; s < segCount; s++)
+                        {
+                            if (!ReadFully(src, inBuf))
+                            {
+                                throw new InvalidDataException("Неожиданный конец BE2 на сегменте " + s + ": " + fullSource);
+                            }
+
+                            for (int i = 0; i < stride; i++)
+                            {
+                                coeffs[i] = ReadFloat64(inBuf, i * 8);
+                            }
+
+                            int n = EncodeSegmentV2(coeffs, stride, quantBudgetMeters, outBuf);
+                            gz.Write(outBuf, 0, n);
+                        }
+                    }
+
+                    dst.Write(tail, 0, tail.Length);
+                    return dst.Length;
+                }
             }
         }
 

@@ -48,6 +48,7 @@ namespace GravityStand.Win
         private bool ephemerisListUpdating;
         private List<EphemerisEntry> ephemerisEntries = new List<EphemerisEntry>();
         private Button generateButton;
+        private Button compressButton;
         private Button cancelButton;
         private ProgressBar progressBar;
         private Label progressLabel;
@@ -220,6 +221,11 @@ namespace GravityStand.Win
             generateButton = new Button { Text = "Сгенерировать эфемериды", AutoSize = true, Margin = new Padding(3, 1, 6, 1) };
             generateButton.Click += (s, e) => OnGenerateClicked();
             genRow.Controls.Add(generateButton);
+            compressButton = new Button { Text = "Сжать эфемериды…", AutoSize = true, Margin = new Padding(0, 1, 6, 1) };
+            compressButton.Click += (s, e) => OnCompressClicked();
+            ephemerisTip = new ToolTip();
+            ephemerisTip.SetToolTip(compressButton, "Отдельное окно: выбрать готовый несжатый продукт (BE2) и сжать его в BG3 с выбранной силой");
+            genRow.Controls.Add(compressButton);
             cancelButton = new Button { Text = "Отменить", AutoSize = true, Enabled = false, Margin = new Padding(0, 1, 6, 1) };
             cancelButton.Click += (s, e) => OnCancelClicked();
             genRow.Controls.Add(cancelButton);
@@ -243,7 +249,6 @@ namespace GravityStand.Win
             readyRow.Controls.Add(ephemerisCombo);
             ephemerisRefreshButton = new Button { Text = "↻", Width = 28, Height = 24, Margin = new Padding(0, 2, 4, 1) };
             ephemerisRefreshButton.Click += (s, e) => OnRefreshEphemerisListClicked();
-            ephemerisTip = new ToolTip();
             ephemerisTip.SetToolTip(ephemerisRefreshButton, "Обновить список готовых эфемерид (предвычисленная + кэш)");
             readyRow.Controls.Add(ephemerisRefreshButton);
             ephemerisDeleteButton = new Button { Text = "Удалить", AutoSize = true, Height = 24, Margin = new Padding(0, 2, 8, 1), Enabled = false };
@@ -1631,6 +1636,18 @@ namespace GravityStand.Win
             }
         }
 
+        private static string FormatCompressionTag(GravityStandBakeInfo info)
+        {
+            if (info == null) return string.Empty;
+            if (!info.compress) return "BE2";
+            if (info.quantBudgetMeters > 0d)
+            {
+                return "BG3 " + info.quantBudgetMeters.ToString("0.###", CultureInfo.InvariantCulture) + " м";
+            }
+
+            return "BG3";
+        }
+
         private EphemerisEntry BuildEphemerisEntry(string directory, bool prebaked)
         {
             string manifest = Path.Combine(directory, "manifest.txt");
@@ -1662,10 +1679,15 @@ namespace GravityStand.Win
 
             double years = info != null && info.spanYears > 0d ? info.spanYears : endSeconds / GravityStandEphemerisService.YearSeconds;
             string source = prebaked ? "предвычисленная" : "кэш";
+            string formatTag = info != null ? FormatCompressionTag(info) : (prebaked ? "BE2" : string.Empty);
+            string compressionTag = formatTag.Length > 0 ? " · " + formatTag : string.Empty;
+            string sizeTag = info != null && info.bytes > 0L
+                ? " · " + (info.bytes / 1048576d).ToString("F2", CultureInfo.InvariantCulture) + " МБ"
+                : string.Empty;
             return new EphemerisEntry
             {
                 Directory = directory,
-                Display = date + " · " + years.ToString("F1", CultureInfo.InvariantCulture) + " г. · " + source,
+                Display = date + " · " + years.ToString("F1", CultureInfo.InvariantCulture) + " г. · " + source + compressionTag + sizeTag,
                 EndLabel = endDt.ToString("dd.MM.yyyy HH:mm:ss", CultureInfo.InvariantCulture),
                 EndSeconds = endSeconds,
                 Prebaked = prebaked
@@ -2251,6 +2273,7 @@ namespace GravityStand.Win
         private void SetJobUi(bool running)
         {
             generateButton.Enabled = !running;
+            if (compressButton != null) compressButton.Enabled = !running;
             cancelButton.Enabled = running;
             endDateBox.Enabled = !running;
             if (ephemerisCombo != null) ephemerisCombo.Enabled = !running && ephemerisEntries.Count > 0;
@@ -2315,6 +2338,47 @@ namespace GravityStand.Win
                 + " д (" + spanYears.ToString("F2", CultureInfo.InvariantCulture) + " лет). Ожидаемое время ~"
                 + Math.Max(1d, spanYears * EstimatedBakeSecondsPerYear).ToString("F0", CultureInfo.InvariantCulture) + " с. Каталог: " + dir);
             StartBakeWorker(dir, endSeconds);
+        }
+
+        private void OnCompressClicked()
+        {
+            if (jobRunning) { AddLog("Дождитесь завершения текущей операции или нажмите «Отменить»."); return; }
+
+            string initial = null;
+            if (loaded != null && loadedInfo != null && !loadedInfo.compress && Directory.Exists(loaded.Directory))
+            {
+                initial = loaded.Directory;
+            }
+
+            using (var dialog = new EphemerisCompressionDialog(initial))
+            {
+                dialog.ShowDialog(this);
+                RefreshEphemerisCombo(loaded != null ? loaded.Directory : null);
+                string loadDir = dialog.LoadDirectory;
+                if (!string.IsNullOrEmpty(loadDir))
+                {
+                    GravityStandBakeInfo info = GravityStandEphemerisService.TryReadMeta(loadDir);
+                    double endSeconds = 0d;
+                    if (info != null && !string.IsNullOrEmpty(info.endUtc) && GravityStandTime.TryParseUtc(info.endUtc, out double utcJd))
+                    {
+                        endSeconds = clock.UtcJdToSeconds(utcJd);
+                    }
+                    else if (info != null && info.spanSeconds > 0d)
+                    {
+                        endSeconds = info.spanSeconds;
+                    }
+
+                    if (endSeconds > 0d && File.Exists(Path.Combine(loadDir, "manifest.txt")))
+                    {
+                        AddLog("Загрузка сжатой эфемериды: " + loadDir + " (" + FormatCompressionTag(info) + ")");
+                        StartLoadWorker(loadDir, endSeconds, false);
+                    }
+                    else
+                    {
+                        AddLog("Не удалось определить интервал сжатой эфемериды — выберите её в списке «Готовые эфемериды»: " + loadDir);
+                    }
+                }
+            }
         }
 
         private void OnCancelClicked()
@@ -2497,7 +2561,7 @@ namespace GravityStand.Win
             statusMain.Text = "загружено: " + info.endUtc + " · " + loadedResult.BodyCount + " тел · "
                 + (loadedResult.InMemory ? "коэффициенты в RAM" : "файлы");
             statusRight.Text = "DOP853 · шаг 900 с · 1PN Солнце · J2/J4/J6 · DE441" +
-                (info.perturberCount > 0 ? "(" + info.perturberCount + ")" : "") + " · BE2";
+                (info.perturberCount > 0 ? "(" + info.perturberCount + ")" : "") + " · " + FormatCompressionTag(info);
             Text = "Gravity Stand — Солнечная система · 100 тел · " + dataset.epochUtc + " → " + info.endUtc;
 
             map.SetSystem(dataset, loadedResult.Build, system, spanSeconds);
@@ -2514,7 +2578,8 @@ namespace GravityStand.Win
             if (plannerTab != null) plannerTab.OnSystemLoaded(system, clock, spanSeconds);
 
             AddLog("Эфемериды активны: " + loadedResult.BodyCount + " тел, " + loadedResult.SegmentCount + " сегментов, "
-                + (loadedResult.Bytes / 1048576d).ToString("F2", CultureInfo.InvariantCulture) + " МБ; интервал "
+                + (loadedResult.Bytes / 1048576d).ToString("F2", CultureInfo.InvariantCulture) + " МБ; формат "
+                + FormatCompressionTag(info) + "; интервал "
                 + dataset.epochUtc + " → " + info.endUtc + " (" + info.spanYears.ToString("F3", CultureInfo.InvariantCulture) + " лет).");
             if (!string.IsNullOrEmpty(info.settingsDescription))
             {

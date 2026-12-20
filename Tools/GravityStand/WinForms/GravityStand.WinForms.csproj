@@ -12,6 +12,9 @@
     <RootNamespace>GravityStand.Win</RootNamespace>
     <AssemblyName>GravityStand</AssemblyName>
     <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
+    <!-- Offline-friendly restore: without this the SDK waits ~60 s on the NuGet
+         vulnerability-audit endpoint (api.nuget.org) before dotnet run starts. -->
+    <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
@@ -21,6 +24,7 @@
     <Compile Include="ComparisonPlot.cs" />
     <Compile Include="TableSort.cs" />
     <Compile Include="Voyager2Mission.cs" />
+    <Compile Include="EphemerisCompressionDialog.cs" />
     <Compile Include="MainForm.cs" />
     <Compile Include="..\probe\Stubs.cs" Link="Stubs.cs" />
     <Compile Include="..\..\P1bTests\UnityStubs.cs" Link="UnityStubs.cs" />
