@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
+using System.IO;
 using System.Text;
 using System.Windows.Forms;
 using Galilego.Core;
@@ -27,6 +28,17 @@ namespace GravityStand.Win
         private const double DefaultMaxFlightDays = 4500d;
         /// <summary>Дольше этого n-body уточнение в стенде слишком долгое — план собирается по патч-коникам.</summary>
         private const double NBodyDraftMaxDays = 1800d;
+
+        // Планеты Солнечной системы для стендового ограничения минимальной высоты пролёта.
+        private static readonly string[] MinFlybyPlanetNamesEn =
+        {
+            "Mercury", "Venus", "Earth", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune"
+        };
+
+        private static readonly string[] MinFlybyPlanetNamesRu =
+        {
+            "Меркурий", "Венера", "Земля", "Марс", "Юпитер", "Сатурн", "Уран", "Нептун"
+        };
 
         private sealed class BodyItem
         {
@@ -59,12 +71,21 @@ namespace GravityStand.Win
         private Label autoInfo;
         private ListBox viaList;
         private Button btnViaAdd, btnViaRemove, btnViaUp, btnViaDown;
-        private CheckBox chkOrder, chkLimitTime, chkStay, chkUseCurrent;
+        private CheckBox chkOrder, chkLimitTime, chkStay, chkUseCurrent, chkMinFlyby;
         private TextBox txtDays, txtOrbitAlt, txtParkPeri, txtParkApo, txtArrivalAlt, txtDepartUtc;
-        private Button btnNow, btnSearch, btnBuild, btnCancel, btnCopy, btnFit;
+        private Button btnNow, btnSearch, btnBuild, btnCancel, btnCopy, btnFit, btnMinFlybySettings;
         private Label lblStatus;
         private ListView resultsList;
         private TextBox detailsBox;
+
+        // Stand-only per-planet minimum flyby altitude constraint (values edited in FlybyAltitudeDialog).
+        private readonly Dictionary<string, double> minFlybyAltitudeKm = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        private readonly int[] minFlybyBodyIndex = { -1, -1, -1, -1, -1, -1, -1, -1 };
+        private readonly double[] minFlybyFloorM = new double[8];
+        private volatile bool minFlybyEnabled;
+        private volatile int constraintStartBody = -1;
+        private volatile int constraintTargetBody = -1;
+        private IPlannerWorld constrainedWorld;
 
         private readonly List<BodyItem> allBodies = new List<BodyItem>();
         private readonly List<BodyItem> startItems = new List<BodyItem>();
@@ -88,6 +109,7 @@ namespace GravityStand.Win
         {
             this.host = host;
             this.map = map;
+            LoadMinFlybySettings();
             Page = new TabPage("Планировщик");
             BuildUi();
         }
@@ -223,6 +245,24 @@ namespace GravityStand.Win
             rOpt.Controls.Add(txtDays);
             rOpt.Controls.Add(Lbl("сут", 0));
             viaPanel.Controls.Add(rOpt);
+
+            var rMinFlyby = Row(27);
+            chkMinFlyby = new CheckBox
+            {
+                Text = "Мин. высота пролёта", AutoSize = true, Checked = false, Margin = new Padding(0, 3, 6, 0)
+            };
+            tip.SetToolTip(chkMinFlyby, "Ограничить минимальную высоту перицентра при пролёте планет значениями из настроек (кнопка «Настройки…»). Выключено — используется стандартная безопасная высота планировщика.");
+            chkMinFlyby.CheckedChanged += (s, e) =>
+            {
+                if (suppressEvents) return;
+                minFlybyEnabled = chkMinFlyby.Checked;
+                OnInputChanged("Ограничение мин. высоты пролёта изменено: найдите маршруты заново.");
+            };
+            rMinFlyby.Controls.Add(chkMinFlyby);
+            btnMinFlybySettings = SmallBtn("Настройки…", 96, (s, e) => OnMinFlybySettingsClicked());
+            tip.SetToolTip(btnMinFlybySettings, "Задать минимальную высоту пролёта (км) для каждой из 8 планет Солнечной системы");
+            rMinFlyby.Controls.Add(btnMinFlybySettings);
+            viaPanel.Controls.Add(rMinFlyby);
             inputFlow.Controls.Add(viaPanel);
 
             // Row: use current orbit
@@ -359,7 +399,10 @@ namespace GravityStand.Win
             ctl = new PlannerController();
             world = new GamePlannerWorld(sys, () => plannerNowSeconds, () => standShip);
             propagator = new GamePlannerPropagator(sys, () => 1000d);
-            ctl.World = world;
+            RefreshPlanetMinFlybyTable();
+            minFlybyEnabled = chkMinFlyby != null && chkMinFlyby.Checked;
+            constrainedWorld = new MinFlybyWorld(world, this);
+            ctl.World = constrainedWorld;
             ctl.Propagator = propagator;
             plannerNowSeconds = 0d;
             PopulateBodies();
@@ -429,8 +472,252 @@ namespace GravityStand.Win
 
             ctl = null;
             world = null;
+            constrainedWorld = null;
             propagator = null;
             ready = false;
+        }
+
+        // ------------------------------------------------------------------ stand min-flyby-altitude constraint
+
+        /// <summary>
+        /// Обёртка мира планировщика только для стенда: подменяет SafeAltitude у промежуточных
+        /// планет на max(безопасная, заданная в «Настройки…»), не трогая старт (проверка орбиты
+        /// корабля) и цель (высота прибытия/захвата). Все файлы игры остаются без изменений.
+        /// </summary>
+        private sealed class MinFlybyWorld : IPlannerWorld, IPlannerShipState
+        {
+            private readonly GamePlannerWorld inner;
+            private readonly PlannerTab owner;
+
+            public MinFlybyWorld(GamePlannerWorld inner, PlannerTab owner)
+            {
+                this.inner = inner;
+                this.owner = owner;
+            }
+
+            public double UniverseNow { get { return inner.UniverseNow; } }
+            public int BodyCount { get { return inner.BodyCount; } }
+            public string BodyName(int i) { return inner.BodyName(i); }
+            public int ParentOf(int i) { return inner.ParentOf(i); }
+            public double Mu(int i) { return inner.Mu(i); }
+            public double Radius(int i) { return inner.Radius(i); }
+            public double SoiRadius(int i) { return inner.SoiRadius(i); }
+            public double SafeAltitude(int i) { return owner.StandSafeAltitude(i, inner.SafeAltitude(i)); }
+            public bool TryBodyState(int i, double universeTime, out Vector3d position, out Vector3d velocity)
+            {
+                return inner.TryBodyState(i, universeTime, out position, out velocity);
+            }
+            public bool TryShipState(out Vector3d position, out Vector3d velocity)
+            {
+                return inner.TryShipState(out position, out velocity);
+            }
+            public int ShipBody() { return inner.ShipBody(); }
+            public bool ShipIsFreeFlying { get { return inner.ShipIsFreeFlying; } }
+            public double ShipMass { get { return inner.ShipMass; } }
+        }
+
+        private double StandSafeAltitude(int bodyIndex, double baseSafeM)
+        {
+            if (!minFlybyEnabled) return baseSafeM;
+            // Стартовое тело: оттуда уходит аппарат (проверка орбиты и отлётной гиперболы);
+            // тело-цель: туда прибывает план (высота захвата задаётся полем «Прибытие, км»).
+            if (bodyIndex == constraintStartBody || bodyIndex == constraintTargetBody) return baseSafeM;
+            for (int k = 0; k < minFlybyBodyIndex.Length; k++)
+            {
+                if (minFlybyBodyIndex[k] == bodyIndex)
+                {
+                    double floor = minFlybyFloorM[k];
+                    return floor > baseSafeM ? floor : baseSafeM;
+                }
+            }
+
+            return baseSafeM;
+        }
+
+        private int PlanetSlot(int bodyIndex)
+        {
+            for (int k = 0; k < minFlybyBodyIndex.Length; k++)
+            {
+                if (minFlybyBodyIndex[k] == bodyIndex) return k;
+            }
+
+            return -1;
+        }
+
+        private void RefreshPlanetMinFlybyTable()
+        {
+            for (int k = 0; k < MinFlybyPlanetNamesEn.Length; k++)
+            {
+                int idx = -1;
+                if (system != null)
+                {
+                    for (int i = 0; i < system.AllBodies.Count; i++)
+                    {
+                        if (string.Equals(system.AllBodies[i].Name, MinFlybyPlanetNamesEn[k], StringComparison.OrdinalIgnoreCase))
+                        {
+                            idx = i;
+                            break;
+                        }
+                    }
+                }
+
+                minFlybyBodyIndex[k] = idx;
+                double safeM = idx >= 0 && world != null ? world.SafeAltitude(idx) : 0d;
+                double configuredKm = minFlybyAltitudeKm.TryGetValue(MinFlybyPlanetNamesEn[k], out double km) ? km : 0d;
+                minFlybyFloorM[k] = Math.Max(safeM, configuredKm > 0d ? configuredKm * 1000d : 0d);
+            }
+        }
+
+        private void LoadMinFlybySettings()
+        {
+            minFlybyAltitudeKm.Clear();
+            try
+            {
+                string path = DataPaths.MinFlybySettingsPath;
+                if (!File.Exists(path)) return;
+                string[] lines = File.ReadAllLines(path);
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    string line = lines[i].Trim();
+                    if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal)) continue;
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string name = line.Substring(0, eq).Trim();
+                    string valueText = line.Substring(eq + 1).Trim();
+                    if (ParseDouble(valueText, out double km) && km >= 0d)
+                    {
+                        minFlybyAltitudeKm[name] = km;
+                    }
+                }
+            }
+            catch
+            {
+                // Нет/нечитаемый файл настроек — базовые значения 0.
+            }
+        }
+
+        private void SaveMinFlybySettings()
+        {
+            try
+            {
+                string path = DataPaths.MinFlybySettingsPath;
+                string dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                var sb = new StringBuilder();
+                for (int k = 0; k < MinFlybyPlanetNamesEn.Length; k++)
+                {
+                    double km = minFlybyAltitudeKm.TryGetValue(MinFlybyPlanetNamesEn[k], out double value) && value > 0d ? value : 0d;
+                    sb.Append(MinFlybyPlanetNamesEn[k]).Append('=').Append(km.ToString("R", CultureInfo.InvariantCulture)).Append('\n');
+                }
+
+                File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+            }
+            catch (Exception ex)
+            {
+                host.PlannerLog("Планировщик: не удалось сохранить настройки мин. высоты пролёта: " + ex.Message);
+            }
+        }
+
+        private string DescribeMinFlyby()
+        {
+            var sb = new StringBuilder();
+            for (int k = 0; k < MinFlybyPlanetNamesRu.Length; k++)
+            {
+                if (k > 0) sb.Append(", ");
+                double km = minFlybyAltitudeKm.TryGetValue(MinFlybyPlanetNamesEn[k], out double configured) && configured > 0d ? configured : 0d;
+                sb.Append(MinFlybyPlanetNamesRu[k]).Append(' ')
+                    .Append(km.ToString("0.###", CultureInfo.InvariantCulture)).Append(" км");
+            }
+
+            return sb.ToString();
+        }
+
+        private void OnMinFlybySettingsClicked()
+        {
+            if (!ready || ctl == null || system == null || world == null) return;
+            RefreshPlanetMinFlybyTable();
+            int count = MinFlybyPlanetNamesRu.Length;
+            var initial = new double[count];
+            for (int k = 0; k < count; k++)
+            {
+                initial[k] = minFlybyAltitudeKm.TryGetValue(MinFlybyPlanetNamesEn[k], out double configured) && configured > 0d
+                    ? configured
+                    : 0d;
+            }
+
+            using (var dlg = new FlybyAltitudeDialog(MinFlybyPlanetNamesRu, initial))
+            {
+                Form owner = Page != null ? Page.FindForm() : null;
+                if (dlg.ShowDialog(owner) != DialogResult.OK) return;
+                double[] values = dlg.ValuesKm;
+                if (values == null || values.Length != MinFlybyPlanetNamesEn.Length) return;
+                for (int k = 0; k < values.Length; k++)
+                {
+                    minFlybyAltitudeKm[MinFlybyPlanetNamesEn[k]] = values[k];
+                }
+            }
+
+            SaveMinFlybySettings();
+            RefreshPlanetMinFlybyTable();
+            host.PlannerLog("Планировщик: заданы мин. высоты пролёта планет: " + DescribeMinFlyby());
+            if (chkMinFlyby.Checked)
+            {
+                OnInputChanged("Минимальные высоты пролёта изменены: найдите маршруты заново.");
+            }
+            else
+            {
+                if (detailsBox != null) detailsBox.Text = BuildDetailsText(ctl.Status);
+                RefreshControlStates();
+            }
+        }
+
+        /// <summary>
+        /// Догоняющая проверка для случая, когда пролётным телом выбрано само стартовое тело
+        /// (обёртка мира вынужденно не поднимает SafeAltitude у старта). Пересчитывает такие
+        /// маршруты с поднятым ViaMinPeriapsis, чтобы и они уважали ограничение стенда.
+        /// </summary>
+        private void EnforceStandConstraintOnRoutes()
+        {
+            if (!ready || ctl == null || ctl.Routes.Count == 0 || !minFlybyEnabled) return;
+            // Сначала поднимаем ViaMinPeriapsis во всех спеках (маршруты одного порядка могут
+            // делить один RouteSpec), затем пересчитываем ВСЕ маршруты, иначе часть из них
+            // останется со старыми Flybys/ΔV, посчитанными до ограничения.
+            bool anyPatched = false;
+            for (int ri = 0; ri < ctl.Routes.Count; ri++)
+            {
+                RouteSolution r = ctl.Routes[ri];
+                RouteSpec spec = r != null ? r.Spec : null;
+                if (spec == null || spec.Bodies == null || spec.ViaMinPeriapsis == null || spec.ViaRadius == null) continue;
+                for (int stop = 1; stop < spec.StopCount - 1; stop++)
+                {
+                    int slot = PlanetSlot(spec.Bodies[stop]);
+                    if (slot < 0) continue;
+                    double desiredRp = spec.ViaRadius[stop] + minFlybyFloorM[slot];
+                    if (desiredRp > spec.ViaMinPeriapsis[stop] + 1e-6d)
+                    {
+                        spec.ViaMinPeriapsis[stop] = desiredRp;
+                        anyPatched = true;
+                    }
+                }
+            }
+
+            if (!anyPatched) return;
+            for (int ri = 0; ri < ctl.Routes.Count; ri++)
+            {
+                RouteSolution r = ctl.Routes[ri];
+                RouteSpec spec = r != null ? r.Spec : null;
+                if (spec == null || r.Times == null) continue;
+                if (RouteSearch.Evaluate(spec, r.Times, out RouteSolution updated) && updated.Valid)
+                {
+                    ctl.Routes[ri] = updated;
+                }
+                else
+                {
+                    r.Feasible = false;
+                }
+            }
+
+            ctl.Routes.Sort(RouteSearch.CompareFeasibleFirst);
         }
 
         public void Dispose()
@@ -619,6 +906,17 @@ namespace GravityStand.Win
             if (btnViaRemove != null) btnViaRemove.Enabled = viaEnabled;
             if (btnViaUp != null) btnViaUp.Enabled = viaEnabled;
             if (btnViaDown != null) btnViaDown.Enabled = viaEnabled;
+            if (chkMinFlyby != null)
+            {
+                chkMinFlyby.Visible = routeMode;
+                chkMinFlyby.Enabled = ready && routeMode;
+            }
+
+            if (btnMinFlybySettings != null)
+            {
+                btnMinFlybySettings.Visible = routeMode;
+                btnMinFlybySettings.Enabled = ready && routeMode;
+            }
         }
 
         private void RefreshControlStates()
@@ -638,6 +936,8 @@ namespace GravityStand.Win
             if (txtArrivalAlt != null) txtArrivalAlt.Enabled = loaded;
             if (txtDepartUtc != null) txtDepartUtc.Enabled = loaded;
             if (chkStay != null) chkStay.Enabled = loaded;
+            if (chkMinFlyby != null) chkMinFlyby.Enabled = loaded && modeCombo != null && modeCombo.SelectedIndex >= 1;
+            if (btnMinFlybySettings != null) btnMinFlybySettings.Enabled = loaded && modeCombo != null && modeCombo.SelectedIndex >= 1;
             if (modeCombo != null) modeCombo.Enabled = loaded;
             if (fromCombo != null) fromCombo.Enabled = loaded;
             if (toCombo != null) toCombo.Enabled = loaded;
@@ -902,6 +1202,11 @@ namespace GravityStand.Win
             ctl.Settings.ParkApoapsisKm = Math.Max(parkApo, parkPeri);
             ctl.Settings.ArrivalAltitudeKm = arrAlt;
             ctl.Settings.StayAtBody = chkStay.Checked;
+            // Снимок стендового ограничения для фонового потока поиска: обёртка мира читает
+            // только эти поля, без обращения к контролам WinForms из Task.Run.
+            minFlybyEnabled = chkMinFlyby.Checked;
+            constraintStartBody = from.Index;
+            constraintTargetBody = to.Index;
             return true;
         }
 
@@ -1151,6 +1456,8 @@ namespace GravityStand.Win
                 {
                     host.PlannerLog("Планировщик: ошибка расчёта: " + ex.Message);
                 }
+
+                EnforceStandConstraintOnRoutes();
             }
 
             string st = ctl.Status ?? "";
@@ -1381,6 +1688,9 @@ namespace GravityStand.Win
 
             if (routeMode)
             {
+                sb.AppendLine("Мин. высота пролёта планет: " + (chkMinFlyby != null && chkMinFlyby.Checked
+                    ? "ограничение включено · " + DescribeMinFlyby()
+                    : "стандартная безопасная (ограничение выключено)"));
                 var viaNames = new List<string>();
                 if (!auto)
                 {
@@ -1869,12 +2179,46 @@ namespace GravityStand.Win
                 if (kv.TryGetValue("order", out string orderText)) chkOrder.Checked = orderText != "0" && !orderText.Equals("false", StringComparison.OrdinalIgnoreCase);
                 if (kv.TryGetValue("limit", out string limitText)) chkLimitTime.Checked = limitText == "1" || limitText.Equals("true", StringComparison.OrdinalIgnoreCase);
                 if (kv.TryGetValue("days", out string daysText)) txtDays.Text = daysText;
+                if (kv.TryGetValue("minfly", out string minFlyText))
+                {
+                    chkMinFlyby.Checked = minFlyText == "1"
+                        || minFlyText.Equals("true", StringComparison.OrdinalIgnoreCase)
+                        || minFlyText.Equals("on", StringComparison.OrdinalIgnoreCase);
+                }
+                if (kv.TryGetValue("minflyalt", out string minFlyAltText))
+                {
+                    string[] entries = minFlyAltText.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
+                    foreach (string entry in entries)
+                    {
+                        int sep = entry.IndexOfAny(new[] { ':', '=' });
+                        if (sep <= 0) continue;
+                        string name = entry.Substring(0, sep).Trim();
+                        string valueText = entry.Substring(sep + 1).Trim();
+                        int slot = -1;
+                        for (int k = 0; k < MinFlybyPlanetNamesEn.Length; k++)
+                        {
+                            if (string.Equals(name, MinFlybyPlanetNamesEn[k], StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(name, MinFlybyPlanetNamesRu[k], StringComparison.OrdinalIgnoreCase))
+                            {
+                                slot = k;
+                                break;
+                            }
+                        }
+
+                        if (slot >= 0 && ParseDouble(valueText, out double km) && km >= 0d)
+                        {
+                            minFlybyAltitudeKm[MinFlybyPlanetNamesEn[slot]] = km;
+                        }
+                    }
+                }
             }
             finally
             {
                 suppressEvents = false;
             }
 
+            RefreshPlanetMinFlybyTable();
+            minFlybyEnabled = chkMinFlyby.Checked;
             UpdateModeUi();
             OnInputChanged("Параметры теста заданы.");
         }

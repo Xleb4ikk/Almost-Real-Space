@@ -95,5 +95,20 @@ namespace GravityStand.Win
                 return Path.Combine(local, "GravityStand", "Logs");
             }
         }
+
+        /// <summary>Persistent per-planet minimum flyby altitudes set in the stand's planner tab.</summary>
+        public static string MinFlybySettingsPath
+        {
+            get
+            {
+                string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (string.IsNullOrEmpty(local))
+                {
+                    local = AppContext.BaseDirectory;
+                }
+
+                return Path.Combine(local, "GravityStand", "planner_min_flyby.txt");
+            }
+        }
     }
 }

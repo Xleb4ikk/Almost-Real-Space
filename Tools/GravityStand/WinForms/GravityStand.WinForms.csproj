@@ -25,6 +25,7 @@
     <Compile Include="TableSort.cs" />
     <Compile Include="Voyager2Mission.cs" />
     <Compile Include="EphemerisCompressionDialog.cs" />
+    <Compile Include="FlybyAltitudeDialog.cs" />
     <Compile Include="MainForm.cs" />
     <Compile Include="..\probe\Stubs.cs" Link="Stubs.cs" />
     <Compile Include="..\..\P1bTests\UnityStubs.cs" Link="UnityStubs.cs" />
