@@ -1,3 +1,4 @@
+using Galilego.Core;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -41,6 +42,8 @@ namespace Galilego.Spacecraft
 
         private Mesh bodyMesh;
         private Mesh screenMesh;
+        private bool ownsBodyMesh;
+        private bool ownsScreenMesh;
         private MeshFilter filter;
         private MeshRenderer meshRenderer;
         private GameObject screenObject;
@@ -109,7 +112,8 @@ namespace Galilego.Spacecraft
 
             if (bodyMesh == null)
             {
-                bodyMesh = new Mesh { hideFlags = HideFlags.DontSave };
+                bodyMesh = new Mesh { hideFlags = RuntimeAssetFlags.Generated };
+                ownsBodyMesh = true;
                 if (filter != null)
                 {
                     filter.sharedMesh = bodyMesh;
@@ -155,9 +159,36 @@ namespace Galilego.Spacecraft
 
             if (screenMesh == null)
             {
-                screenMesh = new Mesh { hideFlags = HideFlags.DontSave };
+                screenMesh = new Mesh { hideFlags = RuntimeAssetFlags.Generated };
+                ownsScreenMesh = true;
                 screenFilter.sharedMesh = screenMesh;
             }
+        }
+
+        private void OnDestroy()
+        {
+            DestroyOwnedMesh(ref bodyMesh, ref ownsBodyMesh);
+            DestroyOwnedMesh(ref screenMesh, ref ownsScreenMesh);
+        }
+
+        private static void DestroyOwnedMesh(ref Mesh mesh, ref bool owned)
+        {
+            if (!owned || mesh == null)
+            {
+                return;
+            }
+
+            if (Application.isPlaying)
+            {
+                Destroy(mesh);
+            }
+            else
+            {
+                DestroyImmediate(mesh);
+            }
+
+            mesh = null;
+            owned = false;
         }
 
         /// <summary>

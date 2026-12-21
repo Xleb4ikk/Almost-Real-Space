@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Galilego.Building;
+using Galilego.Core;
 using UnityEngine;
 
 namespace Galilego.Spacecraft
@@ -123,7 +124,7 @@ namespace Galilego.Spacecraft
             MeshRenderer plateRenderer = GetComponent<MeshRenderer>();
             if (plateMesh == null)
             {
-                plateMesh = new Mesh { hideFlags = HideFlags.DontSave };
+                plateMesh = new Mesh { hideFlags = RuntimeAssetFlags.Generated };
             }
 
             ProceduralSeparator.FillSeparator(plateMesh, Mathf.Max(0.1f, PlateRadius), PlateThickness, 64, 0.25f);
@@ -154,7 +155,7 @@ namespace Galilego.Spacecraft
 
             if (petalMesh == null)
             {
-                petalMesh = new Mesh { hideFlags = HideFlags.DontSave };
+                petalMesh = new Mesh { hideFlags = RuntimeAssetFlags.Generated };
             }
 
             FairingMeshBuilder.FillPetal(petalMesh, Shell, TextureMetersPerTile);
@@ -162,7 +163,7 @@ namespace Galilego.Spacecraft
             int slices = BuildColliders ? FairingMeshBuilder.CollisionSlices(wanted) : 0;
             while (collisionMeshes.Count < slices)
             {
-                collisionMeshes.Add(new Mesh { hideFlags = HideFlags.DontSave });
+                collisionMeshes.Add(new Mesh { hideFlags = RuntimeAssetFlags.Generated });
             }
 
             for (int s = 0; s < slices; s++)

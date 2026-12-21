@@ -1,3 +1,4 @@
+using Galilego.Core;
 using UnityEngine;
 
 namespace Galilego.Spacecraft
@@ -149,7 +150,7 @@ namespace Galilego.Spacecraft
 
             // Объект собирается выключенным: OnEnable построит меш один раз,
             // когда хозяин и коллайдер уже заданы.
-            var go = new GameObject(ChildName) { hideFlags = HideFlags.DontSave };
+            var go = new GameObject(ChildName) { hideFlags = RuntimeAssetFlags.GeneratedHidden };
             go.SetActive(false);
             go.transform.SetParent(ring.transform, false);
             go.layer = ring.gameObject.layer;
@@ -367,7 +368,7 @@ namespace Galilego.Spacecraft
 
             if (mesh == null)
             {
-                mesh = new Mesh { name = "HullCap", hideFlags = HideFlags.DontSave };
+                mesh = new Mesh { name = "HullCap", hideFlags = RuntimeAssetFlags.Generated };
                 if (filter != null)
                 {
                     filter.sharedMesh = mesh;
@@ -425,7 +426,7 @@ namespace Galilego.Spacecraft
 
             if (colliderMesh == null)
             {
-                colliderMesh = new Mesh { name = "HullCapCollider", hideFlags = HideFlags.DontSave };
+                colliderMesh = new Mesh { name = "HullCapCollider", hideFlags = RuntimeAssetFlags.Generated };
             }
 
             HullCapMesh.FillCollider(colliderMesh, Shape);

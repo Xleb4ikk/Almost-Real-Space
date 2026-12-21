@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Galilego.Core;
 using UnityEngine;
 
 namespace Galilego.Spacecraft
@@ -58,6 +59,7 @@ namespace Galilego.Spacecraft
         private const float FrameTop = 0.35f;
 
         private Mesh mesh;
+        private bool ownsMesh;
 
         /// <summary>Number of flange bolts for a radius (one every ~330 mm of circumference).</summary>
         public static int BoltCountFor(float radius)
@@ -486,7 +488,8 @@ namespace Galilego.Spacecraft
             MeshFilter filter = GetComponent<MeshFilter>();
             if (mesh == null)
             {
-                mesh = new Mesh { hideFlags = HideFlags.DontSave };
+                mesh = new Mesh { hideFlags = RuntimeAssetFlags.Generated };
+                ownsMesh = true;
             }
 
             FillSeparator(mesh, Radius, Thickness, Segments, TextureMetersPerTile);
@@ -494,6 +497,26 @@ namespace Galilego.Spacecraft
 
             MeshRenderer renderer = GetComponent<MeshRenderer>();
             renderer.sharedMaterial = Material;
+        }
+
+        private void OnDestroy()
+        {
+            if (!ownsMesh || mesh == null)
+            {
+                return;
+            }
+
+            if (Application.isPlaying)
+            {
+                Destroy(mesh);
+            }
+            else
+            {
+                DestroyImmediate(mesh);
+            }
+
+            mesh = null;
+            ownsMesh = false;
         }
     }
 }

@@ -673,6 +673,8 @@ namespace Galilego.Building
                     Destroy(hotbar[i].Icon);
                 }
             }
+
+            PartIcons.ReleaseAll();
         }
 
         // ─── 3D preview ─────────────────────────────────────────────────

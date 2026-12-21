@@ -1,3 +1,4 @@
+using Galilego.Core;
 using Galilego.Spacecraft;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -485,7 +486,7 @@ namespace Galilego.Building
 
             rig = new GameObject("BuilderPreview")
             {
-                hideFlags = HideFlags.HideAndDontSave,
+                hideFlags = RuntimeAssetFlags.GeneratedHidden,
                 layer = Layer,
             };
 
@@ -526,7 +527,7 @@ namespace Galilego.Building
             {
                 name = "BuilderPreviewRT",
                 antiAliasing = 1,
-                hideFlags = HideFlags.HideAndDontSave,
+                hideFlags = RuntimeAssetFlags.Generated,
             };
             target.Create();
             camera.targetTexture = target;
@@ -563,7 +564,7 @@ namespace Galilego.Building
             var material = new Material(shader)
             {
                 name = "PartPreviewMask",
-                hideFlags = HideFlags.HideAndDontSave,
+                hideFlags = RuntimeAssetFlags.Generated,
                 renderQueue = 2000,
             };
             material.SetColor("_UnlitColor", Color.white);
@@ -646,7 +647,7 @@ namespace Galilego.Building
 
             previewProfile = ScriptableObject.CreateInstance<VolumeProfile>();
             previewProfile.name = "BuilderPreviewProfile";
-            previewProfile.hideFlags = HideFlags.HideAndDontSave;
+            previewProfile.hideFlags = RuntimeAssetFlags.Generated;
 
             var volume = volumeGo.AddComponent<Volume>();
             volume.isGlobal = false;
@@ -690,7 +691,7 @@ namespace Galilego.Building
             floorMaterial = new Material(Shader.Find("HDRP/Unlit"))
             {
                 name = "PartCardFloor",
-                hideFlags = HideFlags.HideAndDontSave,
+                hideFlags = RuntimeAssetFlags.Generated,
             };
             floorMaterial.SetColor("_UnlitColor", Color.white);
             floorMaterial.SetTexture("_UnlitColorMap", floorTexture);
@@ -732,7 +733,7 @@ namespace Galilego.Building
             probeCubemap = new Cubemap(128, TextureFormat.RGBA32, true)
             {
                 name = "PartStudioCubemap",
-                hideFlags = HideFlags.HideAndDontSave,
+                hideFlags = RuntimeAssetFlags.Generated,
             };
             FillStudioCubemap(probeCubemap);
 
@@ -982,7 +983,7 @@ namespace Galilego.Building
             {
                 scratch = new Texture2D(Size, Size, TextureFormat.RGBA32, false)
                 {
-                    hideFlags = HideFlags.HideAndDontSave,
+                    hideFlags = RuntimeAssetFlags.Generated,
                 };
             }
 
@@ -993,7 +994,7 @@ namespace Galilego.Building
                     name = name,
                     wrapMode = TextureWrapMode.Clamp,
                     filterMode = FilterMode.Bilinear,
-                    hideFlags = HideFlags.HideAndDontSave,
+                    hideFlags = RuntimeAssetFlags.Generated,
                 };
             }
 

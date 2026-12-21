@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Galilego.Core;
 using UnityEngine;
 
 namespace Galilego.Spacecraft
@@ -113,7 +114,7 @@ namespace Galilego.Spacecraft
             if (mesh == null)
             {
                 mesh = new Mesh { name = "ProceduralMonitor" };
-                mesh.hideFlags = HideFlags.DontSave;
+                mesh.hideFlags = RuntimeAssetFlags.Generated;
             }
 
             mesh.Clear();
@@ -155,7 +156,7 @@ namespace Galilego.Spacecraft
             {
                 DestroyObject(screenInstance);
                 screenInstance = new Material(screenTemplate) { name = name + "_Screen" };
-                screenInstance.hideFlags = HideFlags.DontSave;
+                screenInstance.hideFlags = RuntimeAssetFlags.Generated;
             }
 
             ApplyContent();
@@ -176,7 +177,7 @@ namespace Galilego.Spacecraft
                         shader = Shader.Find("Standard");
                     }
 
-                    defaultBody = new Material(shader) { hideFlags = HideFlags.DontSave };
+                    defaultBody = new Material(shader) { hideFlags = RuntimeAssetFlags.Generated };
                     if (defaultBody.HasProperty("_BaseColor"))
                     {
                         defaultBody.SetColor("_BaseColor", new Color(0.03f, 0.03f, 0.035f));

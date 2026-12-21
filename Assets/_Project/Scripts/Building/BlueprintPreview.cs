@@ -1,3 +1,4 @@
+using Galilego.Core;
 using Galilego.Spacecraft;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -223,7 +224,7 @@ namespace Galilego.Building
             {
                 scratch = new Texture2D(Width, Height, TextureFormat.RGBA32, false)
                 {
-                    hideFlags = HideFlags.HideAndDontSave,
+                    hideFlags = RuntimeAssetFlags.Generated,
                 };
             }
 
@@ -233,7 +234,7 @@ namespace Galilego.Building
                 {
                     wrapMode = TextureWrapMode.Clamp,
                     filterMode = FilterMode.Bilinear,
-                    hideFlags = HideFlags.HideAndDontSave,
+                    hideFlags = RuntimeAssetFlags.Generated,
                 };
             }
 
@@ -275,7 +276,7 @@ namespace Galilego.Building
 
             rig = new GameObject("BlueprintPreview")
             {
-                hideFlags = HideFlags.HideAndDontSave,
+                hideFlags = RuntimeAssetFlags.GeneratedHidden,
                 layer = Layer,
             };
             rig.transform.position = RigPosition;
@@ -304,7 +305,7 @@ namespace Galilego.Building
             {
                 name = "BlueprintPreviewRT",
                 antiAliasing = 1,
-                hideFlags = HideFlags.HideAndDontSave,
+                hideFlags = RuntimeAssetFlags.Generated,
             };
             target.Create();
             camera.targetTexture = target;
@@ -324,7 +325,7 @@ namespace Galilego.Building
 
             profile = ScriptableObject.CreateInstance<VolumeProfile>();
             profile.name = "BlueprintPreviewProfile";
-            profile.hideFlags = HideFlags.HideAndDontSave;
+            profile.hideFlags = RuntimeAssetFlags.Generated;
 
             var volume = volumeGo.AddComponent<Volume>();
             volume.isGlobal = false;
@@ -358,7 +359,7 @@ namespace Galilego.Building
             floorMaterial = new Material(Shader.Find("HDRP/Unlit"))
             {
                 name = "BlueprintFloor",
-                hideFlags = HideFlags.HideAndDontSave,
+                hideFlags = RuntimeAssetFlags.Generated,
             };
             floorMaterial.SetColor("_UnlitColor", Color.white);
             floorMaterial.SetTexture("_UnlitColorMap", floorTexture);

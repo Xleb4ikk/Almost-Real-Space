@@ -1,3 +1,4 @@
+using Galilego.Core;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -99,12 +100,14 @@ namespace Galilego.Spacecraft
         private MaterialPropertyBlock weldBlock;
 
         private Mesh mesh;
+        private bool ownsMesh;
         private MeshFilter filter;
         private MeshRenderer meshRenderer;
         private GameObject windowGlassRoot;
         private MeshFilter windowGlassFilter;
         private MeshRenderer windowGlassRenderer;
         private Mesh windowGlassMesh;
+        private bool ownsWindowGlassMesh;
         private bool glassHighlight;
         private GameObject glassOutlineRoot;
         private MeshFilter glassOutlineFilter;
@@ -180,11 +183,50 @@ namespace Galilego.Spacecraft
 
             if (mesh == null)
             {
-                mesh = new Mesh { name = "HullRing" };
+                mesh = new Mesh
+                {
+                    name = "HullRing",
+                    hideFlags = RuntimeAssetFlags.Generated,
+                };
+                ownsMesh = true;
                 if (filter != null)
                 {
                     filter.sharedMesh = mesh;
                 }
+            }
+        }
+
+        private void OnDestroy()
+        {
+            DestroyGeneratedMesh(mesh, ownsMesh);
+            DestroyGeneratedMesh(windowGlassMesh, ownsWindowGlassMesh);
+            if (glassOutlineFilter != null)
+            {
+                Mesh outline = glassOutlineFilter.sharedMesh;
+                glassOutlineFilter.sharedMesh = null;
+                DestroyGeneratedMesh(outline, true);
+            }
+
+            mesh = null;
+            windowGlassMesh = null;
+            ownsMesh = false;
+            ownsWindowGlassMesh = false;
+        }
+
+        private static void DestroyGeneratedMesh(Mesh target, bool owned)
+        {
+            if (!owned || target == null)
+            {
+                return;
+            }
+
+            if (Application.isPlaying)
+            {
+                Destroy(target);
+            }
+            else
+            {
+                DestroyImmediate(target);
             }
         }
 
@@ -288,7 +330,7 @@ namespace Galilego.Spacecraft
             {
                 windowGlassRoot = new GameObject("WindowGlass")
                 {
-                    hideFlags = HideFlags.DontSave
+                    hideFlags = RuntimeAssetFlags.GeneratedHidden
                 };
                 windowGlassRoot.transform.SetParent(transform, false);
                 windowGlassRoot.layer = gameObject.layer;
@@ -302,8 +344,9 @@ namespace Galilego.Spacecraft
                 windowGlassMesh = new Mesh
                 {
                     name = "HullRingWindowGlassMesh",
-                    hideFlags = HideFlags.DontSave,
+                    hideFlags = RuntimeAssetFlags.Generated,
                 };
+                ownsWindowGlassMesh = true;
                 windowGlassFilter.sharedMesh = windowGlassMesh;
             }
 

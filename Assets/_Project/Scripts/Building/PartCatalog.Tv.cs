@@ -1,3 +1,4 @@
+using Galilego.Core;
 using Galilego.Spacecraft;
 using UnityEngine;
 
@@ -113,7 +114,7 @@ namespace Galilego.Building
                 return null;
             }
 
-            var material = new Material(shader) { name = name, hideFlags = HideFlags.DontSave };
+            var material = new Material(shader) { name = name, hideFlags = RuntimeAssetFlags.Generated };
             if (material.HasProperty("_UnlitColor"))
             {
                 material.SetColor("_UnlitColor", Color.white);
@@ -158,7 +159,7 @@ namespace Galilego.Building
                 name = "TvStandby",
                 wrapMode = TextureWrapMode.Clamp,
                 filterMode = FilterMode.Bilinear,
-                hideFlags = HideFlags.DontSave,
+                hideFlags = RuntimeAssetFlags.Generated,
             };
 
             var px = new Color32[w * h];

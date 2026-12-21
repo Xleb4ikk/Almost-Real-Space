@@ -1,3 +1,4 @@
+using Galilego.Core;
 using UnityEngine;
 
 namespace Galilego.Spacecraft
@@ -49,6 +50,7 @@ namespace Galilego.Spacecraft
         [Range(0f, 1f)] public float Fill = 1f;
 
         private Mesh mesh;
+        private bool ownsMesh;
 
         /// <summary>Shell area: barrel + two flat caps, m².</summary>
         public float ShellAreaM2
@@ -287,7 +289,8 @@ namespace Galilego.Spacecraft
             MeshFilter filter = GetComponent<MeshFilter>();
             if (mesh == null)
             {
-                mesh = new Mesh { hideFlags = HideFlags.DontSave };
+                mesh = new Mesh { hideFlags = RuntimeAssetFlags.Generated };
+                ownsMesh = true;
             }
 
             FillBody(mesh, Radius, TopRadius > 0.01f ? TopRadius : Radius, Height, Segments, TextureMetersPerTile);
@@ -299,6 +302,26 @@ namespace Galilego.Spacecraft
                 Material,
                 CapMaterial != null ? CapMaterial : Material,
             };
+        }
+
+        private void OnDestroy()
+        {
+            if (!ownsMesh || mesh == null)
+            {
+                return;
+            }
+
+            if (Application.isPlaying)
+            {
+                Destroy(mesh);
+            }
+            else
+            {
+                DestroyImmediate(mesh);
+            }
+
+            mesh = null;
+            ownsMesh = false;
         }
     }
 }

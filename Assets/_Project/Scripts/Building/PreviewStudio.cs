@@ -1,3 +1,4 @@
+using Galilego.Core;
 using UnityEngine;
 
 namespace Galilego.Building
@@ -82,7 +83,7 @@ namespace Galilego.Building
                 wrapMode = TextureWrapMode.Clamp,
                 filterMode = FilterMode.Trilinear,
                 anisoLevel = 8,
-                hideFlags = HideFlags.HideAndDontSave,
+                hideFlags = RuntimeAssetFlags.Generated,
             };
             texture.SetPixels32(pixels);
             texture.Apply(true, false);

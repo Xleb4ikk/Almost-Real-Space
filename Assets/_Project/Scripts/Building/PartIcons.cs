@@ -38,7 +38,71 @@ namespace Galilego.Building
         {
             if (texture != null)
             {
-                overrides[Key(kind, engineId)] = texture;
+                string key = Key(kind, engineId);
+                if (overrides.TryGetValue(key, out Texture2D previous) && previous != null && previous != texture)
+                {
+                    DestroyIcon(previous);
+                }
+
+                overrides[key] = texture;
+            }
+        }
+
+        /// <summary>
+        /// Destroy every cached icon (3D overrides and procedural fallbacks). Called
+        /// when the builder UI is torn down so generated icon textures are not left
+        /// alive for the next Play session in the Editor.
+        /// </summary>
+        public static void ReleaseAll()
+        {
+            var seen = new System.Collections.Generic.HashSet<Texture2D>();
+            foreach (Texture2D icon in overrides.Values)
+            {
+                if (icon != null && seen.Add(icon))
+                {
+                    DestroyIcon(icon);
+                }
+            }
+
+            overrides.Clear();
+            ReleaseIcon(ref engine, seen);
+            ReleaseIcon(ref tank, seen);
+            ReleaseIcon(ref separator, seen);
+            ReleaseIcon(ref hullRing, seen);
+            ReleaseIcon(ref hullRingWindow, seen);
+            ReleaseIcon(ref shelf, seen);
+            ReleaseIcon(ref floor, seen);
+            ReleaseIcon(ref hullCap, seen);
+            ReleaseIcon(ref chair, seen);
+            ReleaseIcon(ref ladder, seen);
+            ReleaseIcon(ref tv, seen);
+            ReleaseIcon(ref joystick, seen);
+        }
+
+        private static void ReleaseIcon(ref Texture2D icon, System.Collections.Generic.HashSet<Texture2D> seen)
+        {
+            if (icon != null && seen.Add(icon))
+            {
+                DestroyIcon(icon);
+            }
+
+            icon = null;
+        }
+
+        private static void DestroyIcon(Texture2D icon)
+        {
+            if (icon == null)
+            {
+                return;
+            }
+
+            if (Application.isPlaying)
+            {
+                Object.Destroy(icon);
+            }
+            else
+            {
+                Object.DestroyImmediate(icon);
             }
         }
 

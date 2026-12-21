@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Galilego.Core;
 using Galilego.Spacecraft;
 using UnityEngine;
 
@@ -802,7 +803,7 @@ namespace Galilego.Building
                 wrapMode = TextureWrapMode.Repeat,
                 filterMode = FilterMode.Bilinear,
                 anisoLevel = 4,
-                hideFlags = HideFlags.DontSave,
+                hideFlags = RuntimeAssetFlags.Generated,
             };
 
             var pixels = new Color32[size * size];
@@ -982,7 +983,7 @@ namespace Galilego.Building
                 wrapMode = TextureWrapMode.Repeat,
                 filterMode = FilterMode.Trilinear,
                 anisoLevel = 8,
-                hideFlags = HideFlags.DontSave,
+                hideFlags = RuntimeAssetFlags.Generated,
             };
 
             var pixels = new Color32[size * size];
@@ -1044,7 +1045,7 @@ namespace Galilego.Building
                 wrapMode = TextureWrapMode.Repeat,
                 filterMode = FilterMode.Trilinear,
                 anisoLevel = 8,
-                hideFlags = HideFlags.DontSave,
+                hideFlags = RuntimeAssetFlags.Generated,
             };
 
             var pixels = new Color32[size * size];
@@ -1143,7 +1144,7 @@ namespace Galilego.Building
             var material = new Material(shader)
             {
                 name = "HullRingWindowGlassOutline",
-                hideFlags = HideFlags.DontSave
+                hideFlags = RuntimeAssetFlags.Generated
             };
             var green = new Color(0.25f, 1.6f, 0.55f, 1f);
             if (material.HasProperty("_UnlitColor"))
@@ -1224,7 +1225,7 @@ namespace Galilego.Building
                 return null;
             }
 
-            var material = new Material(shader) { name = name, hideFlags = HideFlags.DontSave };
+            var material = new Material(shader) { name = name, hideFlags = RuntimeAssetFlags.Generated };
             // The alpha is the opacity of the pane, not a tint: 0.05 leaves 95 %
             // of the view through it and adds 5 % of the glass's own (clear)
             // shading. The colour is a whisper of green from the iron in real
@@ -1281,7 +1282,7 @@ namespace Galilego.Building
                 return null;
             }
 
-            var material = new Material(shader) { name = name, hideFlags = HideFlags.DontSave };
+            var material = new Material(shader) { name = name, hideFlags = RuntimeAssetFlags.Generated };
             material.SetColor("_BaseColor", color);
             material.SetFloat("_Metallic", metallic);
             material.SetFloat("_Smoothness", smoothness);
