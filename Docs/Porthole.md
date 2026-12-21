@@ -79,7 +79,10 @@ steel (flange, bolts, piers, ribs), gasket, glass, armour.
   laminated) with an inner and an outer surface, edge face and a rubber lip
   under the bezel lip. Transparent `HullRingWindowGlass` (no shadow caster).
 * **Armour** — a bronze `PortholeArmor` cage embedded in the outer glass
-  surface: a central hub with a chamfered top, an even number (6–16) of
+  surface: a central hub (a closed boss with chamfered top and bottom; its
+  underside face, normal down, is what the cabin sees through the glass — a
+  round pad where all meridians enter; without it the single-sided hub
+  cylinder reads as a hole at the meridian junction), an even number (6–16) of
   meridians, 1–3 parallel rings, and a thicker collar (`CollarRib = 1.4 ×
   RibRadius`) that **crowns the conical bezel** at the glass rim. Its centre
   sits `0.70 × CollarRib` outside the glass edge and `0.35 × CollarRib`
@@ -91,10 +94,33 @@ steel (flange, bolts, piers, ribs), gasket, glass, armour.
 * **Underside (cabin)** — ceiling liner around the opening, a steel reveal
   tube down to the glass edge, and radial steel ribs under the plate when the
   ring between glass and spigot has room.
-* **Collider** — `HullCapMesh.FillCollider` convex 32-gon prism of the plate
-  (glass is not walk-through). `ProceduralPorthole.RefreshCollider` nulls the
-  mesh before `convex = true` (the M-08 gotcha: otherwise PhysX cooks the
-  display mesh and logs the 256-polygon warning).
+* **Collider** — the real body as a set of **convex** hulls
+  (`PortholeMesh.FillColliders(shape, List<Mesh>)`, owned by
+  `ProceduralPorthole` on a `PortholeCollision` child, one `MeshCollider` per
+  hull):
+  * **ring** — angular sectors of the plate + cone profile (bottom from the
+    reveal to the plate edge, outer wall, plate top, straight slope to the glass
+    lip, reveal wall at the glass radius);
+  * **dome** — sectors × meridian bands of the spherical shell between the
+    inner glass sphere (`SphereRadius − GlassThickness`) and the outer armour
+    radius (`SphereRadius + 1.55·RibRadius`), exact knuckle at the crown;
+  * **hub** — 12-gon prism from the outer crown to the full `Height`.
+  Everything comes from `Measure(shape)`: the opening radius is the glass
+  radius, the cone slope follows the bezel angle up to `EdgeY`, and the dome
+  depth follows the glass radius, so the collider grows and shrinks with the
+  player's two settings. The reveal and the dome cavity are **free space from
+  the cabin** (the crew can enter the dome and is stopped by its inner
+  surface), while the shell stays closed from outside. Sector count is chosen
+  so the plate chord is ≤ 1–3 cm (`ColliderSectors`, 12–40, multiple of 4);
+  dome bands keep the meridian chord near 1 cm, capped at 96 dome hulls
+  (`MaxDomePieces`). At Ø 3 m / default glass / 30°: 24 sectors, 3 bands →
+  24 ring + 72 dome + 1 hub = 97 hulls, ≤ ~1.4 cm chord error. All hulls are
+  convex because `Physics.ComputePenetration` (walking and EVA) ignores
+  non-convex `MeshCollider`s; neighbours share exact faces (no gaps).
+  `ProceduralPorthole.RefreshCollider` reuses the meshes and components, skips
+  a re-cook when the shape signature is unchanged, and nulls `sharedMesh`
+  before `convex = true` then assigns the hull (the M-08 gotcha: otherwise
+  PhysX cooks a stale or display mesh and logs the 256-polygon warning).
 
 ## Materials
 
@@ -110,18 +136,27 @@ M-05 set: `HullRingHull` (plate), `HullRingLiner` (ceiling),
   * `Metrics` — range/default/height/mass for Ø 0.6…10 m rings and the M-05W
     channel. Expected `RESULT=PASS`.
   * `Mesh` — vertex/normal/UV/index integrity, bounds = plate diameter and
-    `Height`, collider prism, mesh reuse, ring extremes. Expected `RESULT=PASS`.
+    `Height`, hub underside present (axis vertex at the hub bottom with a
+    downward normal), `FillColliders` hulls (≥ 20 pieces, vertices outside the reveal
+    and the inner dome sphere, bounds top = `Height`, reveal and inner-dome
+    vertices present, mesh reuse), mesh reuse, ring extremes. Expected
+    `RESULT=PASS`.
   * `Part` — `AddPart` on a ring: parent link, `FloorHole` = glass,
-    `FloorAngle` = cone angle, metrics, 6 submeshes/materials, convex
-    collider, clamping out-of-range glass and angle, no auto lid under
-    `Always`, blueprint DTO, left-drag glass (`0.1 m`) and angle (`5°`) math
-    and ring removal. Expected `RESULT=PASS`.
+    `FloorAngle` = cone angle, metrics, 6 submeshes/materials, convex collider
+    set on the `PortholeCollision` child (all convex/enabled, root has no
+    `MeshCollider`), collider top = `Height` and changes with glass+angle,
+    clamping out-of-range glass and angle, no auto lid under `Always`,
+    blueprint DTO, left-drag glass (`0.1 m`) and angle (`5°`) math and ring
+    removal. Expected `RESULT=PASS`.
 * `AgentScripts/PortholePlayProbe.cs` (Play mode, `run_script`): the real
   builder: aim at ring top → ghost is `ProceduralPorthole` with default glass
-  and 30° → pending angle 45° changes ghost and height → pending glass changes
-  ghost and height → oversized drags clamp (glass to host max, angle to 60°)
-  → `PlaceGhostedPart` → blueprint round-trip keeps the glass diameter and
-  cone angle → ring removal takes the porthole. Expected `PASS failures=0`.
+  and 30° and no colliders → pending angle 45° changes ghost and height →
+  pending glass changes ghost and height → oversized drags clamp (glass to
+  host max, angle to 60°) → `PlaceGhostedPart` → placed hull set → physics
+  queries: a 0.22 m capsule stands in the reveal and the dome cavity is free,
+  the plate ring and the glass shell are solid → blueprint round-trip keeps
+  the glass diameter and cone angle → ring removal takes the porthole.
+  Expected `PASS failures=0`.
 * `AgentScripts/PortholeShot.cs` (edit mode): offscreen studio renders
   (`Screenshots/porthole_row.png`, `porthole_close.png`, `porthole_rim.png`,
   `porthole_inside.png`, `porthole_angles.png`) with min/default/max glass and

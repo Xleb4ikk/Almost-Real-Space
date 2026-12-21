@@ -11,7 +11,8 @@ using UnityEngine;
 /// Play-mode probe of the M-11 top porthole through the real builder:
 /// aiming at a ring top, the in-hand ghost with the default glass, the left-drag
 /// glass change (diameter step 0.1 m, clamped to the host), placement via
-/// PlaceGhostedPart, blueprint round-trip, and removal with the host ring.
+/// PlaceGhostedPart, the convex hull collider set (open reveal/dome cavity,
+/// solid plate and glass), blueprint round-trip, and removal with the host ring.
 ///
 ///   unity command run_script --file AgentScripts/PortholePlayProbe.cs --entry PortholePlayProbe.Run
 /// </summary>
@@ -86,7 +87,7 @@ public static class PortholePlayProbe
                 ? ghost.Root.GetComponent<ProceduralPorthole>() : null;
             Check("ghost is a ProceduralPorthole", ghostPorthole != null
                 && Mathf.Abs(ghostPorthole.GlassRadius - defaultGlass) < 1e-3f
-                && ghost.Root.GetComponent<MeshCollider>() == null,
+                && ghost.Root.GetComponentsInChildren<MeshCollider>(true).Length == 0,
                 ghostPorthole != null ? ghostPorthole.GlassRadius.ToString("F3") : "null");
             Check("default cone angle in ghost", ghostPorthole != null
                 && Mathf.Abs(ghostPorthole.BezelDegrees - PartCatalog.PortholeBezelDefaultDegrees) < 1e-3f
@@ -163,14 +164,51 @@ public static class PortholePlayProbe
             ProceduralPorthole placed = port.Visual != null && port.Visual.Root != null
                 ? port.Visual.Root.GetComponent<ProceduralPorthole>() : null;
             MeshRenderer placedRenderer = placed != null ? placed.GetComponent<MeshRenderer>() : null;
-            MeshCollider placedCollider = placed != null ? placed.GetComponent<MeshCollider>() : null;
+            MeshCollider[] placedColliderSet = placed != null
+                ? placed.GetComponentsInChildren<MeshCollider>(true) : null;
+            bool placedCollidersOk = placed != null
+                && placed.GetComponent<MeshCollider>() == null
+                && placedColliderSet != null && placedColliderSet.Length >= 40
+                && System.Array.TrueForAll(placedColliderSet,
+                    c => c != null && c.convex && c.enabled && c.sharedMesh != null);
             Check("placed visual built", placed != null
                 && Mathf.Abs(placed.GlassRadius - maxGlass) < 1e-3f
                 && Mathf.Abs(placed.BezelDegrees - 45f) < 1e-3f
                 && Mathf.Abs(placed.Height - port.Metrics.Height) < 1e-3f
                 && placedRenderer != null && placedRenderer.sharedMaterials.Length == PortholeMesh.SubmeshCount
-                && placedCollider != null && placedCollider.convex && placedCollider.enabled,
-                placed != null ? "H=" + placed.Height.ToString("F3") : "null");
+                && placedCollidersOk,
+                placed != null ? "H=" + placed.Height.ToString("F3")
+                    + " hulls=" + (placedColliderSet != null ? placedColliderSet.Length : 0) : "null");
+
+            // The collider is the real body, not a flat lid: the reveal and the dome
+            // cavity are open from the cabin, the plate ring and the glass are solid.
+            if (placed != null)
+            {
+                Physics.SyncTransforms();
+                PortholeDims pd = placed.Dims;
+                Transform pt = placed.transform;
+                float innerR = pd.SphereRadius - pd.GlassThickness;
+                float midTheta = pd.EdgeAngle * 0.5f;
+                float sinT = Mathf.Sin(midTheta);
+                float cosT = Mathf.Cos(midTheta);
+                var ownHits = new Collider[64];
+                bool cavityFree = !PortholeOverlaps(
+                    pt, pt.TransformPoint(new Vector3(0f, 0.08f, 0f)),
+                    pt.TransformPoint(new Vector3(0f, 0.42f, 0f)), 0.22f, ownHits);
+                Vector3 cavityPoint = pt.TransformPoint(new Vector3(
+                    sinT * (innerR - 0.05f), pd.CenterY + (cosT * (innerR - 0.05f)), 0f));
+                bool domeFree = !PortholeOverlaps(pt, cavityPoint, cavityPoint, 0.01f, ownHits);
+                Vector3 glassPoint = pt.TransformPoint(new Vector3(
+                    sinT * (innerR + 0.015f), pd.CenterY + (cosT * (innerR + 0.015f)), 0f));
+                bool glassSolid = PortholeOverlaps(pt, glassPoint, glassPoint, 0.01f, ownHits);
+                Vector3 platePoint = pt.TransformPoint(new Vector3(
+                    Mathf.Lerp(pd.Glass, pd.Outer, 0.5f), 0.02f, 0f));
+                bool plateSolid = PortholeOverlaps(pt, platePoint, platePoint, 0.02f, ownHits);
+                Check("porthole opening and dome cavity are free", cavityFree && domeFree,
+                    "rest=" + cavityFree + " dome=" + domeFree);
+                Check("porthole plate and glass are solid", glassSolid && plateSolid,
+                    "glass=" + glassSolid + " plate=" + plateSolid);
+            }
 
             // Blueprint round-trip restores the chosen glass diameter.
             ShipBlueprint bp = builder.CaptureBlueprint("PortholePlayProbe", null);
@@ -206,6 +244,22 @@ public static class PortholePlayProbe
             camera.transform.position = prevCamPos;
             camera.transform.rotation = prevCamRot;
         }
+    }
+
+    /// <summary>Капсула (p1..p2, radius) пересекает коллайдеры иллюминатора?</summary>
+    private static bool PortholeOverlaps(Transform porthole, Vector3 p1, Vector3 p2, float radius,
+        Collider[] buffer)
+    {
+        int count = Physics.OverlapCapsuleNonAlloc(p1, p2, radius, buffer, ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < count; i++)
+        {
+            if (buffer[i] != null && buffer[i].transform.IsChildOf(porthole))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void Aim(Camera camera, SpacecraftBuilder builder, Vector3 eyeSite, Vector3 dirSite)

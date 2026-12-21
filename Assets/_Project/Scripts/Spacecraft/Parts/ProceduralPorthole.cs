@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using Galilego.Core;
 using UnityEngine;
 
 namespace Galilego.Spacecraft
@@ -67,10 +69,16 @@ namespace Galilego.Spacecraft
         public Material ArmorMaterial;
 
         private Mesh mesh;
-        private Mesh colliderMesh;
         private MeshFilter filter;
         private MeshRenderer meshRenderer;
-        private MeshCollider meshCollider;
+
+        // Коллайдер игрока — набор выпуклых тел на дочернем объекте (полость купола
+        // нельзя описать одним выпуклым мешем). Меши и компоненты переиспользуются.
+        private GameObject collisionRoot;
+        private readonly List<Mesh> colliderMeshes = new List<Mesh>();
+        private readonly List<MeshCollider> meshColliders = new List<MeshCollider>();
+        private bool colliderValid;
+        private PortholeShape builtColliderShape;
 
         // Что кольцо показывало при последней подгонке.
         private float seenRadius;
@@ -208,9 +216,12 @@ namespace Galilego.Spacecraft
                 meshRenderer.enabled = visible;
             }
 
-            if (meshCollider != null)
+            for (int i = 0; i < meshColliders.Count; i++)
             {
-                meshCollider.enabled = visible;
+                if (meshColliders[i] != null)
+                {
+                    meshColliders[i].enabled = visible;
+                }
             }
         }
 
@@ -275,9 +286,15 @@ namespace Galilego.Spacecraft
         private void OnDestroy()
         {
             DestroyMesh(mesh);
-            DestroyMesh(colliderMesh);
+            for (int i = 0; i < colliderMeshes.Count; i++)
+            {
+                DestroyMesh(colliderMeshes[i]);
+            }
+
+            colliderMeshes.Clear();
+            meshColliders.Clear();
             mesh = null;
-            colliderMesh = null;
+            collisionRoot = null;
         }
 
         private static void DestroyMesh(Mesh m)
@@ -311,7 +328,7 @@ namespace Galilego.Spacecraft
 
             if (mesh == null)
             {
-                mesh = new Mesh { name = "Porthole", hideFlags = HideFlags.DontSave };
+                mesh = new Mesh { name = "Porthole", hideFlags = RuntimeAssetFlags.Generated };
                 if (filter != null)
                 {
                     filter.sharedMesh = mesh;
@@ -349,49 +366,136 @@ namespace Galilego.Spacecraft
             return new[] { plate, ceiling, steel, gasket, glass, armor };
         }
 
+        /// <summary>
+        /// Коллайдер игрока: набор выпуклых тел по реальной форме детали (кольцо с
+        /// конусом, оболочка купола, ступица) на дочернем объекте. Проём и полость
+        /// купола открыты из кабины: игрок входит в откос и упирается в стекло изнутри,
+        /// а снаружи оболочка замкнута. Параметры следуют за настройками (радиус стекла,
+        /// угол конуса, высота). Меши и компоненты переиспользуются; повторный вызов с
+        /// теми же размерами ничего не перепекает.
+        /// </summary>
         private void RefreshCollider()
         {
             if (!BuildCollider)
             {
-                if (meshCollider != null)
-                {
-                    if (Application.isPlaying)
-                    {
-                        Destroy(meshCollider);
-                    }
-                    else
-                    {
-                        DestroyImmediate(meshCollider);
-                    }
-
-                    meshCollider = null;
-                }
-
+                ClearCollider();
                 return;
             }
 
-            if (colliderMesh == null)
+            PortholeShape shape = Shape;
+            bool same = colliderValid
+                && Mathf.Approximately(builtColliderShape.Radius, shape.Radius)
+                && Mathf.Approximately(builtColliderShape.Overhang, shape.Overhang)
+                && Mathf.Approximately(builtColliderShape.BoreRadius, shape.BoreRadius)
+                && Mathf.Approximately(builtColliderShape.GlassRadius, shape.GlassRadius)
+                && Mathf.Approximately(builtColliderShape.BezelDegrees, shape.BezelDegrees);
+            if (!same)
             {
-                colliderMesh = new Mesh { name = "PortholeCollider", hideFlags = HideFlags.DontSave };
+                BuildColliderSet(shape);
+                builtColliderShape = shape;
+                colliderValid = true;
             }
 
-            PortholeMesh.FillCollider(colliderMesh, Shape);
-
-            if (meshCollider == null)
+            bool visible = !(Host != null && Host.JoinTop);
+            for (int i = 0; i < meshColliders.Count; i++)
             {
-                meshCollider = GetComponent<MeshCollider>();
-                if (meshCollider == null)
+                MeshCollider collider = meshColliders[i];
+                if (collider != null)
                 {
-                    meshCollider = gameObject.AddComponent<MeshCollider>();
+                    collider.enabled = visible;
                 }
             }
+        }
 
-            // Выпуклый и перекукленный заново: порядок как у крышки (см. ProceduralHullCap.RefreshCollider) —
-            // сначала обнуляем меш, потом включаем выпуклость, и только затем даём призму.
-            meshCollider.sharedMesh = null;
-            meshCollider.convex = true;
-            meshCollider.sharedMesh = colliderMesh;
-            meshCollider.enabled = !(Host != null && Host.JoinTop);
+        private void BuildColliderSet(PortholeShape shape)
+        {
+            if (collisionRoot == null)
+            {
+                collisionRoot = new GameObject("PortholeCollision");
+                collisionRoot.transform.SetParent(transform, false);
+                collisionRoot.transform.localPosition = Vector3.zero;
+                collisionRoot.transform.localRotation = Quaternion.identity;
+                collisionRoot.transform.localScale = Vector3.one;
+            }
+
+            int count = PortholeMesh.FillColliders(shape, colliderMeshes);
+            for (int i = colliderMeshes.Count - 1; i >= count; i--)
+            {
+                DestroyMesh(colliderMeshes[i]);
+                colliderMeshes.RemoveAt(i);
+            }
+
+            while (meshColliders.Count < count)
+            {
+                MeshCollider added = collisionRoot.AddComponent<MeshCollider>();
+                added.convex = true;
+                meshColliders.Add(added);
+            }
+
+            for (int i = meshColliders.Count - 1; i >= count; i--)
+            {
+                DestroyCollider(meshColliders[i]);
+                meshColliders.RemoveAt(i);
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                MeshCollider collider = meshColliders[i];
+                // Порядок как у крышки (см. ProceduralHullCap.RefreshCollider): сначала
+                // обнуляем меш, потом включаем выпуклость, и только затем даём
+                // пересобранную оболочку — иначе PhysX оставит старую запечённую.
+                collider.sharedMesh = null;
+                collider.convex = true;
+                collider.sharedMesh = colliderMeshes[i];
+            }
+        }
+
+        private void ClearCollider()
+        {
+            colliderValid = false;
+            for (int i = 0; i < meshColliders.Count; i++)
+            {
+                DestroyCollider(meshColliders[i]);
+            }
+
+            meshColliders.Clear();
+            for (int i = 0; i < colliderMeshes.Count; i++)
+            {
+                DestroyMesh(colliderMeshes[i]);
+            }
+
+            colliderMeshes.Clear();
+            if (collisionRoot != null)
+            {
+                if (Application.isPlaying)
+                {
+                    Destroy(collisionRoot);
+                }
+                else
+                {
+                    DestroyImmediate(collisionRoot);
+                }
+
+                collisionRoot = null;
+            }
+        }
+
+        private static void DestroyCollider(MeshCollider collider)
+        {
+            if (collider == null)
+            {
+                return;
+            }
+
+            collider.enabled = false;
+            if (Application.isPlaying)
+            {
+                Destroy(collider);
+            }
+            else
+            {
+                DestroyImmediate(collider);
+            }
         }
     }
 }

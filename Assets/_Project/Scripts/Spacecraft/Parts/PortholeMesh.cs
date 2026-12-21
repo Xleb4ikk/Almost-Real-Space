@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Galilego.Core;
 using UnityEngine;
 
 namespace Galilego.Spacecraft
@@ -529,11 +530,16 @@ namespace Galilego.Spacecraft
             float theta = d.EdgeAngle;
             const int sides = 8;
 
-            // Ступица: шайба с фаской и двумя пазами под ключ.
+            // Ступица: закрытая шайба с фасками сверху и снизу. Донце обязательно: без него
+            // цилиндр ступицы односторонний, и из кабины сквозь прозрачное стекло на месте
+            // схождения прутьев видна дыра в небо. Донце смотрит вниз (нормаль — в кабину)
+            // и закрывает её круглым кругляшом, в который уходят все меридианы.
             float hub = d.HubRadius;
             float hubBottom = cy + Mathf.Sqrt(Mathf.Max(0f, (rs * rs) - (hub * hub))) - 0.004f;
             float hubChamfer = 0.008f;
-            b.Lathe(nodes, hub, hubBottom, hub, d.HubTop - hubChamfer, SubArmor);
+            b.Lathe(nodes, 0f, hubBottom, hub - hubChamfer, hubBottom, SubArmor);
+            b.Lathe(nodes, hub - hubChamfer, hubBottom, hub, hubBottom + hubChamfer, SubArmor);
+            b.Lathe(nodes, hub, hubBottom + hubChamfer, hub, d.HubTop - hubChamfer, SubArmor);
             b.Lathe(nodes, hub, d.HubTop - hubChamfer, hub - hubChamfer, d.HubTop, SubArmor);
             b.Lathe(nodes, hub - hubChamfer, d.HubTop, 0f, d.HubTop, SubArmor);
 
@@ -625,14 +631,193 @@ namespace Galilego.Spacecraft
 
         // ─── Коллайдер, масса ────────────────────────────────────────────────
 
+        /// <summary>Предел числа выпуклых тел купола (секторы × пояса).</summary>
+        private const int MaxDomePieces = 96;
+
         /// <summary>
-        /// Меш коллайдера для игрока: выпуклая плоская призма по размеру плиты. Стекло для
-        /// игрока непроходимо, поэтому проём тоже закрыт (так же ведёт себя выпуклый MeshCollider).
+        /// Число секторов по окружности: хорда плиты не грубее ~1 см у типового кольца,
+        /// кратно четырём — вершины попадают на оси и X/Z-границы детали точные.
         /// </summary>
-        public static void FillCollider(Mesh target, PortholeShape shape)
+        private static int ColliderSectors(PortholeDims d)
         {
-            HullCapMesh.FillCollider(target, CapShape(shape));
-            target.name = "PortholeCollider";
+            float tol = Mathf.Clamp(0.014f * Mathf.Sqrt(Mathf.Max(0.04f, d.Outer)), 0.010f, 0.030f);
+            float cosine = Mathf.Clamp(1f - (tol / Mathf.Max(0.05f, d.Outer)), 0.9f, 0.999999f);
+            int sectors = Mathf.CeilToInt(Mathf.PI / Mathf.Acos(cosine));
+            sectors = (sectors + 3) & ~3;
+            return Mathf.Clamp(sectors, 12, 40);
+        }
+
+        /// <summary>
+        /// Число поясов купола от вершины к кромке: стрела хорды меридиана ~1 см
+        /// (у больших окон ограничено общим пределом числа тел).
+        /// </summary>
+        private static int ColliderBands(PortholeDims d, int sectors)
+        {
+            float ri = Mathf.Max(0.02f, d.SphereRadius - d.GlassThickness);
+            int bands = Mathf.CeilToInt(d.EdgeAngle * Mathf.Sqrt(ri / 0.08f));
+            bands = Mathf.Max(2, bands);
+            return Mathf.Min(bands, Mathf.Max(2, MaxDomePieces / Mathf.Max(1, sectors)));
+        }
+
+        /// <summary>
+        /// Разбить коллайдер иллюминатора на выпуклые тела по реальной геометрии:
+        /// кольцо плиты с наклонным конусным ободом (секторы по окружности; внутренний
+        /// радиус — радиус стекла, поэтому откос проёма открыт из кабины), оболочка
+        /// купола стекла с каркасом (секторы × пояса; внутренняя поверхность — вписанная
+        /// сфера радиуса стекла, так что полость купола свободна со стороны кабины и
+        /// замкнута снаружи) и ступица на вершине. Число тел и их размеры берутся из
+        /// <see cref="Measure"/>: радиус стекла, угол конуса и высота следуют за
+        /// настройками игрока.
+        ///
+        /// Только выпуклые тела: Physics.ComputePenetration (ходьба и столкновения EVA)
+        /// игнорирует невыпуклые MeshCollider. Щелей между соседними телами нет — они
+        /// делят общие грани: соседние секторы радиальную плоскость, пояса — квад
+        /// меридиана. Меши в targets переиспользуются (лишние не удаляются — это делает
+        /// владелец). Возвращает число заполненных тел.
+        /// </summary>
+        public static int FillColliders(PortholeShape shape, List<Mesh> targets)
+        {
+            PortholeDims d = Measure(shape);
+            int sectors = ColliderSectors(d);
+            int bands = ColliderBands(d, sectors);
+            int total = (sectors * (bands + 1)) + 1;       // кольцо + купол + ступица
+            while (targets.Count < total)
+            {
+                targets.Add(new Mesh { name = "PortholeHull", hideFlags = RuntimeAssetFlags.Generated });
+            }
+
+            int piece = 0;
+            var points = new List<Vector3>(16);
+
+            // ── Кольцо плиты с конусным ободом: выпуклая призма-сектор по профилю (r, y) ──
+            // Профиль выпуклый: низ от проёма до края плиты, борт, верх плиты и единый
+            // наклон к кромке стекла (внешняя фаска плиты 10 мм и юбка 4 мм спрямлены —
+            // расхождение с визуалом ≤ 4 мм), затем стальная губа и откос проёма вниз.
+            float g = d.Glass;
+            float rimR = g + BezelLip;
+            float flangeTop = d.Top + d.FlangeRise;
+            Vector2[] profile =
+            {
+                new Vector2(g, 0f),
+                new Vector2(d.Outer, 0f),
+                new Vector2(d.Outer, d.Top),
+                new Vector2(rimR, flangeTop),
+                new Vector2(g, d.EdgeY),
+            };
+            for (int i = 0; i < sectors; i++)
+            {
+                float phi0 = Tau * i / sectors;
+                float phi1 = Tau * (i + 1) / sectors;
+                float c0 = Mathf.Cos(phi0);
+                float s0 = Mathf.Sin(phi0);
+                float c1 = Mathf.Cos(phi1);
+                float s1 = Mathf.Sin(phi1);
+                points.Clear();
+                for (int k = 0; k < profile.Length; k++)
+                {
+                    Vector2 p = profile[k];
+                    points.Add(new Vector3(p.x * c0, p.y, p.x * s0));
+                }
+
+                for (int k = 0; k < profile.Length; k++)
+                {
+                    Vector2 p = profile[k];
+                    points.Add(new Vector3(p.x * c1, p.y, p.x * s1));
+                }
+
+                FillHull(targets[piece++], points);
+            }
+
+            // ── Купол: выпуклые секторы-пояса между внутренней сферой стекла (ri) и
+            // наружной оболочкой чуть выше каркаса (ro) ──
+            float rs = d.SphereRadius;
+            float ri = Mathf.Max(0.02f, rs - d.GlassThickness);
+            float ro = rs + Mathf.Max(0.01f, d.RibRadius * 1.55f);
+            float cy = d.CenterY;
+            float theta = d.EdgeAngle;
+            for (int k = 0; k < bands; k++)
+            {
+                float thetaA = theta * k / bands;
+                float thetaB = theta * (k + 1) / bands;
+                float sa = Mathf.Sin(thetaA);
+                float ca = Mathf.Cos(thetaA);
+                float sb = Mathf.Sin(thetaB);
+                float cb = Mathf.Cos(thetaB);
+                for (int i = 0; i < sectors; i++)
+                {
+                    float phi0 = Tau * i / sectors;
+                    float phi1 = Tau * (i + 1) / sectors;
+                    float c0 = Mathf.Cos(phi0);
+                    float s0 = Mathf.Sin(phi0);
+                    float c1 = Mathf.Cos(phi1);
+                    float s1 = Mathf.Sin(phi1);
+                    points.Clear();
+                    for (int r = 0; r < 2; r++)
+                    {
+                        float radius = r == 0 ? ri : ro;
+                        if (k == 0)
+                        {
+                            points.Add(new Vector3(0f, cy + radius, 0f));
+                        }
+                        else
+                        {
+                            float ra = radius * sa;
+                            float ya = cy + (radius * ca);
+                            points.Add(new Vector3(ra * c0, ya, ra * s0));
+                            points.Add(new Vector3(ra * c1, ya, ra * s1));
+                        }
+
+                        float rb = radius * sb;
+                        float yb = cy + (radius * cb);
+                        points.Add(new Vector3(rb * c0, yb, rb * s0));
+                        points.Add(new Vector3(rb * c1, yb, rb * s1));
+                    }
+
+                    FillHull(targets[piece++], points);
+                }
+            }
+
+            // ── Ступица на вершине купола: двенадцатигранная призма до полной высоты детали ──
+            float hub = d.HubRadius;
+            float hubBase = cy + Mathf.Sqrt(Mathf.Max(0f, (rs * rs) - (hub * hub)));
+            const int hubSides = 12;
+            points.Clear();
+            for (int pass = 0; pass < 2; pass++)
+            {
+                float y = pass == 0 ? hubBase : d.Height;
+                for (int i = 0; i < hubSides; i++)
+                {
+                    float a = Tau * i / hubSides;
+                    points.Add(new Vector3(hub * Mathf.Cos(a), y, hub * Mathf.Sin(a)));
+                }
+            }
+
+            FillHull(targets[piece++], points);
+            return piece;
+        }
+
+        /// <summary>
+        /// Заполнить целевой меш набором вершин выпуклого тела. PhysX строит выпуклую
+        /// оболочку по облаку вершин; треугольники — веер от нулевой вершины (как в
+        /// OrionCollisionBuilder), связность для оболочки не важна.
+        /// </summary>
+        private static void FillHull(Mesh target, List<Vector3> points)
+        {
+            target.Clear();
+            target.name = "PortholeHull";
+            target.SetVertices(points);
+            int n = points.Count;
+            var triangles = new int[Mathf.Max(0, n - 2) * 3];
+            for (int i = 1; i + 1 < n; i++)
+            {
+                int t = (i - 1) * 3;
+                triangles[t] = 0;
+                triangles[t + 1] = i;
+                triangles[t + 2] = i + 1;
+            }
+
+            target.SetTriangles(triangles, 0, false);
+            target.RecalculateBounds();
         }
 
         /// <summary>
