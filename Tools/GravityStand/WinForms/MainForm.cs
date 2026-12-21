@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -127,21 +128,47 @@ namespace GravityStand.Win
         private double lastListUpdate = -10d;
         private double lastPlayTick = 0d;
 
-        // Background job (shared with worker thread under jobLock)
-        private readonly object jobLock = new object();
-        private readonly List<string> pendingLogs = new List<string>();
+        // Background job: the worker publishes progress lock-free (Volatile/Interlocked),
+        // the UI timer only reads. The UI thread must never block on a lock shared with
+        // a background thread: when that thread is starved by other work (the pool is
+        // BelowNormal), the message pump freezes and Windows marks the window
+        // "(Не отвечает)".
+        private readonly ConcurrentQueue<string> pendingLogs = new ConcurrentQueue<string>();
         private Thread workerThread;
-        private bool jobRunning;
+        private bool jobRunning;            // UI thread only
         private volatile bool cancelRequested;
-        private bool workerDone;
-        private string workerError;
-        private GravityStandBakeInfo workerInfo;
-        private GravityStandEphemerisService.LoadedEphemeris workerLoaded;
-        private GravityStandVerificationSummary workerVerify;
-        private double workerProgress;
-        private string workerMessage = "";
-        private bool workerWasLoadOnly;
+        private volatile bool workerDone;
+        private long workerProgressBits;    // double bits, Interlocked/Volatile
+        private string workerMessage = "";  // Volatile.Read/Write
+        private volatile WorkerOutcome workerOutcome;
+        private bool workerWasLoadOnly;     // UI thread only, set before start
         private double jobStart;
+        private double lastProgressValue = -1d;   // UI thread only
+        private double lastProgressChangeTime;    // UI thread only, seconds since jobStart
+
+        private sealed class WorkerOutcome
+        {
+            public string Error;
+            public GravityStandBakeInfo Info;
+            public GravityStandEphemerisService.LoadedEphemeris Loaded;
+            public GravityStandVerificationSummary Verify;
+        }
+
+        private void SetWorkerProgress(double progress, string message)
+        {
+            Interlocked.Exchange(ref workerProgressBits, BitConverter.DoubleToInt64Bits(progress));
+            Volatile.Write(ref workerMessage, message ?? "");
+        }
+
+        private double GetWorkerProgress()
+        {
+            return BitConverter.Int64BitsToDouble(Interlocked.Read(ref workerProgressBits));
+        }
+
+        private string GetWorkerMessage()
+        {
+            return Volatile.Read(ref workerMessage) ?? "";
+        }
 
         private readonly List<string> logLines = new List<string>(1024);
 
@@ -2100,18 +2127,13 @@ namespace GravityStand.Win
             if (jobRunning) { AddLog("Дождитесь окончания текущей операции."); return; }
             jobRunning = true;
             workerDone = false;
-            workerError = null;
-            workerInfo = null;
-            workerLoaded = null;
-            workerVerify = null;
+            workerOutcome = null;
             workerWasLoadOnly = true;
             cancelRequested = false;
             jobStart = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
-            lock (jobLock)
-            {
-                workerProgress = 0d;
-                workerMessage = "загрузка эфемерид…";
-            }
+            lastProgressValue = -1d;
+            lastProgressChangeTime = 0d;
+            SetWorkerProgress(0d, "загрузка эфемерид…");
 
             SetJobUi(true);
             progressBar.Value = 50;
@@ -2121,6 +2143,7 @@ namespace GravityStand.Win
             double expected = endSeconds;
             workerThread = new Thread(() =>
             {
+                var outcome = new WorkerOutcome();
                 try
                 {
                     GravityStandBakeInfo info = GravityStandEphemerisService.TryReadMeta(dirCopy);
@@ -2148,21 +2171,19 @@ namespace GravityStand.Win
                     }
 
                     GravityStandVerificationSummary verifyResult = GravityStandEphemerisService.Verify(dataset, loadedResult.System, info.spanSeconds);
-                    lock (jobLock)
-                    {
-                        workerInfo = info;
-                        workerLoaded = loadedResult;
-                        workerVerify = verifyResult;
-                        workerMessage = prebaked ? "предвычислено" : "из кэша";
-                    }
+                    outcome.Info = info;
+                    outcome.Loaded = loadedResult;
+                    outcome.Verify = verifyResult;
+                    SetWorkerProgress(1d, prebaked ? "предвычислено" : "из кэша");
                 }
                 catch (Exception ex)
                 {
-                    lock (jobLock) { workerError = ex.GetType().Name + ": " + ex.Message; }
+                    outcome.Error = ex.GetType().Name + ": " + ex.Message;
                     EnqueueWorkerLog("ОШИБКА загрузки эфемерид: " + ex.Message);
                 }
                 finally
                 {
+                    workerOutcome = outcome;
                     workerDone = true;
                 }
             }) { IsBackground = true, Name = "GravityStandLoad", Priority = ThreadPriority.BelowNormal };
@@ -2174,18 +2195,13 @@ namespace GravityStand.Win
             if (jobRunning) { AddLog("Операция уже выполняется."); return; }
             jobRunning = true;
             workerDone = false;
-            workerError = null;
-            workerInfo = null;
-            workerLoaded = null;
-            workerVerify = null;
+            workerOutcome = null;
             workerWasLoadOnly = false;
             cancelRequested = false;
             jobStart = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
-            lock (jobLock)
-            {
-                workerProgress = 0d;
-                workerMessage = "старт…";
-            }
+            lastProgressValue = -1d;
+            lastProgressChangeTime = 0d;
+            SetWorkerProgress(0d, "старт…");
 
             SetJobUi(true);
             progressBar.Value = 0;
@@ -2214,51 +2230,38 @@ namespace GravityStand.Win
             string perturberPath = DataPaths.PerturberPath;
             workerThread = new Thread(() =>
             {
+                var outcome = new WorkerOutcome();
                 try
                 {
                     GravityStandBakeInfo info = GravityStandEphemerisService.Bake(
                         dataset, endCopy, dirCopy, settings,
-                        (progress, message) =>
-                        {
-                            lock (jobLock)
-                            {
-                                workerProgress = progress;
-                                workerMessage = message;
-                            }
-                        },
+                        (progress, message) => SetWorkerProgress(progress, message),
                         () => cancelRequested,
                         perturberPath);
-                    lock (jobLock)
-                    {
-                        workerInfo = info;
-                        workerMessage = "загрузка в память…";
-                        workerProgress = 0.97d;
-                    }
+                    outcome.Info = info;
+                    SetWorkerProgress(0.97d, "загрузка в память…");
 
                     EnqueueWorkerLog("Выпечка завершена за " + info.bakeSeconds.ToString("F1", CultureInfo.InvariantCulture) + " с; загрузка в память…");
                     GravityStandEphemerisService.LoadedEphemeris loadedResult = GravityStandEphemerisService.Load(
                         dataset, dirCopy, info.spanSeconds, msg => EnqueueWorkerLog(msg));
                     GravityStandVerificationSummary verifyResult = GravityStandEphemerisService.Verify(dataset, loadedResult.System, info.spanSeconds);
-                    lock (jobLock)
-                    {
-                        workerLoaded = loadedResult;
-                        workerVerify = verifyResult;
-                        workerProgress = 1d;
-                        workerMessage = "готово";
-                    }
+                    outcome.Loaded = loadedResult;
+                    outcome.Verify = verifyResult;
+                    SetWorkerProgress(1d, "готово");
                 }
                 catch (OperationCanceledException)
                 {
-                    lock (jobLock) { workerError = "ОТМЕНЕНО"; }
+                    outcome.Error = "ОТМЕНЕНО";
                     EnqueueWorkerLog("Выпечка эфемерид отменена пользователем.");
                 }
                 catch (Exception ex)
                 {
-                    lock (jobLock) { workerError = ex.GetType().Name + ": " + ex.Message; }
+                    outcome.Error = ex.GetType().Name + ": " + ex.Message;
                     EnqueueWorkerLog("ОШИБКА выпечки: " + ex.Message);
                 }
                 finally
                 {
+                    workerOutcome = outcome;
                     workerDone = true;
                 }
             }) { IsBackground = true, Name = "GravityStandBake", Priority = ThreadPriority.BelowNormal };
@@ -2267,7 +2270,7 @@ namespace GravityStand.Win
 
         private void EnqueueWorkerLog(string message)
         {
-            lock (pendingLogs) { pendingLogs.Add(message); }
+            pendingLogs.Enqueue(message);
         }
 
         private void SetJobUi(bool running)
@@ -2395,10 +2398,15 @@ namespace GravityStand.Win
             if (plannerTab != null) plannerTab.Tick();
             if (jobRunning)
             {
-                double progress;
-                string message;
-                lock (jobLock) { progress = workerProgress; message = workerMessage; }
+                double progress = GetWorkerProgress();
+                string message = GetWorkerMessage();
                 double elapsed = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency - jobStart;
+                if (progress != lastProgressValue)
+                {
+                    lastProgressValue = progress;
+                    lastProgressChangeTime = elapsed;
+                }
+
                 if (!workerWasLoadOnly)
                 {
                     progressBar.Value = Math.Max(0, Math.Min(1000, (int)(progress * 1000d)));
@@ -2409,7 +2417,8 @@ namespace GravityStand.Win
                         eta = " · осталось ~" + Math.Max(0d, totalEst - elapsed).ToString("F0", CultureInfo.InvariantCulture) + " с";
                     }
 
-                    progressLabel.Text = "выпечка " + (progress * 100d).ToString("F1", CultureInfo.InvariantCulture) + "% · " + message + " · " + elapsed.ToString("F1", CultureInfo.InvariantCulture) + " с" + eta;
+                    string waitHint = progress < 1d && elapsed - lastProgressChangeTime > 5d ? " · ожидание CPU (машина занята)" : "";
+                    progressLabel.Text = "выпечка " + (progress * 100d).ToString("F1", CultureInfo.InvariantCulture) + "% · " + message + " · " + elapsed.ToString("F1", CultureInfo.InvariantCulture) + " с" + eta + waitHint;
                 }
                 else
                 {
@@ -2461,19 +2470,10 @@ namespace GravityStand.Win
 
         private void DrainWorkerLogs()
         {
-            List<string> copy = null;
-            lock (pendingLogs)
+            string s;
+            while (pendingLogs.TryDequeue(out s))
             {
-                if (pendingLogs.Count > 0)
-                {
-                    copy = new List<string>(pendingLogs);
-                    pendingLogs.Clear();
-                }
-            }
-
-            if (copy != null)
-            {
-                foreach (string s in copy) AddLog(s);
+                AddLog(s);
             }
         }
 
@@ -2481,18 +2481,12 @@ namespace GravityStand.Win
         {
             jobRunning = false;
             SetJobUi(false);
-            string error;
-            GravityStandBakeInfo info;
-            GravityStandEphemerisService.LoadedEphemeris loadedResult;
-            GravityStandVerificationSummary verifyResult;
+            WorkerOutcome outcome = workerOutcome;
+            string error = outcome != null ? outcome.Error : "Фоновая задача завершилась без результата.";
+            GravityStandBakeInfo info = outcome != null ? outcome.Info : null;
+            GravityStandEphemerisService.LoadedEphemeris loadedResult = outcome != null ? outcome.Loaded : null;
+            GravityStandVerificationSummary verifyResult = outcome != null ? outcome.Verify : null;
             bool loadOnly = workerWasLoadOnly;
-            lock (jobLock)
-            {
-                error = workerError;
-                info = workerInfo;
-                loadedResult = workerLoaded;
-                verifyResult = workerVerify;
-            }
 
             if (!string.IsNullOrEmpty(error))
             {
@@ -2506,7 +2500,10 @@ namespace GravityStand.Win
                     progressLabel.Text = "ошибка: " + error;
                     statusMain.Text = "ошибка";
                     AddLog("ОШИБКА: " + error);
-                    MessageBox.Show(this, error, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    if (outcome != null)
+                    {
+                        MessageBox.Show(this, error, "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
                 }
 
                 RefreshEphemerisCombo(loaded != null ? loaded.Directory : null);
@@ -2560,7 +2557,7 @@ namespace GravityStand.Win
                 + (info.bakeSeconds > 0d ? " · выпечка " + info.bakeSeconds.ToString("F1", CultureInfo.InvariantCulture) + " с" : "");
             statusMain.Text = "загружено: " + info.endUtc + " · " + loadedResult.BodyCount + " тел · "
                 + (loadedResult.InMemory ? "коэффициенты в RAM" : "файлы");
-            statusRight.Text = "DOP853 · шаг 900 с · 1PN Солнце · J2/J4/J6 · DE441" +
+            statusRight.Text = "DOP853 · шаг 900 с · " + (info.useEih1Pn ? "1PN EIH" : "1PN Солнце") + " · J2/J4/J6 · DE441" +
                 (info.perturberCount > 0 ? "(" + info.perturberCount + ")" : "") + " · " + FormatCompressionTag(info);
             Text = "Gravity Stand — Солнечная система · 100 тел · " + dataset.epochUtc + " → " + info.endUtc;
 
@@ -3517,7 +3514,7 @@ namespace GravityStand.Win
                 string text = "ready=" + ProductReadyTask.IsCompleted + " loaded=" + (loaded != null) + " bodies=" + (dataset != null ? dataset.Count : 0)
                     + " span=" + spanSeconds.ToString("F0", CultureInfo.InvariantCulture) + "\r\n"
                     + "verify=" + (verification != null ? verification.worstBaryKm.ToString("F2", CultureInfo.InvariantCulture) : "null") + "\r\n"
-                    + "jobRunning=" + jobRunning + " workerDone=" + workerDone + " workerError=" + workerError + " smEnd=" + smokeEnd + "\r\n"
+                    + "jobRunning=" + jobRunning + " workerDone=" + workerDone + " workerError=" + (workerOutcome != null ? workerOutcome.Error : null) + " smEnd=" + smokeEnd + "\r\n"
                     + "ephemerisCombo=" + (ephemerisCombo != null ? ephemerisCombo.Text : "null") + "\r\n"
                     + "ephemerisItems=" + ephemerisEntries.Count.ToString(CultureInfo.InvariantCulture) + "\r\n"
                     + "ephemerisList=" + FormatEphemerisListForSmoke() + "\r\n"
