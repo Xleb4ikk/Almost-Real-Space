@@ -100,6 +100,7 @@ fields in YAML get the same defaults and therefore the same product.
 | `UseBodyOblateness` | `false` | Adds zonal harmonics `J2/J4/J6` of every body that has them (`OrbitingBody.J2/J4/J6`, `J2ReferenceRadius`, `SpinAxis = NorthPoleDirection`). Each oblate body P acts on every other body j (not just direct children) inside `PhysicsSolver.J2CutoffRadii · R_ref` (100 R; 50 R excluded the Earth–Moon pair at 60.3 R_E and Saturn–Iapetus at 59.1 R_S). The reaction `a_P −= (μ_j/μ_P)·a_j` is applied to P, so total momentum and the system barycentre are conserved. J2 uses the exact closed form of `PhysicsSolver.CalculateJ2Acceleration`; J4/J6 use the standard Legendre expansion. |
 | `UseDe441Perturbers` | `false` | Adds the hidden DE441 small-body layer attached through `StarSystem.De441Perturbers` (`De441PerturberSet`, file `Assets/StreamingAssets/GravityStand/perturbers_1970.bin`, 378 bodies: 337 asteroids + 5 KBOs + 36 KBO-ring points). Coupling follows the JPL reference split: planetary main bodies (Sun, 8 planets, 21 moons, Pluto/Charon) feel all 378; small-body main bodies (the 6 main asteroids + 63 TNOs, marked `OrbitingBody.De441SmallBodySolution` by `SolarSystem100Builder`) feel only the hidden SB441-N16 subset (10 asteroids; together with the 6 main asteroids = 16 most massive main-belt perturbers, matching Horizons small-body solutions on DE441 planets); hidden bodies feel the interacting main bodies but not each other (O(N·M)). Giant-planet/Pluto satellite systems are externally coupled as point masses at their system barycentre (`OrbitingBody.De441CollapseSatelliteSystem`, `AddSystemBarycentreCouplings`) while internal/tidal relative acceleration stays exact and main-body momentum is conserved; Earth-Moon stays explicit. The layer is not part of `AllBodies`, the display lists or the runtime ship gravity field. Fails loudly if the flag is on and no set is attached. |
 | `Solar1Pn` | `false` | Sun-only 1PN for main bodies (already used by the Gravity Stand). |
+| `UseEih1Pn` | `false` | Full EIH/PPN N-body 1PN (β = γ = 1; Moyer 2003, Park et al. 2021) for all main bodies (the 100-body list: Sun, planets, moons, Pluto/Charon, main asteroids/TNOs). The standard bracket, velocity and `(7/2)·a_j` terms are added as `a_EIH − a_Newton_main` on top of the Newtonian + zonal rows; `Solar1Pn` is ignored when this flag is on. Hidden DE441 perturbers stay Newtonian and are not EIH sources (their potentials/accelerations are below the metre level for this span). Requires `Dop853Fixed`. It includes the external-potential terms `(−4Φ_i − Φ_j)/c²` that the Sun-only test-particle 1PN lacks: for Earth–Moon this is `−5Φ☉/c² = −4.93×10⁻⁸` of the mutual attraction (and scales with the Sun's potential at the planet, so it is ≈19× weaker at Uranus). The Gravity Stand enables it by default. One-year check (1970→1971, `--eih --j2`, 99 bodies + perturbers): Moon 4.03 km → 0.31 km; 5.02-year full NASA grid Moon max 1.37 km (was ~4 km/year); 20-year EIH+J2 without the DE441 small-body layer (needed for planets, weak on the Moon) Moon max 4.66 km vs 79.74 km before; Mercury/Earth/Venus all improve. The pool runs the EIH pass as a second parallel phase on the same worker threads. |
 | `UseUniformSteps` | `false` | Uniform DOP853 steps + Hermite sampling of Chebyshev nodes (Gravity Stand uses it; ~6× faster on 100 bodies). |
 | `MinSegmentSeconds`, `MaxSegmentSeconds`, `SegmentPeriodDivisor` | `2 d`, `64 d`, `4` | Configurable default segment rule; lower `MinSegmentSeconds` (e.g. `0.05 d`) for moons with period < 2 days, or set the non-serialized `StarSystemAuthoring.SegmentLengthFor` callback. Defaults match the old hard-coded rule. |
 
@@ -161,16 +162,20 @@ the Legendre potential (≤1.6×10⁻⁹), zonal reaction momentum conservation 
 nodal/apsidal precession against analytic rates (0.01%/0.7%, both DOP853 branches and RKN12),
 and relative energy conservation with a huge reaction (3.99×10⁻¹⁰ over 10 days).
 
-Full Gravity Stand bake 1970-01-01 → 1990-01-01 (20 calendar years, 20.0137 365-day years):
-**99 bodies, 138 943 segments, 43 357 641 bytes (41.35 MiB), 302.8 s (16 workers), peak working
+Full Gravity Stand bake 1970-01-01 → 1990-01-01 (20 calendar years, 20.0137 365-day years,
+re-baked 2026-12-20 with full EIH+J2+DE441 and the URA182 Uranian moon masses):
+**99 bodies, 138 943 segments, 43 357 641 bytes (41.35 MiB), 832.4 s (16 workers), peak working
 set 37.6 MB**. Against Horizons DE441 over the 21 annual epochs 1970–1990: planet centres are
-all ≤1.69 km (Mercury 1.69, Venus 0.06, Earth 1.11, Mars 0.47, Jupiter 0.10, Saturn 0.23,
-Uranus 0.51, Neptune 1.22 km); Moon 79.74 km; system barycentres are Earth 0.32, Jupiter 0.09,
-Saturn 0.06, Uranus 0.13, Neptune 0.31 km. Moon residuals are larger than over the old 13.4-year
-span (Titania 13 284 km, Triton 5 477 km, Oberon 5 325 km at 1990-01-01); Io/Europa/Ganymede/
-Enceladus/Dione/Rhea are much tighter with the J2/C22 satellite terms. TNOs: Eris 1.18, Haumea
-3.93, Makemake 6.47, Sedna 8.03 km. Main-belt asteroid residuals remain km-scale (Ceres 14.16,
-Vesta 13.72, Pallas 9.52, Hygiea 2.17, Interamnia 0.78, 52 Europa 3.94 km) — the simplified
-N-body model (Sun-only 1PN, N16 coupling on DE441 planet trajectories, mutual/one-way differences
-against Horizons SB441-N16) is not the full JPL EIH/373-body solution; no NASA coefficients were
-fitted. Detailed tables, causes and remaining limitations are in `Tools/GravityStand/README.md`.
+all ≤1.36 km (Mercury 0.16, Venus 0.42, Earth 0.46, Mars 0.013, Jupiter 0.22, Saturn 0.37,
+Uranus 0.17, Neptune 1.36 km; Pluto 41.6 km); Moon 4.30 km; system barycentres are Earth 0.44,
+Jupiter 0.24, Saturn 0.24, Uranus 0.17, Neptune 0.40 km. Moons at 1990-01-01: Miranda 46.5,
+Ariel 362.2, Umbriel 365.1, Titania 235.1 (was 13 284 km with the old satellite GMs — Oberon
+205.34 instead of URA182 214.20984 — see `Tools/GravityStand/README.md`), Oberon 348.7 (was 5 325),
+Triton 5 490.8, Proteus 7 377.6 (worst body of the NASA grid), Charon 339.0; Io/Europa/Ganymede/
+Callisto 125–247 km; Enceladus 565.3, Tethys 2 229.6, Dione 249.1, Rhea 350.2, Titan 844.5,
+Iapetus 110.8 km. TNOs: Eris 1.01, Haumea 4.14, Makemake 6.37, Sedna 7.98 km. Main-belt asteroid
+residuals remain km-scale (Ceres 14.06, Vesta 13.60, Pallas 9.74, Hygiea 2.81, Interamnia 1.00,
+52 Europa 4.37 km) — the simplified N-body model (EIH, N16 coupling on DE441 planet trajectories,
+mutual/one-way differences against Horizons SB441-N16) is not the full JPL 373-body solution;
+no NASA coefficients were fitted. Detailed tables, causes and remaining limitations are in
+`Tools/GravityStand/README.md`.

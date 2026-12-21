@@ -72,6 +72,13 @@ namespace Galilego.Universe
         public bool Solar1Pn;
 
         /// <summary>
+        /// Opt-in full EIH/Ppn N-body 1PN (all main bodies) instead of the Sun-only
+        /// test-particle 1PN above. When true the Solar1Pn switch is ignored (the full
+        /// EIH expression already contains the solar 1PN term). Requires Dop853Fixed.
+        /// </summary>
+        public bool UseEih1Pn;
+
+        /// <summary>
         /// Gravity Stand opt-in fast bake (DOP853 fixed only): integrate on a uniform
         /// fixed step h = min(MaxStepSeconds, phase budget) without stopping at every
         /// Chebyshev node, and sample each body's Lobatto nodes by quintic Hermite
@@ -102,10 +109,10 @@ namespace Galilego.Universe
         /// <summary>Validates the ranges; throws loudly on garbage.</summary>
         public void Validate()
         {
-            if ((Solar1Pn || UseUniformSteps) && Integrator != BakeIntegrator.Dop853Fixed)
+            if ((Solar1Pn || UseUniformSteps || UseEih1Pn) && Integrator != BakeIntegrator.Dop853Fixed)
             {
                 throw new InvalidOperationException(
-                    "Solar1Pn / UseUniformSteps require BakeIntegrator.Dop853Fixed (RKN12 handles y''=f(y) only).");
+                    "Solar1Pn / UseEih1Pn / UseUniformSteps require BakeIntegrator.Dop853Fixed (RKN12 handles y''=f(y) only).");
             }
 
             if (Integrator != BakeIntegrator.Dop853Fixed && Integrator != BakeIntegrator.Rkn1210Adaptive)
@@ -862,7 +869,7 @@ namespace Galilego.Universe
             int n = bodies.Count; // main (visible) bodies
             int nPert = perturberSet != null ? perturberSet.Count : 0;
             int nTot = n + nPert;
-            bool useExtendedMaterial = config.UseBodyOblateness || config.UseDe441Perturbers;
+            bool useExtendedMaterial = config.UseBodyOblateness || config.UseDe441Perturbers || config.UseEih1Pn;
             double g = PhysicsSolver.GravitationalConstant;
             double[] m = new double[nTot];
             double[] p = new double[3 * nTot];
@@ -1100,7 +1107,7 @@ namespace Galilego.Universe
         ForceModel forceModel = null;
         if (useExtendedMaterial)
         {
-            forceModel = BuildForceModel(bodies, m, g, n, nTot, config.Solar1Pn, config.UseBodyOblateness, perturberSet);
+            forceModel = BuildForceModel(bodies, m, g, n, nTot, config.Solar1Pn, config.UseEih1Pn, config.UseBodyOblateness, perturberSet);
             extPool = nTot >= ParallelAccelBodies ? new ExtendedAccelPool(nTot, forceModel) : null;
         }
         else
@@ -1440,7 +1447,7 @@ namespace Galilego.Universe
             De441PerturberSet perturberSet = ResolvePerturberSet(sys, config.UseDe441Perturbers);
             int nPert = perturberSet != null ? perturberSet.Count : 0;
             int nTot = n + nPert;
-            bool useExtendedMaterial = config.UseBodyOblateness || config.UseDe441Perturbers;
+            bool useExtendedMaterial = config.UseBodyOblateness || config.UseDe441Perturbers || config.UseEih1Pn;
             double g = PhysicsSolver.GravitationalConstant;
             double[] m = new double[nTot];
             double[] p = new double[3 * nTot];
@@ -1634,7 +1641,7 @@ namespace Galilego.Universe
             ForceModel forceModel = null;
             if (useExtendedMaterial)
             {
-                forceModel = BuildForceModel(bodies, m, g, n, nTot, config.Solar1Pn, config.UseBodyOblateness, perturberSet);
+                forceModel = BuildForceModel(bodies, m, g, n, nTot, config.Solar1Pn, config.UseEih1Pn, config.UseBodyOblateness, perturberSet);
                 extPool = nTot >= ParallelAccelBodies ? new ExtendedAccelPool(nTot, forceModel) : null;
             }
             else
@@ -2135,6 +2142,10 @@ namespace Galilego.Universe
             public double G;
             public double[] M;
             public bool Solar1Pn;
+            public bool UseEih1Pn;
+            public double[] EihMu;   // main-body GM, m^3/s^2 (length MainCount)
+            public double[] EihPot;  // scratch: gravitational potential sum, m^2/s^2
+            public double[] EihAn;   // scratch: Newtonian acceleration of main bodies (3 * MainCount)
             public ZonalSource[] Zonal; // only bodies with J2/J4/J6 != 0 (main bodies)
             public SatelliteQuadrupolePair[] SatelliteQuadrupolePairs; // tidally locked satellites with J2/C22 != 0
             public int[] BodyZonalIndex; // length TotalCount: index into Zonal or -1
@@ -2181,7 +2192,7 @@ namespace Galilego.Universe
 
         private static ForceModel BuildForceModel(
             System.Collections.Generic.IReadOnlyList<OrbitingBody> bodies, double[] m, double g,
-            int mainCount, int totalCount, bool solar1Pn, bool useOblateness,
+            int mainCount, int totalCount, bool solar1Pn, bool useEih1Pn, bool useOblateness,
             De441PerturberSet perturberSet)
         {
             var model = new ForceModel
@@ -2190,11 +2201,22 @@ namespace Galilego.Universe
                 TotalCount = totalCount,
                 G = g,
                 M = m,
-                Solar1Pn = solar1Pn,
+                Solar1Pn = solar1Pn && !useEih1Pn,
+                UseEih1Pn = useEih1Pn,
                 BodyZonalIndex = new int[totalCount],
                 MainIsSmallBody = new bool[mainCount],
                 PerturberIsN16 = new bool[totalCount]
             };
+            if (useEih1Pn)
+            {
+                model.EihMu = new double[mainCount];
+                model.EihPot = new double[mainCount];
+                model.EihAn = new double[3 * mainCount];
+                for (int i = 0; i < mainCount; i++)
+                {
+                    model.EihMu[i] = g * m[i];
+                }
+            }
             for (int i = 0; i < totalCount; i++)
             {
                 model.BodyZonalIndex[i] = -1;
@@ -2523,6 +2545,10 @@ namespace Galilego.Universe
                 // bodies; small-body solutions (SB441-N16) feel only the hidden
                 // SB441-N16 asteroids (the rest of the 16 are main bodies here).
                 bool mainSmall = fm.MainIsSmallBody[i];
+                double eihAx = 0d;
+                double eihAy = 0d;
+                double eihAz = 0d;
+                double eihPot = 0d;
                 for (int j = 0; j < i; j++)
                 {
                     int j3 = 3 * j;
@@ -2535,6 +2561,13 @@ namespace Galilego.Universe
                     ax += f * dx;
                     ay += f * dy;
                     az += f * dz;
+                    if (fm.UseEih1Pn)
+                    {
+                        eihAx += f * dx;
+                        eihAy += f * dy;
+                        eihAz += f * dz;
+                        eihPot += f * r2;
+                    }
                 }
 
                 for (int j = i + 1; j < nMain; j++)
@@ -2549,6 +2582,21 @@ namespace Galilego.Universe
                     ax += f * dx;
                     ay += f * dy;
                     az += f * dz;
+                    if (fm.UseEih1Pn)
+                    {
+                        eihAx += f * dx;
+                        eihAy += f * dy;
+                        eihAz += f * dz;
+                        eihPot += f * r2;
+                    }
+                }
+
+                if (fm.UseEih1Pn)
+                {
+                    fm.EihAn[i3] = eihAx;
+                    fm.EihAn[i3 + 1] = eihAy;
+                    fm.EihAn[i3 + 2] = eihAz;
+                    fm.EihPot[i] = eihPot;
                 }
 
                 if (mainSmall)
@@ -2986,30 +3034,176 @@ namespace Galilego.Universe
             {
                 AddSystemBarycentreCouplings(p, a, fm);
             }
+
+            if (fm.UseEih1Pn)
+            {
+                AddEih1Pn(p, v, a, fm);
+            }
         }
 
         /// <summary>
-        /// Persistent spin-worker pool for the extended force model (n >= 64). Rows are
+        /// Full EIH/PPN N-body 1PN acceleration (beta = gamma = 1) for the main bodies
+        /// (Moyer 2003; Park et al. 2021, AJ 161:105). Added as the difference
+        /// a_EIH - a_Newtonian_main to the already accumulated Newtonian + zonal rows;
+        /// the Solar1Pn test-particle row term is suppressed when UseEih1Pn is true.
+        /// The hidden DE441 perturbers stay Newtonian and are not EIH sources in this pass.
+        /// </summary>
+        private static void AddEih1Pn(double[] p, double[] v, double[] a, ForceModel fm)
+        {
+            int nm = fm.MainCount;
+            double[] mu = fm.EihMu;
+            double[] pot = fm.EihPot;
+            double[] an = fm.EihAn;
+
+            // Newtonian accelerations and potential sums of the main bodies.
+            for (int i = 0; i < nm; i++)
+            {
+                pot[i] = 0d;
+                int i3 = 3 * i;
+                an[i3] = 0d;
+                an[i3 + 1] = 0d;
+                an[i3 + 2] = 0d;
+            }
+
+            for (int i = 0; i < nm; i++)
+            {
+                int i3 = 3 * i;
+                double pxi = p[i3];
+                double pyi = p[i3 + 1];
+                double pzi = p[i3 + 2];
+                double mui = mu[i];
+                for (int j = i + 1; j < nm; j++)
+                {
+                    int j3 = 3 * j;
+                    double dx = p[j3] - pxi;
+                    double dy = p[j3 + 1] - pyi;
+                    double dz = p[j3 + 2] - pzi;
+                    double r2 = (dx * dx) + (dy * dy) + (dz * dz);
+                    double r = Math.Sqrt(r2);
+                    double invR = 1d / r;
+                    double invR3 = invR / r2;
+                    double fI = mu[j] * invR3;
+                    double fJ = mui * invR3;
+                    an[i3] += fI * dx;
+                    an[i3 + 1] += fI * dy;
+                    an[i3 + 2] += fI * dz;
+                    an[j3] -= fJ * dx;
+                    an[j3 + 1] -= fJ * dy;
+                    an[j3 + 2] -= fJ * dz;
+                    pot[i] += mu[j] * invR;
+                    pot[j] += mui * invR;
+                }
+            }
+
+            for (int bodyA = 0; bodyA < nm; bodyA++)
+            {
+                AddEihRow(bodyA, p, v, a, fm);
+            }
+        }
+
+        /// <summary>
+        /// One row of the EIH correction using precomputed main-body Newtonian
+        /// accelerations (EihAn) and potential sums (EihPot).
+        /// </summary>
+        private static void AddEihRow(int bodyA, double[] p, double[] v, double[] a, ForceModel fm)
+        {
+            int nm = fm.MainCount;
+            double[] mu = fm.EihMu;
+            double[] pot = fm.EihPot;
+            double[] an = fm.EihAn;
+            const double c2 = SpeedOfLightSquared;
+            int a3 = 3 * bodyA;
+            double pax = p[a3];
+            double pay = p[a3 + 1];
+            double paz = p[a3 + 2];
+            double vax = v[a3];
+            double vay = v[a3 + 1];
+            double vaz = v[a3 + 2];
+            double va2 = (vax * vax) + (vay * vay) + (vaz * vaz);
+            double potA = pot[bodyA];
+            double ax = 0d;
+            double ay = 0d;
+            double az = 0d;
+
+            for (int bodyB = 0; bodyB < nm; bodyB++)
+            {
+                if (bodyB == bodyA)
+                {
+                    continue;
+                }
+
+                int b3 = 3 * bodyB;
+                double dx = p[b3] - pax;
+                double dy = p[b3 + 1] - pay;
+                double dz = p[b3 + 2] - paz;
+                double r2 = (dx * dx) + (dy * dy) + (dz * dz);
+                double r = Math.Sqrt(r2);
+                double invR = 1d / r;
+                double invR3 = invR / r2;
+                double vbx = v[b3];
+                double vby = v[b3 + 1];
+                double vbz = v[b3 + 2];
+                double vb2 = (vbx * vbx) + (vby * vby) + (vbz * vbz);
+                double vdot = (vax * vbx) + (vay * vby) + (vaz * vbz);
+                double nv = ((-dx * vbx) - (dy * vby) - (dz * vbz)) * invR;
+                double nv2 = nv * nv;
+                double ab = (dx * an[b3]) + (dy * an[b3 + 1]) + (dz * an[b3 + 2]);
+                double bracket = va2 + (2d * vb2) - (4d * vdot) - (1.5d * nv2)
+                    - (4d * potA) - pot[bodyB] + (0.5d * ab);
+                double coef = mu[bodyB] * invR3;
+                double scale = 1d + (bracket / c2);
+                ax += coef * dx * scale;
+                ay += coef * dy * scale;
+                az += coef * dz * scale;
+
+                double nAB4v = ((-dx * ((4d * vax) - (3d * vbx)))
+                    + (-dy * ((4d * vay) - (3d * vby)))
+                    + (-dz * ((4d * vaz) - (3d * vbz)))) * invR;
+                double vcoef = mu[bodyB] * invR * invR * nAB4v / c2;
+                ax += vcoef * (vax - vbx);
+                ay += vcoef * (vay - vby);
+                az += vcoef * (vaz - vbz);
+
+                double acoef = (3.5d / c2) * mu[bodyB] * invR;
+                ax += acoef * an[b3];
+                ay += acoef * an[b3 + 1];
+                az += acoef * an[b3 + 2];
+            }
+
+            a[a3] += ax - an[a3];
+            a[a3 + 1] += ay - an[a3 + 1];
+            a[a3 + 2] += az - an[a3 + 2];
+        }
+
+        /// <summary>
+        /// Persistent worker pool for the extended force model (n >= 64). Rows are
         /// assigned round-robin separately over main rows (expensive: all main+perturbers)
         /// and perturber rows (cheap: main only), which keeps per-worker cost balanced.
         /// Each row writes only its own 3 accelerations; the collapsed-system barycentre
         /// jobs are distributed by pair count across the same workers. Each worker acks
         /// after both its rows and its barycentre jobs; the caller waits for all acks.
+        /// Waiting is hybrid: a short spin for low latency, then a monitor wait. Pure
+        /// busy-spinning at 100% on every waiting worker starved the UI and slowed the
+        /// bake to a crawl whenever another process (a game, an editor) loaded the machine.
         /// </summary>
         private sealed class ExtendedAccelPool : IDisposable
         {
             private readonly int totalCount;
             private readonly int count;
+            private readonly int workerCount;
             private readonly Thread[] threads;
             private readonly int[][] rows;
             private readonly int[][] baryJobs;
-            private readonly int[] acks;
-            private const int AckStride = 16;
+            private readonly object gate = new object();
             private double[] p;
             private double[] v;
             private double[] a;
             private ForceModel model;
-            private int generation;
+            private int phase;
+            private volatile bool eihPhase;
+            private int done;              // workers that finished the current phase (Interlocked)
+            private int phaseCounter;      // guarded by gate
+            private Exception workerError; // guarded by gate
             private volatile bool stopping;
 
             public ExtendedAccelPool(int totalBodies, ForceModel forceModel)
@@ -3097,8 +3291,8 @@ namespace Galilego.Universe
                     baryJobs[w] = jobLists[w].ToArray();
                 }
 
-                acks = new int[count * AckStride];
-                threads = new Thread[Math.Max(0, count - 1)];
+                workerCount = count - 1;
+                threads = new Thread[Math.Max(0, workerCount)];
                 for (int w = 1; w < count; w++)
                 {
                     int worker = w;
@@ -3106,9 +3300,8 @@ namespace Galilego.Universe
                     {
                         IsBackground = true,
                         Name = "EphemerisAccelExt-" + w,
-                        // Never let the spin-barrier pool outrank the UI / game thread:
-                        // 16 normal-priority workers at 100% starved the WinForms pump
-                        // into "(Не отвечает)".
+                        // Never let the pool outrank the UI / game thread: the bake is
+                        // background work and must yield to the desktop.
                         Priority = ThreadPriority.BelowNormal
                     };
                     threads[w - 1] = thread;
@@ -3124,54 +3317,107 @@ namespace Galilego.Universe
                 model = forceModel;
 
                 // Barycentre centres depend only on positions: compute them before the
-                // release write so workers can evaluate their barycentre jobs right after
-                // their rows in the same generation (no extra barrier).
+                // phase is published so workers can evaluate their barycentre jobs right
+                // after their rows in the same phase (no extra barrier).
                 if (forceModel.BaryJobCount > 0)
                 {
                     ComputeBaryCentres(positions, forceModel);
                 }
 
-                int next = Volatile.Read(ref generation) + 1;
-                Volatile.Write(ref generation, next);
-
+                PublishPhase(false);
                 RunRows(0);
                 RunBaryJobs(0);
+                WaitPhase();
 
-                for (int w = 1; w < count; w++)
+                if (forceModel.UseEih1Pn)
                 {
-                    int spin = 0;
-                    int slot = w * AckStride;
-                    while (Volatile.Read(ref acks[slot]) != next)
+                    PublishPhase(true);
+                    RunEihRows(0);
+                    WaitPhase();
+                }
+            }
+
+            private void PublishPhase(bool eih)
+            {
+                lock (gate)
+                {
+                    eihPhase = eih;
+                    Interlocked.Exchange(ref done, 0);
+                    phaseCounter++;
+                    Volatile.Write(ref phase, phaseCounter);
+                    Monitor.PulseAll(gate);
+                }
+            }
+
+            private void WaitPhase()
+            {
+                int spin = 0;
+                while (Volatile.Read(ref done) < workerCount)
+                {
+                    if (spin < 256)
                     {
-                        if (spin < 64)
+                        Thread.SpinWait(16);
+                        spin++;
+                        continue;
+                    }
+
+                    lock (gate)
+                    {
+                        while (Volatile.Read(ref done) < workerCount && workerError == null && !stopping)
                         {
-                            Thread.SpinWait(8);
-                            spin++;
-                        }
-                        else
-                        {
-                            Thread.Yield();
-                            spin = 0;
+                            Monitor.Wait(gate);
                         }
                     }
+
+                    spin = 0;
+                    if (workerError != null || stopping)
+                    {
+                        break;
+                    }
+                }
+
+                Exception err = workerError;
+                if (err != null)
+                {
+                    throw new InvalidOperationException("Ошибка в параллельном расчёте ускорений: " + err.Message, err);
                 }
             }
 
             private void WorkerLoop(int w)
             {
                 int seen = 0;
-                int slot = w * AckStride;
                 while (true)
                 {
                     int gen;
-                    while ((gen = Volatile.Read(ref generation)) == seen)
+                    int spin = 0;
+                    while ((gen = Volatile.Read(ref phase)) == seen)
                     {
                         if (stopping)
                         {
                             return;
                         }
 
-                        Thread.SpinWait(32);
+                        if (spin < 512)
+                        {
+                            Thread.SpinWait(32);
+                            spin++;
+                            continue;
+                        }
+
+                        lock (gate)
+                        {
+                            while (!stopping && phase == seen)
+                            {
+                                Monitor.Wait(gate);
+                            }
+
+                            if (stopping)
+                            {
+                                return;
+                            }
+                        }
+
+                        spin = 0;
                     }
 
                     if (stopping)
@@ -3180,9 +3426,58 @@ namespace Galilego.Universe
                     }
 
                     seen = gen;
-                    RunRows(w);
-                    RunBaryJobs(w);
-                    Volatile.Write(ref acks[slot], gen);
+                    try
+                    {
+                        if (model.UseEih1Pn && eihPhase)
+                        {
+                            RunEihRows(w);
+                        }
+                        else
+                        {
+                            RunRows(w);
+                            RunBaryJobs(w);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        lock (gate)
+                        {
+                            if (workerError == null)
+                            {
+                                workerError = ex;
+                            }
+
+                            Monitor.PulseAll(gate);
+                        }
+                    }
+
+                    if (Interlocked.Increment(ref done) == workerCount)
+                    {
+                        lock (gate)
+                        {
+                            Monitor.PulseAll(gate);
+                        }
+                    }
+                }
+            }
+
+            private void RunEihRows(int w)
+            {
+                int[] myRows = rows[w];
+                double[] pos = p;
+                double[] vel = v;
+                double[] acc = a;
+                ForceModel fm = model;
+                int mainCount = fm.MainCount;
+                for (int k = 0; k < myRows.Length; k++)
+                {
+                    int row = myRows[k];
+                    if (row >= mainCount)
+                    {
+                        break;
+                    }
+
+                    AddEihRow(row, pos, vel, acc, fm);
                 }
             }
 
@@ -3218,7 +3513,13 @@ namespace Galilego.Universe
             public void Dispose()
             {
                 stopping = true;
-                Volatile.Write(ref generation, Volatile.Read(ref generation) + 1);
+                lock (gate)
+                {
+                    phaseCounter++;
+                    Volatile.Write(ref phase, phaseCounter);
+                    Monitor.PulseAll(gate);
+                }
+
                 for (int i = 0; i < threads.Length; i++)
                 {
                     if (threads[i] != null)
@@ -3230,30 +3531,34 @@ namespace Galilego.Universe
         }
 
         /// <summary>
-        /// Persistent spin-worker pool for large n. Each worker computes a contiguous
+        /// Persistent worker pool for large n. Each worker computes a contiguous
         /// chunk of rows i against ALL j≠i with the exact per-row arithmetic of the old
         /// AccelParallel (same j order, same expression), writing into its own buffer;
         /// the main thread computes chunk 0 and merges after the barrier. Zero
-        /// allocations per call; dispatch cost is a generation bump instead of a
-        /// ThreadPool/Parallel.For launch (~28 us -> a few us per stage on 100 bodies).
+        /// allocations per call; dispatch is a phase bump on persistent threads instead
+        /// of a ThreadPool/Parallel.For launch. Waiting is hybrid (short spin, then
+        /// monitor wait) so idle or late threads do not burn cores.
         /// </summary>
         private sealed class AccelPool : IDisposable
         {
             private readonly int n;
             private readonly int count;
+            private readonly int workerCount;
             private readonly Thread[] threads;
             private readonly double[][] buffers;
             private readonly int[] starts;
             private readonly int[] ends;
-            private readonly int[] acks; // padded cache lines: acks[w * AckStride]
-            private const int AckStride = 16;
+            private readonly object gate = new object();
             private double[] p;
             private double[] v;
             private double[] a;
             private double[] m;
             private double g;
             private bool solar1Pn;
-            private int generation;
+            private int phase;
+            private int done;              // workers that finished the current phase (Interlocked)
+            private int phaseCounter;      // guarded by gate
+            private Exception workerError; // guarded by gate
             private volatile bool stopping;
 
             public AccelPool(int bodyCount)
@@ -3267,7 +3572,12 @@ namespace Galilego.Universe
                     int.TryParse(env, out overrideWorkers);
                 }
 
-                count = overrideWorkers > 0 ? Math.Min(overrideWorkers, logical) : Math.Min(logical, n);
+                // Same 16-worker cap as ExtendedAccelPool: beyond that SMT siblings
+                // slow the barrier more than they help, and an oversubscribed pool
+                // (32 workers on a machine with other work running) stalls every
+                // phase on OS time-slicing.
+                int maxWorkers = logical > 16 ? 16 : logical;
+                count = overrideWorkers > 0 ? Math.Min(overrideWorkers, logical) : Math.Min(maxWorkers, n);
                 if (count < 1)
                 {
                     count = 1;
@@ -3281,7 +3591,6 @@ namespace Galilego.Universe
                 buffers = new double[count][];
                 starts = new int[count];
                 ends = new int[count];
-                acks = new int[count * AckStride];
                 for (int w = 0; w < count; w++)
                 {
                     buffers[w] = new double[3 * n];
@@ -3289,7 +3598,8 @@ namespace Galilego.Universe
                     ends[w] = (int)((long)n * (w + 1) / count);
                 }
 
-                threads = new Thread[Math.Max(0, count - 1)];
+                workerCount = count - 1;
+                threads = new Thread[Math.Max(0, workerCount)];
                 for (int w = 1; w < count; w++)
                 {
                     int worker = w;
@@ -3312,28 +3622,45 @@ namespace Galilego.Universe
                 m = mass;
                 g = gravity;
                 solar1Pn = useSolar1Pn;
-                int next = Volatile.Read(ref generation) + 1;
-                Volatile.Write(ref generation, next);
+                lock (gate)
+                {
+                    Interlocked.Exchange(ref done, 0);
+                    phaseCounter++;
+                    Volatile.Write(ref phase, phaseCounter);
+                    Monitor.PulseAll(gate);
+                }
 
                 ComputeChunk(0);
 
-                for (int w = 1; w < count; w++)
+                int spin = 0;
+                while (Volatile.Read(ref done) < workerCount)
                 {
-                    int spin = 0;
-                    int slot = w * AckStride;
-                    while (Volatile.Read(ref acks[slot]) != next)
+                    if (spin < 256)
                     {
-                        if (spin < 64)
+                        Thread.SpinWait(16);
+                        spin++;
+                        continue;
+                    }
+
+                    lock (gate)
+                    {
+                        while (Volatile.Read(ref done) < workerCount && workerError == null && !stopping)
                         {
-                            Thread.SpinWait(8);
-                            spin++;
-                        }
-                        else
-                        {
-                            Thread.Yield();
-                            spin = 0;
+                            Monitor.Wait(gate);
                         }
                     }
+
+                    spin = 0;
+                    if (workerError != null || stopping)
+                    {
+                        break;
+                    }
+                }
+
+                Exception err = workerError;
+                if (err != null)
+                {
+                    throw new InvalidOperationException("Ошибка в параллельном расчёте ускорений: " + err.Message, err);
                 }
 
                 for (int w = 1; w < count; w++)
@@ -3348,18 +3675,38 @@ namespace Galilego.Universe
             private void WorkerLoop(int w)
             {
                 int seen = 0;
-                int slot = w * AckStride;
                 while (true)
                 {
                     int gen;
-                    while ((gen = Volatile.Read(ref generation)) == seen)
+                    int spin = 0;
+                    while ((gen = Volatile.Read(ref phase)) == seen)
                     {
                         if (stopping)
                         {
                             return;
                         }
 
-                        Thread.SpinWait(32);
+                        if (spin < 512)
+                        {
+                            Thread.SpinWait(32);
+                            spin++;
+                            continue;
+                        }
+
+                        lock (gate)
+                        {
+                            while (!stopping && phase == seen)
+                            {
+                                Monitor.Wait(gate);
+                            }
+
+                            if (stopping)
+                            {
+                                return;
+                            }
+                        }
+
+                        spin = 0;
                     }
 
                     if (stopping)
@@ -3368,8 +3715,30 @@ namespace Galilego.Universe
                     }
 
                     seen = gen;
-                    ComputeChunk(w);
-                    Volatile.Write(ref acks[slot], gen);
+                    try
+                    {
+                        ComputeChunk(w);
+                    }
+                    catch (Exception ex)
+                    {
+                        lock (gate)
+                        {
+                            if (workerError == null)
+                            {
+                                workerError = ex;
+                            }
+
+                            Monitor.PulseAll(gate);
+                        }
+                    }
+
+                    if (Interlocked.Increment(ref done) == workerCount)
+                    {
+                        lock (gate)
+                        {
+                            Monitor.PulseAll(gate);
+                        }
+                    }
                 }
             }
 
@@ -3442,7 +3811,13 @@ namespace Galilego.Universe
             public void Dispose()
             {
                 stopping = true;
-                Volatile.Write(ref generation, Volatile.Read(ref generation) + 1);
+                lock (gate)
+                {
+                    phaseCounter++;
+                    Volatile.Write(ref phase, phaseCounter);
+                    Monitor.PulseAll(gate);
+                }
+
                 for (int i = 0; i < threads.Length; i++)
                 {
                     if (threads[i] != null)

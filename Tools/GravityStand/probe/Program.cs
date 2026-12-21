@@ -57,6 +57,7 @@ internal static class StandProbe
             if (legacy)
             {
                 settings.solar1Pn = true;
+                settings.useEih1Pn = false;
                 settings.useUniformSteps = true;
                 settings.useBodyOblateness = false;
                 settings.useDe441Perturbers = false;
@@ -225,6 +226,7 @@ internal static class StandProbe
             QuantBudgetMeters = 1d,
             Integrator = BakeIntegrator.Dop853Fixed,
             Solar1Pn = Array.IndexOf(args, "--pn") >= 0,
+            UseEih1Pn = Array.IndexOf(args, "--eih") >= 0,
             UseUniformSteps = Array.IndexOf(args, "--uniform") >= 0,
             UseBodyOblateness = useOblateness,
             UseDe441Perturbers = usePerturbers
@@ -255,7 +257,7 @@ internal static class StandProbe
             Console.WriteLine("Bake: " + Num(watch.Elapsed.TotalSeconds, "F2") + " s, bodies=" + files.Count + ", segments=" + segTotal
                 + ", bytes=" + Num(bytes / 1048576d, "F2") + " MB, spanYears=" + Num(spanYears, "F4") + ", phase=" + Num(phase, "F3")
                 + ", maxStep=" + Num(maxStep, "F1") + ", degree=" + degree + ", compressed=" + compressed
-                + (config.Solar1Pn ? ", 1PN" : "") + (config.UseBodyOblateness ? ", J2/J4/J6" : "")
+                + (config.UseEih1Pn ? ", EIH" : config.Solar1Pn ? ", 1PN" : "") + (config.UseBodyOblateness ? ", J2/J4/J6" : "")
                 + (config.UseDe441Perturbers ? ", DE441" : ""));
         }
 

@@ -27,16 +27,8 @@ OUT_BIN = os.path.abspath(os.path.join(HERE, "..", "..", "Assets", "StreamingAss
 DATASET = os.path.abspath(os.path.join(HERE, "..", "..", "Assets", "StreamingAssets", "GravityStand", "solar100_1970.json"))
 YEARS = 80  # 1970..2050 inclusive -> 81 epochs
 
-# Same system barycentres as fetch_solar100: planet -> (DE441 barycentre command, moons in our 100-body set)
-SYSTEMS = {
-    "Earth": ("3", ["Moon"]),
-    "Mars": ("4", []),
-    "Jupiter": ("5", ["Io", "Europa", "Ganymede", "Callisto"]),
-    "Saturn": ("6", ["Mimas", "Enceladus", "Tethys", "Dione", "Rhea", "Titan", "Iapetus"]),
-    "Uranus": ("7", ["Miranda", "Ariel", "Umbriel", "Titania", "Oberon"]),
-    "Neptune": ("8", ["Triton", "Proteus", "Nereid"]),
-    "Pluto": ("9", ["Charon"]),
-}
+# Same system barycentres and moon lists as fetch_solar100 (one source of truth).
+SYSTEMS = fs.SYSTEM_BARYCENTERS
 
 CHUNK = 27
 

@@ -1,16 +1,17 @@
-"""Fetch the 100 largest Solar System bodies for the Gravity Stand.
+"""Fetch the 103-body Solar System dataset for the Gravity Stand.
 
-Data source: NASA/JPL Horizons API (DE441 for planets/moons, small-body
+Data source: NASA/JPL Horizons API (DE441/DE442 for planets/moons, small-body
 solutions for asteroids/TNOs).  Epoch: 1970-01-01 00:00:00 UTC, expressed as
 its TDB Julian Date (Horizons vectors are TDB).  Frames: ICRF/J2000 ecliptic,
 solar-system barycentre (500@0); units converted to m and m/s.
 
-The "100 largest" list is the Wikipedia "List of Solar System objects by size"
+The base list is the Wikipedia "List of Solar System objects by size"
 mean-radius ranking (captured 2026-12-17 in cache/wiki_top140.json), with five
 trans-Neptunian binaries' satellites replaced by the next largest bodies: JPL
 Horizons has no pre-2000 ephemeris for Dysnomia, Vanth, Ilmare, Actaea and
 Hi'iaka.  Replacements: Interamnia, 2007 OC10, 52 Europa, 1999 CD158 and
-2023 KQ14.
+2023 KQ14.  Three small moons required by the matching JPL satellite solutions
+are appended: Puck (Uranus), Hyperion and Phoebe (Saturn).
 
 Usage:
     python fetch_solar100.py            # fetch missing cache entries, write JSON
@@ -66,17 +67,31 @@ OBLATENESS = {
         r=71492000.0, ra=268.056595, dec=64.495303,
         src="NASA/JPL JUP365.26 (jup365.cmt J502=1.46965063e-2, J504, J506; Rref=71,492 km, unnormalized); retrieved 2026-12-19"),
     "Saturn": dict(
-        j2=0.016290573, j4=-0.000935314, j6=0.000086340, c22=0.0,
-        r=60330000.0, ra=40.589, dec=83.537,
-        src="Helled & Howard (2024) arXiv:2407.05853 Table 1 (Cassini Grand Finale; reference radius 60,330 km), retrieved 2026-12-18"),
+        j2=0.01629061510215236, j4=-0.0009351185734877162, j6=8.676367491774778e-5, c22=0.0,
+        r=60330000.0, ra=40.59487211316282, dec=83.53435144537646,
+        poleSrc="NASA/JPL SAT441.24 sat441.cmt (ZACPL6/ZDEPL6)",
+        src="NASA/JPL SAT441.24 (sat441.cmt: J602/J604/J606 at R=60,330 km; pole ZACPL6/ZDEPL6); retrieved 2026-12-20"),
     "Uranus": dict(
-        j2=0.00334129, j4=-0.00003044, j6=0.0, c22=0.0,
-        r=26200000.0, ra=257.311, dec=-15.175,
-        src="Helled, Anderson & Schubert (2010) arXiv:1006.3840 Table 1 (JPL gravity fields database, Rref=26,200 km); J6 undetected set 0; retrieved 2026-12-18"),
+        j2=3.508966976546036e-3, j4=-3.579347133056984e-5, j6=5.75e-7, c22=0.0,
+        r=25559000.0, ra=77.31186370800411, dec=15.17140155748226,
+        poleSrc="NASA/JPL URA182.21 ura184_part-3.cmt (ZACPL7/ZDEPL7)",
+        src="NASA/JPL URA182.21 (ura184_part-3.cmt: J702/J704/J706 at R=25,559 km; pole ZACPL7/ZDEPL7); fields used by the major moons in ura184_merged; retrieved 2026-12-20"),
+    # SURROGATE, not a physical Puck gravity field.  Horizons' ura184_merged gives
+    # Puck from URA184 (J2=4.035987277058390e-3) while the five major moons come
+    # from URA182 (J2=3.508966976546036e-3).  One central J2 cannot satisfy both;
+    # the engine's satellite quadrupole pair adds 1.5*(J2+6*C22)*(R/r)^2 on the
+    # satellite-parent pair, so C22=dJ2/6 with R=R_Uranus applies the missing
+    # central J2 difference to Puck only (J2/J4/J6 stay zero, no extra zonal source).
+    "Puck": dict(
+        j2=0.0, j4=0.0, j6=0.0,
+        c22=(4.035987277058390e-3 - 3.508966976546036e-3) / 6.0,
+        r=25559000.0,
+        src="SURROGATE effective central J2 delta (URA184 J2 - URA182 J2)/6 via C22; NOT physical Puck oblateness"),
     "Neptune": dict(
-        j2=0.00340843, j4=-0.00003340, j6=0.0, c22=0.0,
-        r=25225000.0, ra=299.36, dec=43.46,
-        src="Helled, Anderson & Schubert (2010) arXiv:1006.3840 Table 1 (JPL gravity fields database, Rref=25,225 km); J6 undetected set 0; retrieved 2026-12-18"),
+        j2=3.536205996177839e-3, j4=-3.595236402334314e-5, j6=5.461372305640038e-7, c22=0.0,
+        r=24764000.0, ra=299.4129156863023, dec=43.35186141539896,
+        poleSrc="NASA/JPL NEP098 nep098_part-1.cmt (ZACPL8/ZDEPL8)",
+        src="NASA/JPL NEP098 (nep098_part-1.cmt: J802/J804/J806 at R=24,764 km; pole ZACPL8/ZDEPL8); retrieved 2026-12-20"),
     # Saturn/Jupiter satellites: unnormalized J2/C22, reference equatorial radius.
     "Enceladus": dict(
         j2=0.005434, j4=0.0, j6=0.0, c22=0.001493, r=256600.0,
@@ -136,32 +151,93 @@ SYSTEM_BARYCENTERS = {
     "Earth": ("3", ["Moon"]),
     "Mars": ("4", []),
     "Jupiter": ("5", ["Io", "Europa", "Ganymede", "Callisto"]),
-    "Saturn": ("6", ["Mimas", "Enceladus", "Tethys", "Dione", "Rhea", "Titan", "Iapetus"]),
-    "Uranus": ("7", ["Miranda", "Ariel", "Umbriel", "Titania", "Oberon"]),
+    "Saturn": ("6", ["Mimas", "Enceladus", "Tethys", "Dione", "Rhea", "Titan", "Hyperion", "Iapetus", "Phoebe"]),
+    "Uranus": ("7", ["Miranda", "Ariel", "Umbriel", "Titania", "Oberon", "Puck"]),
     "Neptune": ("8", ["Triton", "Proteus", "Nereid"]),
     "Pluto": ("9", ["Charon"]),
 }
-# DE441 system GMs (km^3/s^2) from the JPL dossier horizons_real_2016_10y.json
-# (fetched from Horizons; system = planet + all satellites).  The planet's own
-# GM is then system - sum(our moon GMs), so the 100-body total mass matches DE441
-# even when a tiny inner moon is not in the top-100 list.
-SYSTEM_GM_KM3S2 = {
-    "Jupiter": 126712761.6438,
-    "Saturn": 37940583.244356,
-    "Uranus": 5794551.8803,
-    "Neptune": 6836528.465,
+# Planet body GMs (km^3/s^2) from the matching JPL satellite solutions.  Where a
+# solution's central mass must be represented without extra body records, the
+# mass of unmodelled central material is added to the planet GM (documented).
+# The represented system GM is then planet GM + our moon GMs and is stored as
+# systemGmKm3S2; this avoids the old "system GM minus whatever moons are in the
+# top-100 list" bug (Neptune lost Proteus and Nereid twice).
+PLANET_GM_KM3S2 = {
+    "Jupiter": (
+        126686532.09772185,
+        "NASA/JPL JUP365.26 Jupiter GM 126686531.9003704 + unrepresented inner moons "
+        "(Amalthea+Thebe+Adrastea+Metis = 0.197351453 km^3/s^2)"),
+    "Saturn": (
+        37931207.357837416,
+        "NASA/JPL SAT441.24 Saturn GM 37931206.23436167 + rings RINGM1+RINGM2+RINGM4 "
+        "(1.123) + unrepresented Helene (0.000475742) = SAT441 System"),
+    "Uranus": (
+        5793950.608872973,
+        "NASA/JPL URA184 Uranus GM (ura184_part-3.cmt); major-moon dynamics uses the URA182 J2/J4/J6 field above"),
+    "Neptune": (
+        6835100.562039915,
+        "NASA/JPL NEP098 Neptune GM 6835099.968446816 + inner moons Naiad..Larissa "
+        "(total 0.593593098; Hippocamp GM=0)"),
+    "Pluto": (
+        869.3261226311508,
+        "NASA/JPL PLU060 Pluto GM (plu060.cmt)"),
+}
+# Satellite GMs from the corresponding JPL satellite ephemeris solutions (km^3/s^2).
+# These override Horizons' *_obj.txt values, which are often older/rounded and
+# inconsistent with the states of the merged satellite ephemeris (e.g. Uranus moons).
+SATELLITE_GM_KM3S2 = {
+    # JUP365.26 (jup365.cmt)
+    "Io": (5959.915466180539, "NASA/JPL JUP365.26 (jup365.cmt)"),
+    "Europa": (3202.712099607295, "NASA/JPL JUP365.26 (jup365.cmt)"),
+    "Ganymede": (9887.832752719638, "NASA/JPL JUP365.26 (jup365.cmt)"),
+    "Callisto": (7179.283402579837, "NASA/JPL JUP365.26 (jup365.cmt)"),
+    # SAT441.24 (sat441.cmt)
+    "Mimas": (2.503488768152587, "NASA/JPL SAT441.24 (sat441.cmt)"),
+    "Enceladus": (7.210366688598896, "NASA/JPL SAT441.24 (sat441.cmt)"),
+    "Tethys": (41.21352885489587, "NASA/JPL SAT441.24 (sat441.cmt)"),
+    "Dione": (73.11607172482067, "NASA/JPL SAT441.24 (sat441.cmt)"),
+    "Rhea": (153.9417519146563, "NASA/JPL SAT441.24 (sat441.cmt)"),
+    "Titan": (8978.137095521046, "NASA/JPL SAT441.24 (sat441.cmt)"),
+    "Hyperion": (0.3704913747932265, "NASA/JPL SAT441.24 (sat441.cmt)"),
+    "Iapetus": (120.5151060137642, "NASA/JPL SAT441.24 (sat441.cmt)"),
+    "Phoebe": (0.5547860052791678, "NASA/JPL SAT441.24 (sat441.cmt)"),
+    # URA182.21 (ura184_part-3.cmt)
+    "Miranda": (4.105527241181560, "NASA/JPL URA182.21 (ura184_part-3.cmt)"),
+    "Ariel": (83.43074677282458, "NASA/JPL URA182.21 (ura184_part-3.cmt)"),
+    "Umbriel": (85.40300422326412, "NASA/JPL URA182.21 (ura184_part-3.cmt)"),
+    "Titania": (222.800635187975400, "NASA/JPL URA182.21 (ura184_part-3.cmt)"),
+    "Oberon": (214.209839940734700, "NASA/JPL URA182.21 (ura184_part-3.cmt)"),
+    "Puck": (0.12894251811034, "NASA/JPL URA184 (ura184_part-3.cmt)"),
+    # NEP098 (nep098_part-1.cmt)
+    "Triton": (1428.495462910464, "NASA/JPL NEP098 (nep098_part-1.cmt)"),
+    "Proteus": (2.583422379120727, "NASA/JPL NEP098 (nep098_part-1.cmt)"),
+    "Nereid": (1e-12, "NASA/JPL NEP098 lists GM=0 (negligible; stored as 1e-12 placeholder)"),
+    # PLU060 (plu060.cmt)
+    "Charon": (106.1011388236118, "NASA/JPL PLU060 (plu060.cmt)"),
 }
 MOON_IDS = {
     "Moon": ("301", "Earth"), "Io": ("501", "Jupiter"), "Europa": ("502", "Jupiter"),
     "Ganymede": ("503", "Jupiter"), "Callisto": ("504", "Jupiter"),
     "Mimas": ("601", "Saturn"), "Enceladus": ("602", "Saturn"), "Tethys": ("603", "Saturn"),
     "Dione": ("604", "Saturn"), "Rhea": ("605", "Saturn"), "Titan": ("606", "Saturn"),
-    "Hyperion": ("607", "Saturn"), "Iapetus": ("608", "Saturn"),
+    "Hyperion": ("607", "Saturn"), "Iapetus": ("608", "Saturn"), "Phoebe": ("609", "Saturn"),
     "Miranda": ("705", "Uranus"), "Ariel": ("701", "Uranus"), "Umbriel": ("702", "Uranus"),
-    "Titania": ("703", "Uranus"), "Oberon": ("704", "Uranus"),
+    "Titania": ("703", "Uranus"), "Oberon": ("704", "Uranus"), "Puck": ("715", "Uranus"),
     "Triton": ("801", "Neptune"), "Nereid": ("802", "Neptune"), "Proteus": ("808", "Neptune"),
     "Charon": ("901", "Pluto"),
 }
+# Three dynamically important moons are below the top-100 radius cutoff but are
+# part of the JPL satellite solutions above: Hyperion (4:3 resonance with Titan),
+# Phoebe (SAT441 outer moon) and Puck (strong pull on the Uranian moons).  They
+# are appended after the top-100 selection and bring the dataset to 103 bodies.
+EXTRA_BODIES = [
+    dict(name="Puck", kind="moon", parent="Uranus", command="715", radiusKm=80.9,
+         wikiRaw=None, wikiType="moon of Uranus", wikiMassRaw=None, wikiTable=1),
+    dict(name="Hyperion", kind="moon", parent="Saturn", command="607", radiusKm=135.0,
+         wikiRaw="Hyperion Saturn VII", wikiType="moon of Saturn", wikiMassRaw=None, wikiTable=2),
+    dict(name="Phoebe", kind="moon", parent="Saturn", command="609", radiusKm=106.5,
+         wikiRaw="Phoebe Saturn IX", wikiType="moon of Saturn", wikiMassRaw=None, wikiTable=2),
+]
 # Satellites of TNOs: no Horizons ephemeris before 2000 -> replaced.
 SKIP_RAW_PREFIXES = ["Dysnomia", "Vanth", "Ilmare", "Actaea", "Hi?iaka", "Hiʻiaka", "Hi'iaka"]
 
@@ -287,6 +363,10 @@ def build_selection(limit=100):
         selected.append(item)
         if len(selected) >= limit:
             break
+    names = {item["name"] for item in selected}
+    for extra in EXTRA_BODIES:
+        if extra["name"] not in names:
+            selected.append(dict(extra))
     return selected
 
 
@@ -503,8 +583,12 @@ def main():
         if item["kind"] == "star":
             gm_km = gm_km or 132712440041.93938
             gm_source = "Horizons (DE441)"
+        elif name in PLANET_GM_KM3S2:
+            gm_km, gm_source = PLANET_GM_KM3S2[name]
         elif item["kind"] == "planet":
             gm_source = "Horizons (DE441)"
+        elif item["kind"] == "moon" and name in SATELLITE_GM_KM3S2:
+            gm_km, gm_source = SATELLITE_GM_KM3S2[name]
         elif item["kind"] == "moon" and gm_km is not None:
             gm_source = "Horizons satellite physical data"
         elif item["kind"] == "dwarf" and name == "Pluto" and gm_km is not None:
@@ -541,9 +625,9 @@ def main():
                 pole_source = "default ecliptic north pole (no oblate pole required)"
             else:
                 pole = pole_ecliptic_j2000(obl["ra"], obl["dec"])
-                pole_source = ("NASA/JPL NAIF pck00011.tpc (IAU WGCCRE 2015; Earth/Moon from IAU 2009), "
-                               "RA=%.6f Dec=%.6f deg, rotated from ICRF equator to ecliptic J2000 with "
-                               "obliquity 84381.412 arcsec; retrieved 2026-12-18" % (obl["ra"], obl["dec"]))
+                pole_source = (obl.get("poleSrc", "NASA/JPL NAIF pck00011.tpc (IAU WGCCRE 2015; Earth/Moon from IAU 2009)") +
+                               "; RA=%.9f Dec=%.9f deg, rotated from ICRF equator to ecliptic J2000 with "
+                               "obliquity 84381.412 arcsec" % (obl["ra"], obl["dec"]))
             obl_fields = {
                 "j2": obl["j2"],
                 "j4": obl["j4"],
@@ -603,19 +687,14 @@ def main():
         planet = body_map[sysname]
         moons = [body_map[m] for m in moon_names if m in body_map]
         moon_gm_sum = sum(m["gmKm3S2"] for m in moons)
-        if sysname in SYSTEM_GM_KM3S2:
-            sys_gm = SYSTEM_GM_KM3S2[sysname]
-        else:
-            sys_gm = planet["gmKm3S2"] + moon_gm_sum
-        new_planet_gm = sys_gm - moon_gm_sum
-        if new_planet_gm <= 0:
-            raise RuntimeError("bad system GM split for " + sysname)
-        planet["gmKm3S2"] = new_planet_gm
-        planet["gmM3S2"] = new_planet_gm * 1e9
-        planet["massKg"] = planet["gmM3S2"] / G
+        if planet["gmKm3S2"] <= 0:
+            raise RuntimeError("bad planet GM for " + sysname)
+        # Planet GM is already the solution value (with lumped unrepresented
+        # central mass where applicable); the represented system mass is the sum
+        # of planet + our moon GMs.
+        sys_gm = planet["gmKm3S2"] + moon_gm_sum
         planet["systemGmKm3S2"] = sys_gm
         planet["systemBarycenterId"] = bary_cmd
-        planet["gmSource"] = planet["gmSource"] + " (DE441 system GM split: planet = system − moons)"
 
         bary_rows = bary_results[sysname]
         if len(bary_rows) != len(jds):
@@ -670,7 +749,7 @@ def main():
 
     data = {
         "schema": 2,
-        "title": "Solar System — 100 largest bodies (Gravity Stand)",
+        "title": "Solar System — 103 bodies: 100 largest + Puck, Hyperion, Phoebe (Gravity Stand)",
         "epochUtc": CHECK_DATES[0][0],
         "epochTdbJd": jds[0],
         "timeScaleNote": "Epoch is 1970-01-01 00:00:00 UTC; Horizons vectors evaluated at TDB JD %.10f." % jds[0],
@@ -680,7 +759,10 @@ def main():
         "notes": [
             "List = top 100 by mean radius; five TNO satellites without pre-2000 Horizons ephemerides were replaced by the next largest bodies: Interamnia, 2007 OC10, 52 Europa, 1999 CD158, 2023 KQ14.",
             "Positions/velocities are centre-of-mass states in the ecliptic J2000 frame, barycentric.",
-            "Planet centres are reconstructed from DE441 system barycentres minus the mass-weighted relative moon offsets (Horizons planet-centre merged solutions for Uranus drift by hundreds of km from DE441); total system GMs match DE441.",
+            "Three moons below the top-100 radius cutoff are appended (103 bodies total): Puck (Uranus), Hyperion and Phoebe (Saturn), required by the matching JPL satellite solutions.",
+            "Planet centres are reconstructed from DE441 system barycentres minus the mass-weighted relative moon offsets (Horizons planet-centre merged solutions for Uranus drift by hundreds of km from DE441); total system GMs match the source satellite solutions (SAT441, URA184, NEP098, PLU060).",
+            "Planet GMs are explicit satellite-solution values; lumped central mass: Jupiter inner moons, Saturn rings+Helene, Neptune inner Naiad..Larissa. Source provenance is in each body's gmSource.",
+            "Uranus mixed-solution note: ura184_merged uses URA182 gravity field (J2=3.508967e-3) for the major moons but URA184 (J2=4.035987e-3) for Puck. Puck's C22=8.78367e-5 at R=25,559 km is a documented surrogate for the missing central J2 difference, not a physical Puck oblateness; major moons keep the URA182 field.",
             "GMs: exact DE441/satellite values where published; Wikipedia mass or nominal density estimates for minor TNOs (dynamically negligible).",
             "Schema 2 adds J2/J4/J6/C22, reference equatorial radius, spin pole in ecliptic J2000 and provenance for the oblate bodies (Sun, Earth, Moon, Mars, Jupiter, Saturn, Uranus, Neptune and 8 Saturn/Jupiter moons); point-mass fallback is zero.",
         ],

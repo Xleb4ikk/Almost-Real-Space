@@ -17,6 +17,7 @@ namespace Galilego.Stand
         public double maxStepSeconds = GravityStandEphemerisPlan.DefaultMaxStepSeconds;
         public double quantBudgetMeters = GravityStandEphemerisPlan.DefaultQuantBudgetMeters;
         public bool solar1Pn = true;
+        public bool useEih1Pn = true;
         public bool useUniformSteps = true;
         public bool useBodyOblateness = true;
         public bool useDe441Perturbers = true;
@@ -31,6 +32,7 @@ namespace Galilego.Stand
                 QuantBudgetMeters = quantBudgetMeters,
                 Integrator = BakeIntegrator.Dop853Fixed,
                 Solar1Pn = solar1Pn,
+                UseEih1Pn = useEih1Pn,
                 UseUniformSteps = useUniformSteps,
                 UseBodyOblateness = useBodyOblateness,
                 UseDe441Perturbers = useDe441Perturbers
@@ -44,7 +46,7 @@ namespace Galilego.Stand
                 "DOP853 fixed, шаг≤{0:F0} с, фаза/шаг {1:F2}, degree {2}, {3}, {4}, 1PN={5}, J2/J4/J6={6}, DE441={7}, банк={8:F1} м",
                 maxStepSeconds, phasePerStep, degree,
                 useUniformSteps ? "равномерный шаг + Hermite-выборка узлов" : "пошаговая выборка узлов",
-                "BE2 (float64)", solar1Pn ? "Солнце" : "выкл",
+                "BE2 (float64)", useEih1Pn ? "EIH (все основные тела)" : solar1Pn ? "Солнце" : "выкл",
                 useBodyOblateness ? "вкл" : "выкл",
                 useDe441Perturbers ? "вкл" : "выкл", quantBudgetMeters);
         }
@@ -70,6 +72,7 @@ namespace Galilego.Stand
         public bool compress;
         public double quantBudgetMeters;
         public bool solar1Pn;
+        public bool useEih1Pn;
         public bool useUniformSteps;
         public bool useBodyOblateness;
         public bool useDe441Perturbers;
@@ -221,6 +224,7 @@ namespace Galilego.Stand
                 compress = false,
                 quantBudgetMeters = settings.quantBudgetMeters,
                 solar1Pn = settings.solar1Pn,
+                useEih1Pn = settings.useEih1Pn,
                 useUniformSteps = settings.useUniformSteps,
                 useBodyOblateness = settings.useBodyOblateness,
                 useDe441Perturbers = settings.useDe441Perturbers,
@@ -259,6 +263,7 @@ namespace Galilego.Stand
                 + " \"compress\": " + (info.compress ? "true" : "false") + ",\n"
                 + " \"quantBudgetMeters\": " + info.quantBudgetMeters.ToString("R", CultureInfo.InvariantCulture) + ",\n"
                 + " \"solar1Pn\": " + (info.solar1Pn ? "true" : "false") + ",\n"
+                + " \"useEih1Pn\": " + (info.useEih1Pn ? "true" : "false") + ",\n"
                 + " \"useUniformSteps\": " + (info.useUniformSteps ? "true" : "false") + ",\n"
                 + " \"useBodyOblateness\": " + (info.useBodyOblateness ? "true" : "false") + ",\n"
                 + " \"useDe441Perturbers\": " + (info.useDe441Perturbers ? "true" : "false") + ",\n"
@@ -401,6 +406,7 @@ namespace Galilego.Stand
                 info.compress = text.Contains("\"compress\": true");
                 info.quantBudgetMeters = ReadJsonDouble(text, "quantBudgetMeters");
                 info.solar1Pn = text.Contains("\"solar1Pn\": true");
+                info.useEih1Pn = text.Contains("\"useEih1Pn\": true");
                 info.useUniformSteps = text.Contains("\"useUniformSteps\": true");
                 info.useBodyOblateness = text.Contains("\"useBodyOblateness\": true");
                 info.useDe441Perturbers = text.Contains("\"useDe441Perturbers\": true");

@@ -482,9 +482,19 @@ MonoBehaviour:
   SpanYears: 1024
   Degree: 12
   MaxStepSeconds: 900
+  PhasePerStep: 0.02
   QuantBudgetMeters: 2
   CompressFiles: 1
   Integrator: 0
+  UseUniformSteps: 0
+  Solar1Pn: 0
+  UseBodyOblateness: 0
+  UseDe441Perturbers: 0
+  De441PerturberFile: 
+  ValidationMode: 0
+  MinSegmentSeconds: 172800
+  MaxSegmentSeconds: 5529600
+  SegmentPeriodDivisor: 4
   OutputFolder: Assets/StreamingAssets/Ephemerides
 --- !u!114 &230795295
 MonoBehaviour:
@@ -515,6 +525,9 @@ MonoBehaviour:
   Radius: 695700000
   CrashToleranceMps: 5
   J2: 0
+  J4: 0
+  J6: 0
+  C22: 0
   J2ReferenceRadius: 0
   SurfaceStaticFrictionMu: 0.7
   SurfaceKineticFrictionMu: 0.5
@@ -1760,6 +1773,9 @@ MonoBehaviour:
   Radius: 1143000
   CrashToleranceMps: 5
   J2: 0
+  J4: 0
+  J6: 0
+  C22: 0
   J2ReferenceRadius: 0
   SurfaceStaticFrictionMu: 0.7
   SurfaceKineticFrictionMu: 0.5
@@ -4407,6 +4423,9 @@ MonoBehaviour:
   Radius: 412000
   CrashToleranceMps: 5
   J2: 0
+  J4: 0
+  J6: 0
+  C22: 0
   J2ReferenceRadius: 0
   SurfaceStaticFrictionMu: 0.7
   SurfaceKineticFrictionMu: 0.5
@@ -4832,6 +4851,9 @@ MonoBehaviour:
   Radius: 800000
   CrashToleranceMps: 5
   J2: 0.00196045
+  J4: 0
+  J6: 0
+  C22: 0
   J2ReferenceRadius: 800000
   SurfaceStaticFrictionMu: 0.7
   SurfaceKineticFrictionMu: 0.5
@@ -4945,6 +4967,9 @@ MonoBehaviour:
   Radius: 55254000
   CrashToleranceMps: 0
   J2: 0.0147
+  J4: 0
+  J6: 0
+  C22: 0
   J2ReferenceRadius: 55254000
   SurfaceStaticFrictionMu: 0
   SurfaceKineticFrictionMu: 0
