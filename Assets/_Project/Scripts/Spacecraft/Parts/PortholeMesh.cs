@@ -6,7 +6,7 @@ namespace Galilego.Spacecraft
     /// <summary>
     /// Исходные данные генератора иллюминатора M-11. Радиус, выступ фланца, радиус канала,
     /// болты и сегментация — те же, что у крышки M-08 (иллюминатор встаёт на верх кольца
-    /// вместо неё). Единственный размер, который меняет игрок, — радиус стекла.
+    /// вместо неё). Игрок меняет радиус стекла и угол наклона стального конуса вокруг окна.
     /// </summary>
     public struct PortholeShape
     {
@@ -22,6 +22,12 @@ namespace Galilego.Spacecraft
         /// <summary>Радиус светового проёма (стекло), м. 0 — по умолчанию; зажимается в допустимый диапазон.</summary>
         public float GlassRadius;
 
+        /// <summary>
+        /// Угол наклона стального конуса (вся площадь верха от края плиты к стеклу) к плите,
+        /// градусы. 0 — по умолчанию (30°); зажимается в [BezelMinDegrees, BezelMaxDegrees].
+        /// </summary>
+        public float BezelDegrees;
+
         /// <summary>Сегментов по окружности (24–256).</summary>
         public int Segments;
 
@@ -33,8 +39,9 @@ namespace Galilego.Spacecraft
 
     /// <summary>
     /// Размеры иллюминатора. Считаются в одном месте (<see cref="PortholeMesh.Measure"/>),
-    /// чтобы меш, коллайдер, масса и интерфейс не разошлись. Игрок меняет только диаметр
-    /// стекла; высота купола — производная от него (отдельной настройки нет).
+    /// чтобы меш, коллайдер, масса и интерфейс не разошлись. Игрок меняет диаметр стекла
+    /// (ЛКМ ←/→) и угол конуса вокруг окна (ЛКМ ↑/↓); выпуклость купола — производная от
+    /// радиуса стекла (DomeRatio), отдельной настройки у неё нет.
     /// </summary>
     public sealed class PortholeDims
     {
@@ -52,11 +59,17 @@ namespace Galilego.Spacecraft
         public float GlassMin;
         public float GlassMax;
 
-        /// <summary>Стальной фланец вокруг стекла: ширина, внешний радиус, высота над плитой, фаска.</summary>
+        /// <summary>Угол конуса вокруг окна (градусы), зажатый в допустимый диапазон.</summary>
+        public float BezelDegrees;
+
+        /// <summary>
+        /// Стальной конусный обод вокруг стекла: ширина основания, внешний радиус, высота конуса
+        /// над плитой и высота узкой вертикальной юбки у основания конуса.
+        /// </summary>
         public float FlangeWidth;
         public float FlangeOuter;
         public float FlangeRise;
-        public float FlangeChamfer;
+        public float FlangeSkirt;
 
         /// <summary>Высота кромки стекла над торцом кольца, м.</summary>
         public float EdgeY;
@@ -95,9 +108,10 @@ namespace Galilego.Spacecraft
 
     /// <summary>
     /// Процедурная геометрия верхнего иллюминатора M-11: плита-основание (как у крышки M-08:
-    /// прокладка, поясок-центратор, болты по кругу кольца), по центру — круглый проём со
-    /// стальным фланцем на болтах, в нём умеренно выпуклое стекло и поверх
-    /// стекла редкий армирующий каркас: ступица, несколько меридианов и пара колец.
+    /// прокладка, поясок-центратор, болты по кругу кольца), а вся площадь верха — наклонный
+    /// стальной конус от края плиты к кромке стекла (как наконечник ракеты с окном в вершине),
+    /// в вершине — умеренно выпуклое стекло и поверх стекла редкий армирующий каркас: ступица,
+    /// несколько меридианов, кольца и кромочный ободок, венчающий конус.
     ///
     /// Ось — локальный Y, низ детали (низ прокладки) в y = 0 ложится на верхний торец кольца.
     /// Меняется только диаметр стекла; высота купола — доля DomeRatio от его радиуса.
@@ -126,15 +140,32 @@ namespace Galilego.Spacecraft
         /// <summary>Толщина стекла (триплекс), м.</summary>
         public const float GlassThicknessM = 0.024f;
 
-        /// <summary>Подъём стеклянной кромки над плитой, м (стекло сидит в проёме).</summary>
-        private const float EdgeLift = 0.006f;
+        /// <summary>Кромка стекла утоплена под верх конусного обода на эту величину, м.</summary>
+        private const float EdgeDrop = 0.010f;
 
-        private const float FlangeRiseM = 0.016f;
+        /// <summary>Узкая стальная губа-фаска по верху конуса (и ширина верхнего торца), м.</summary>
+        private const float BezelLip = 0.006f;
+
+        /// <summary>Угол конуса по умолчанию (30°), пределы и шаг ЛКМ ↑/↓ — в градусах.</summary>
+        public const float BezelDefaultDegrees = 30f;
+        public const float BezelMinDegrees = 10f;
+        public const float BezelMaxDegrees = 60f;
+        public const float BezelStepDegrees = 5f;
+
+        /// <summary>Склон конуса (tan угла): высота на единицу радиуса.</summary>
+        private static float BezelSlopeFor(float degrees)
+        {
+            return Mathf.Tan(degrees * Mathf.Deg2Rad);
+        }
+
         private const float Tau = Mathf.PI * 2f;
 
         // ─── Размеры ─────────────────────────────────────────────────────────
 
-        /// <summary>Ширина фланца вокруг стекла радиуса g.</summary>
+        /// <summary>
+        /// Условная ширина пояса болтов у стекла (от неё размер головок и шаг кольца); сама
+        /// площадь верха — сплошной конус от края плиты, отдельного плоского фланца нет.
+        /// </summary>
         private static float FlangeWidthFor(float glass)
         {
             return Mathf.Clamp(0.07f + (0.06f * glass), 0.08f, 0.30f);
@@ -181,19 +212,22 @@ namespace Galilego.Spacecraft
                 Radius = c.Radius,
                 Outer = c.Outer,
                 Top = c.Thickness,
-                FlangeRise = FlangeRiseM,
-                FlangeChamfer = 0.008f,
                 GlassThickness = GlassThicknessM,
             };
 
-            // Фланец не должен наезжать на болты плиты, а проём — выходить за канал кольца.
-            float limit = c.BoltCircle - (c.BoltRadius * 3.2f) - 0.012f;
+            // Кромочный ободок у стекла не должен наезжать на болты крепления плиты, а проём —
+            // выходить за канал кольца. Вся площадь верха — конус, его основание всегда на краю
+            // плиты, поэтому диапазон стекла ограничивают только ободок у кромки и канал кольца.
+            float washerRadius = c.BoltRadius * 1.15f * 1.75f;
+            float limit = c.BoltCircle - washerRadius - 0.012f;
             float lo = 0.02f;
             float hi = Mathf.Max(lo + 0.01f, limit);
             for (int i = 0; i < 30; i++)
             {
                 float mid = (lo + hi) * 0.5f;
-                if (mid + FlangeWidthFor(mid) <= limit)
+                float collarOuter = mid + (1.7f * 1.4f
+                    * Mathf.Clamp(0.010f + (0.012f * mid), 0.014f, 0.040f));
+                if (collarOuter <= limit)
                 {
                     lo = mid;
                 }
@@ -212,10 +246,17 @@ namespace Galilego.Spacecraft
 
             float wanted = shape.GlassRadius > 0f ? shape.GlassRadius : d.Radius * 0.55f;
             d.Glass = Mathf.Clamp(wanted, d.GlassMin, d.GlassMax);
-            d.FlangeWidth = FlangeWidthFor(d.Glass);
-            d.FlangeOuter = d.Glass + d.FlangeWidth;
 
-            d.EdgeY = d.Top + EdgeLift;
+            // Вся площадь верха плиты — наклонный стальной конус от края плиты к кромке
+            // стекла (как наконечник ракеты с окном в вершине); плоской полки вокруг нет.
+            d.FlangeOuter = d.Outer - c.TopChamfer;
+            d.FlangeWidth = Mathf.Max(0f, d.FlangeOuter - d.Glass);
+            float bezelSpan = Mathf.Max(0.02f, d.FlangeOuter - (d.Glass + BezelLip));
+            d.BezelDegrees = Mathf.Clamp(shape.BezelDegrees > 0f ? shape.BezelDegrees : BezelDefaultDegrees,
+                BezelMinDegrees, BezelMaxDegrees);
+            d.FlangeRise = bezelSpan * BezelSlopeFor(d.BezelDegrees);
+            d.FlangeSkirt = Mathf.Min(0.004f, d.FlangeRise * 0.08f);
+            d.EdgeY = d.Top + d.FlangeRise - EdgeDrop;
             float g = d.Glass;
             float h = g * DomeRatio;
             d.Rise = h;
@@ -224,11 +265,14 @@ namespace Galilego.Spacecraft
             d.CenterY = d.EdgeY + h - d.SphereRadius;
             d.EdgeAngle = Mathf.Asin(Mathf.Clamp01(g / d.SphereRadius));
 
-            // Кромочный ободок опирается на стальной фланец у самой кромки стекла: центр трубки
-            // чуть наружу кромки и чуть выше плоскости фланца, низ утоплен во фланец.
+            // Кромочный ободок венчает конусный обод у самой кромки стекла: центр трубки на
+            // 0.35 её радиуса над поверхностью склона на радиусе кольца, низ утоплен в склон
+            // и стекло — ободок не парит над плитой ни при каком угле конуса.
             d.CollarRib = d.RibRadius * 1.4f;
-            d.CollarRadius = d.Glass + (d.CollarRib * 0.95f);
-            d.CollarY = d.Top + FlangeRiseM + (d.CollarRib * 0.20f);
+            d.CollarRadius = d.Glass + (d.CollarRib * 0.70f);
+            float collarT = Mathf.Clamp01((d.FlangeOuter - d.CollarRadius) / bezelSpan);
+            float coneAtCollar = d.Top + d.FlangeSkirt + ((d.FlangeRise - d.FlangeSkirt) * collarT);
+            d.CollarY = coneAtCollar + (d.CollarRib * 0.35f);
 
             d.HubRadius = Mathf.Clamp(0.035f + (0.035f * g), 0.05f, 0.13f);
             float crown = d.EdgeY + h;
@@ -236,6 +280,25 @@ namespace Galilego.Spacecraft
             d.HubTop = crown + d.HubHeight;
             d.Height = d.EdgeY + h + d.HubHeight;
             return d;
+        }
+
+        /// <summary>Ширина наклонного конуса от края плиты до верхнего торца у стекла, м.</summary>
+        private static float BezelSpan(PortholeDims d)
+        {
+            return Mathf.Max(0.02f, d.FlangeOuter - (d.Glass + BezelLip));
+        }
+
+        /// <summary>Высота поверхности конусного обода на радиусе r, м (от низа детали).</summary>
+        private static float BezelY(PortholeDims d, float r)
+        {
+            float span = d.FlangeOuter - (d.Glass + BezelLip);
+            if (span <= 1e-5f)
+            {
+                return d.Top + d.FlangeRise;
+            }
+
+            float t = Mathf.Clamp01((d.FlangeOuter - r) / span);
+            return d.Top + d.FlangeSkirt + ((d.FlangeRise - d.FlangeSkirt) * t);
         }
 
         /// <summary>Диапазон радиусов стекла для кольца: [min, max], м.</summary>
@@ -301,61 +364,67 @@ namespace Galilego.Spacecraft
             b.Lathe(nodes, d.Outer, gasket + c.BottomChamfer, d.Outer, top - c.TopChamfer, SubPlate);
             b.Lathe(nodes, d.Outer, top - c.TopChamfer, d.Outer - c.TopChamfer, top, SubPlate);
 
-            // Лицо плиты: от кромки с фаской до фланца, с рельефным поясом жёсткости там, где есть место.
-            float faceOuter = d.Outer - c.TopChamfer;
-            float room = faceOuter - d.FlangeOuter;
-            float beadWidth = Mathf.Clamp(d.Radius * 0.010f, 0.008f, 0.030f);
-            float cursor = faceOuter;
-            if (d.Radius >= 0.60f && room > beadWidth * 10f)
-            {
-                float bead = Mathf.Min(0.004f, beadWidth * 0.5f);
-                float centre = Mathf.Lerp(d.FlangeOuter, c.BoltCircle - (c.BoltRadius * 3.2f), 0.5f);
-                float bo = centre + beadWidth;
-                float bi = centre - beadWidth;
-                b.Lathe(nodes, cursor, top, bo, top, SubPlate);
-                b.Lathe(nodes, bo, top, bo - bead, top + bead, SubPlate);
-                b.Lathe(nodes, bo - bead, top + bead, bi + bead, top + bead, SubPlate);
-                b.Lathe(nodes, bi + bead, top + bead, bi, top, SubPlate);
-                cursor = bi;
-            }
-
-            b.Lathe(nodes, cursor, top, d.FlangeOuter, top, SubPlate);
-
-            // ── Стальной фланец проёма ──
-            float fc = d.FlangeChamfer;
-            const float lip = 0.006f;
-            b.Lathe(nodes, d.FlangeOuter, top, d.FlangeOuter, flangeTop - fc, SubSteel);
-            b.Lathe(nodes, d.FlangeOuter, flangeTop - fc, d.FlangeOuter - fc, flangeTop, SubSteel);
-            b.Lathe(nodes, d.FlangeOuter - fc, flangeTop, g + lip, flangeTop, SubSteel);
-            b.Lathe(nodes, g + lip, flangeTop, g, flangeTop - lip, SubSteel);
+            // ── Стальной конусный обод: вся площадь верха — один наклонный склон от края
+            // плиты к кромке стекла, плоской полки вокруг окна нет ──
+            float skirt = d.FlangeSkirt;
+            float lip = BezelLip;
+            float bezelTopR = g + lip;
+            b.Lathe(nodes, d.FlangeOuter, top, d.FlangeOuter, top + skirt, SubSteel);
+            b.Lathe(nodes, d.FlangeOuter, top + skirt, bezelTopR, flangeTop, SubSteel);
+            b.Lathe(nodes, bezelTopR, flangeTop, g, flangeTop - lip, SubSteel);
             b.Lathe(nodes, g, flangeTop - lip, g, d.EdgeY, SubSteel);
 
-            // ── Болты плиты по кругу кольца: шайба + шестигранная головка ──
+            // ── Болты крепления по кругу кольца: шайба + шестигранная головка, ось — по
+            // нормали к склону конуса (болт стоит перпендикулярно металлу при любом угле) ──
+            float angleRad = d.BezelDegrees * Mathf.Deg2Rad;
+            float sinA = Mathf.Sin(angleRad);
+            float cosA = Mathf.Cos(angleRad);
+            Vector3 upAxis = Vector3.up;
+            float mountWasherRadius = c.BoltRadius * 1.15f * 1.75f;
             if (boltCount > 0)
             {
                 float head = c.BoltRadius * 1.15f;
                 float washer = Mathf.Max(0.0012f, c.BoltRadius * 0.28f);
+                float embed = Mathf.Min(0.002f, (washer * 0.5f) + 0.001f);
+                float mountY = BezelY(d, c.BoltCircle);
                 for (int i = 0; i < boltCount; i++)
                 {
                     float a = Tau * i / boltCount;
-                    float cx = Mathf.Cos(a) * c.BoltCircle;
-                    float cz = Mathf.Sin(a) * c.BoltCircle;
-                    b.Prism(12, cx, cz, top, top + washer, head * 1.75f, 0f, true, SubSteel);
-                    b.Prism(6, cx, cz, top + washer, top + washer + c.BoltHeight, head, a, true, SubSteel);
+                    float ca = Mathf.Cos(a);
+                    float sa = Mathf.Sin(a);
+                    var radial = new Vector3(ca, 0f, sa);
+                    var tangent = new Vector3(-sa, 0f, ca);
+                    Vector3 axis = (radial * sinA) + (upAxis * cosA);
+                    Vector3 seat = (radial * c.BoltCircle) + (upAxis * mountY);
+                    b.PrismAlong(12, seat, axis, tangent, -embed, washer - embed,
+                        head * 1.75f, 0f, true, SubSteel);
+                    b.PrismAlong(6, seat, axis, tangent, washer - embed, washer - embed + c.BoltHeight,
+                        head, a, true, SubSteel);
                 }
             }
 
-            // ── Болты фланца проёма: частое кольцо крепёжных головок ──
-            float boltRing = g + (d.FlangeWidth * 0.68f);
-            float fb = Mathf.Clamp(d.FlangeWidth * 0.12f, 0.006f, 0.014f);
-            int flangeBolts = Mathf.Clamp(Mathf.RoundToInt(Tau * boltRing / (fb * 7.5f)), 8, 96);
-            flangeBolts &= ~1;
-            for (int i = 0; i < flangeBolts; i++)
+            // ── Мелкие болты конусного обода на верхнем поясе склона, вокруг кромочного
+            // ободка (только если между ободком и болтами крепления есть место); ось — тоже
+            // по нормали к склону ──
+            float fb = Mathf.Clamp(FlangeWidthFor(g) * 0.12f, 0.006f, 0.014f);
+            float boltRing = g + Mathf.Max((d.CollarRib * 1.7f) + (fb * 1.3f),
+                Mathf.Min(FlangeWidthFor(g) * 0.68f, BezelSpan(d) * 0.5f));
+            if (boltRing + (fb * 1.3f) <= c.BoltCircle - mountWasherRadius)
             {
-                float a = (Tau * i / flangeBolts) + (Tau / (flangeBolts * 2f));
-                float cx = Mathf.Cos(a) * boltRing;
-                float cz = Mathf.Sin(a) * boltRing;
-                b.Prism(6, cx, cz, flangeTop, flangeTop + (fb * 0.9f), fb, a, true, SubSteel);
+                float ringY = BezelY(d, boltRing);
+                int flangeBolts = Mathf.Clamp(Mathf.RoundToInt(Tau * boltRing / (fb * 7.5f)), 8, 96);
+                flangeBolts &= ~1;
+                for (int i = 0; i < flangeBolts; i++)
+                {
+                    float a = (Tau * i / flangeBolts) + (Tau / (flangeBolts * 2f));
+                    float ca = Mathf.Cos(a);
+                    float sa = Mathf.Sin(a);
+                    var radial = new Vector3(ca, 0f, sa);
+                    var tangent = new Vector3(-sa, 0f, ca);
+                    Vector3 axis = (radial * sinA) + (upAxis * cosA);
+                    Vector3 seat = (radial * boltRing) + (upAxis * ringY);
+                    b.PrismAlong(6, seat, axis, tangent, -fb * 0.25f, fb * 0.95f, fb, a, true, SubSteel);
+                }
             }
 
             // ── Рёбра жёсткости под плитой (вид из кабины), если вокруг проёма есть место ──
@@ -406,7 +475,7 @@ namespace Galilego.Spacecraft
 
         /// <summary>
         /// Стекло: две сферические оболочки (наружная и внутренняя) с общей осью, торец
-        /// между ними и тонкая резиновая прокладка по кромке под фланцем.
+        /// между ними и тонкая резиновая прокладка по кромке под кромочным ободком.
         /// </summary>
         private static void BuildGlass(Builder b, float[] nodes, PortholeDims d)
         {
@@ -439,7 +508,7 @@ namespace Galilego.Spacecraft
             Vector2 innerEdge = pi[steps];
             b.Lathe(nodes, innerEdge.x, innerEdge.y, outerEdge.x, outerEdge.y, SubGlass);
 
-            // Прокладка по кромке: узкая резиновая лента на стекле у самого фланца.
+            // Прокладка по кромке: узкая резиновая лента на стекле у самого обода.
             float strip = Mathf.Min(0.022f, d.Glass * 0.2f);
             float rIn = d.Glass - strip;
             float yIn = cy + Mathf.Sqrt(Mathf.Max(0f, (rs * rs) - (rIn * rIn))) + 0.003f;
@@ -449,7 +518,7 @@ namespace Galilego.Spacecraft
         /// <summary>
         /// Армирование наружной поверхности стекла: ступица на оси, немного крупных меридианов
         /// от ступицы до кромки, одно-три кольца-параллели и толстый кромочный ободок,
-        /// лежащий на стальном фланце. Меридианы доходят до ободка и уходят в него.
+        /// венчающий конусный обод. Меридианы доходят до ободка и уходят в него.
         /// </summary>
         private static void BuildArmor(Builder b, float[] nodes, PortholeDims d, int segments)
         {
@@ -470,7 +539,7 @@ namespace Galilego.Spacecraft
 
             // Меридианы: чётное число, шаг по кромке ≈ 0,30 м, кратно четырём. Каждый пруток идёт
             // по куполу до кромки стекла и продолжается ещё на один свой радиус дальше — внутрь
-            // кромочного ободка и фланца, поэтому его открытый торец спрятан в металле, а не
+            // кромочного ободка и конуса, поэтому его открытый торец спрятан в металле, а не
             // висит в воздухе над плитой.
             int meridians = MeridianCount(d.Glass);
             float thetaStart = Mathf.Asin(Mathf.Clamp01((hub * 0.85f) / rt));
@@ -511,9 +580,9 @@ namespace Galilego.Spacecraft
                 BuildRing(b, rt, cy, t, rib, ringSamples, sides);
             }
 
-            // Кромочный ободок толще прутка и лежит на стальном фланце вплотную к проёму:
-            // его низ утоплен во фланец, поэтому кольцо не парит над плитой, а меридианы
-            // входят прямо в него.
+            // Кромочный ободок толще прутка и венчает наклонный конусный обод вплотную к проёму:
+            // его низ утоплен в склон конуса и стекло, поэтому кольцо не парит над плитой,
+            // а меридианы входят прямо в него.
             BuildTorus(b, d.CollarRadius, d.CollarY, d.CollarRib, ringSamples, sides);
         }
 
@@ -568,7 +637,7 @@ namespace Galilego.Spacecraft
 
         /// <summary>
         /// Оценка массы, кг: алюминиевый настил с проёмом (сотовый эквивалент ≈ 15 % плиты),
-        /// стальной фланец, резиновая прокладка, ламинированное стекло и стальной каркас.
+        /// конусный стальной обод, резиновая прокладка, ламинированное стекло и стальной каркас.
         /// </summary>
         public static double EstimateMassKg(PortholeShape shape)
         {
@@ -584,8 +653,14 @@ namespace Galilego.Spacecraft
             double gasketArea = Mathf.PI * ((c.GasketRadius * c.GasketRadius) - (c.SpigotOuter * c.SpigotOuter));
             double gasket = gasketArea * c.GasketHeight * RubberDensity;
 
-            double flangeArea = Mathf.PI * ((d.FlangeOuter * d.FlangeOuter) - (d.Glass * d.Glass));
-            double flange = flangeArea * (d.FlangeRise + 0.012d) * SteelDensity * 0.7d;
+            // Стальной конусный обод — оболочка 12 мм по наклонному склону плюс юбка у основания.
+            double bezelSpan = Mathf.Max(0.01f, d.FlangeOuter - (d.Glass + BezelLip));
+            double bezelRise = Mathf.Max(0.01f, d.FlangeRise - d.FlangeSkirt);
+            double bezelSlant = System.Math.Sqrt((bezelSpan * bezelSpan) + (bezelRise * bezelRise));
+            double bezel = System.Math.PI * (d.FlangeOuter + d.Glass) * bezelSlant * 0.012d * SteelDensity;
+            double skirtArea = System.Math.PI * ((d.FlangeOuter * d.FlangeOuter) - (d.Glass * d.Glass));
+            double skirt = skirtArea * d.FlangeSkirt * SteelDensity * 0.7d;
+            double flange = bezel + skirt;
 
             // Сферический сегмент: площадь = 2π·R·h; h — стрела.
             double capArea = 2d * Mathf.PI * d.SphereRadius * d.Rise;
@@ -843,6 +918,46 @@ namespace Galilego.Spacecraft
                     {
                         int t0 = Add(new Vector3(p0.x, y1, p0.z), Vector3.up, new Vector2(p0.x / tile, p0.z / tile));
                         int t1 = Add(new Vector3(p1.x, y1, p1.z), Vector3.up, new Vector2(p1.x / tile, p1.z / tile));
+                        Tri(center, t0, t1, sub);
+                    }
+                }
+            }
+
+            /// <summary>
+            /// Правильная призма вдоль наклонной оси (болт/шайба на склоне конуса): origin — точка
+            /// на поверхности, axis — единичная ось призмы (нормаль склона), u — боковое
+            /// направление, перпендикулярное оси; y0..y1 — длина вдоль оси от origin.
+            /// </summary>
+            public void PrismAlong(int sides, Vector3 origin, Vector3 axis, Vector3 u,
+                float y0, float y1, float radius, float rotation, bool capTop, int sub)
+            {
+                axis.Normalize();
+                u = (u - (axis * Vector3.Dot(u, axis))).normalized;
+                Vector3 v = Vector3.Cross(axis, u).normalized;
+                int center = capTop
+                    ? Add(origin + (axis * y1), axis, new Vector2(0f, y1 / tile))
+                    : -1;
+                for (int k = 0; k < sides; k++)
+                {
+                    float a0 = rotation + (Tau * k / sides);
+                    float a1 = rotation + (Tau * (k + 1) / sides);
+                    float mid = (a0 + a1) * 0.5f;
+                    Vector3 normal = ((v * Mathf.Cos(mid)) + (u * Mathf.Sin(mid))).normalized;
+                    Vector3 d0 = (v * Mathf.Cos(a0)) + (u * Mathf.Sin(a0));
+                    Vector3 d1 = (v * Mathf.Cos(a1)) + (u * Mathf.Sin(a1));
+                    Vector3 p0 = origin + (d0 * radius);
+                    Vector3 p1 = origin + (d1 * radius);
+
+                    int i00 = Add(p0 + (axis * y0), normal, new Vector2(k * radius / tile, y0 / tile));
+                    int i10 = Add(p1 + (axis * y0), normal, new Vector2((k + 1) * radius / tile, y0 / tile));
+                    int i11 = Add(p1 + (axis * y1), normal, new Vector2((k + 1) * radius / tile, y1 / tile));
+                    int i01 = Add(p0 + (axis * y1), normal, new Vector2(k * radius / tile, y1 / tile));
+                    Quad(i00, i10, i11, i01, sub);
+
+                    if (capTop)
+                    {
+                        int t0 = Add(p0 + (axis * y1), axis, new Vector2(k * radius / tile, 0f));
+                        int t1 = Add(p1 + (axis * y1), axis, new Vector2((k + 1) * radius / tile, 0f));
                         Tri(center, t0, t1, sub);
                     }
                 }

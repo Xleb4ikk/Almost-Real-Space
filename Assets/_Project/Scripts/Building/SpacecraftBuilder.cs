@@ -206,7 +206,9 @@ namespace Galilego.Building
         private float ghostTopRadius;
         private float ghostHeight;
         private float ghostGlass;
+        private float ghostBezel;
         private float lastPortholeGlass;
+        private float lastPortholeBezel;
         private bool ghostHullRingSealed;
         private string ghostEngineId;
         private int deleteTarget = -1;
@@ -685,6 +687,7 @@ namespace Galilego.Building
             stackPendingRadius = 0f;
             stackPendingTopRadius = 0f;
             stackPendingHeight = 0f;
+            stackPendingAngle = 0f;
             rotatePendingDeg = 0f;
             rotatePendingPitchDeg = 0f;
             SnapRotationVisualToStrict();
@@ -2164,13 +2167,14 @@ namespace Galilego.Building
             }
             else if (kind == PartKind.Porthole)
             {
-                // floorHole is the glass radius. Clamp it for the actual host and re-measure:
-                // the mass and the dome height follow the glass.
+                // floorHole is the glass radius, floorAngle is the cone angle (degrees). Clamp
+                // both for the actual host and re-measure: mass and height follow them.
                 PartKind hostKind = parentIndex >= 0 && parentIndex < parts.Count
                     ? parts[parentIndex].Kind
                     : PartKind.HullRing;
                 floorHole = PartCatalog.ClampPortholeGlass(metrics.Radius, floorHole, hostKind);
-                metrics = PartCatalog.MeasurePorthole(metrics.Radius, floorHole, hostKind);
+                floorAngle = PartCatalog.ClampPortholeBezel(floorAngle);
+                metrics = PartCatalog.MeasurePorthole(metrics.Radius, floorHole, hostKind, floorAngle);
             }
 
             var part = new PlacedPart
@@ -2214,7 +2218,7 @@ namespace Galilego.Building
                 ShelfDepth = kind == PartKind.Shelf ? shelfDepth : 0f,
                 ShelfAngle = kind == PartKind.Shelf ? shelfAngle : 0f,
                 FloorHole = kind == PartKind.Floor || kind == PartKind.Porthole ? floorHole : 0f,
-                FloorAngle = kind == PartKind.Floor ? floorAngle : 0f,
+                FloorAngle = kind == PartKind.Floor || kind == PartKind.Porthole ? floorAngle : 0f,
                 LadderMode = kind == PartKind.Ladder ? Mathf.Clamp(ladderMode, 0, 2) : 0,
                 TvMode = kind == PartKind.Tv ? Mathf.Clamp(tvMode, 0, 1) : 0,
             };
@@ -2223,7 +2227,7 @@ namespace Galilego.Building
                 kind, metrics, visualEngine, TankSideMaterial, TankCapMaterial, SeparatorMaterial,
                 ShipTransform, hullRingSealed: part.Sealed, hullRingWindowShare: part.WindowShare,
                 shelfArc: part.ShelfArc, shelfDepth: part.ShelfDepth, floorHole: part.FloorHole,
-                ladderMode: part.LadderMode);
+                ladderMode: part.LadderMode, portholeBezelDegrees: part.FloorAngle);
 
             // A placed television gets its runtime screen stack: the ship data
             // tablet + navigation station + the shared InteractiveScreen.
@@ -2836,6 +2840,7 @@ namespace Galilego.Building
             bool hasSnap = false;
             BuildMath.SnapHit snap = default;
             float inHandGlass = 0f;
+            float inHandBezel = 0f;
             if (PartCatalog.IsCap(SelectedPreset.Kind))
             {
                 // A lid is a universal cap: aim anywhere at the top of the stack.
@@ -2853,12 +2858,13 @@ namespace Galilego.Building
                     float topRadius = Mathf.Max(0.05f, parts[snap.PartIndex].Metrics.TopRadius);
                     if (SelectedPreset.Kind == PartKind.Porthole)
                     {
-                        // Left drag sets the glass (stackPendingRadius); it is clamped to what
-                        // this particular top can carry; the dome height follows it.
+                        // Left drag sets the glass (stackPendingRadius, ←/→) and the cone angle
+                        // (stackPendingAngle, ↑/↓); the glass is clamped to what this top can carry.
                         PartKind hostKind = parts[snap.PartIndex].Kind;
                         inHandGlass = PartCatalog.ClampPortholeGlass(
                             topRadius, stackPendingRadius, hostKind);
-                        metrics = PartCatalog.MeasurePorthole(topRadius, inHandGlass, hostKind);
+                        inHandBezel = PartCatalog.ClampPortholeBezel(stackPendingAngle);
+                        metrics = PartCatalog.MeasurePorthole(topRadius, inHandGlass, hostKind, inHandBezel);
                     }
                     else
                     {
@@ -2972,7 +2978,8 @@ namespace Galilego.Building
             }
 
             lastPortholeGlass = inHandGlass;
-            EnsureGhost(SelectedPreset.Kind, metrics, selectedEngine, false, inHandGlass);
+            lastPortholeBezel = inHandBezel;
+            EnsureGhost(SelectedPreset.Kind, metrics, selectedEngine, false, inHandGlass, inHandBezel);
             if (ghost == null)
             {
                 HideGhost();
@@ -3671,7 +3678,8 @@ namespace Galilego.Building
                 lastSnapFound && lastSnap.OnTop,
                 selectedEngine,
                 lastRotation,
-                floorHole: lastPortholeGlass);
+                floorHole: lastPortholeGlass,
+                floorAngle: lastPortholeBezel);
             if (part != null)
             {
                 Debug.Log("[Build] поставлена деталь " + part.Kind + ", всего " + parts.Count);
@@ -3682,7 +3690,7 @@ namespace Galilego.Building
 
         private void EnsureGhost(
             PartKind kind, PartMetrics metrics, PartCatalog.EngineTemplate engineTemplate,
-            bool hullRingSealed = false, float glass = 0f)
+            bool hullRingSealed = false, float glass = 0f, float bezel = 0f)
         {
             string engineId = engineTemplate != null && engineTemplate.Spec != null
                 ? engineTemplate.Spec.Id
@@ -3694,7 +3702,8 @@ namespace Galilego.Building
                 && Mathf.Abs(ghostRadius - metrics.Radius) < 1e-4f
                 && Mathf.Abs(ghostTopRadius - metrics.TopRadius) < 1e-4f
                 && Mathf.Abs(ghostHeight - metrics.Height) < 1e-4f
-                && Mathf.Abs(ghostGlass - glass) < 1e-4f;
+                && Mathf.Abs(ghostGlass - glass) < 1e-4f
+                && Mathf.Abs(ghostBezel - bezel) < 1e-4f;
             if (same)
             {
                 return;
@@ -3708,8 +3717,10 @@ namespace Galilego.Building
             ghost = PartCatalog.CreateVisual(
                 kind, metrics, engineTemplate,
                 TankSideMaterial, TankCapMaterial, SeparatorMaterial, Zone.transform,
-                withCollider: false, hullRingSealed: hullRingSealed, floorHole: glass);
+                withCollider: false, hullRingSealed: hullRingSealed, floorHole: glass,
+                portholeBezelDegrees: bezel);
             ghostGlass = glass;
+            ghostBezel = bezel;
             ghostKind = kind;
             ghostEngineId = engineId;
             ghostHullRingSealed = hullRingSealed;

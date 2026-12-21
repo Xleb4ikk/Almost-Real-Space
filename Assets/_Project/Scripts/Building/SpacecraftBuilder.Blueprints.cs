@@ -167,7 +167,7 @@ namespace Galilego.Building
                 float shelfDepth = kind == PartKind.Shelf ? Mathf.Max(0f, d.ShelfDepth) : 0f;
                 float shelfAngle = kind == PartKind.Shelf ? d.ShelfAngle : 0f;
                 float floorHole = kind == PartKind.Floor || kind == PartKind.Porthole ? d.FloorHole : 0f;
-                float floorAngle = kind == PartKind.Floor ? d.FloorAngle : 0f;
+                float floorAngle = kind == PartKind.Floor || kind == PartKind.Porthole ? d.FloorAngle : 0f;
                 int ladderMode = kind == PartKind.Ladder ? Mathf.Clamp(d.LadderMode, 0, 2) : 0;
                 int tvMode = kind == PartKind.Tv ? Mathf.Clamp(d.TvMode, 0, 1) : 0;
 

@@ -17,7 +17,8 @@ using UnityEngine.SceneManagement;
 ///
 /// Writes Screenshots/porthole_row.png (all four stacks), porthole_close.png
 /// (default + max glass), porthole_rim.png (low close-up of the max glass rim
-/// where the armour ribs meet the collar) and porthole_inside.png (from inside).
+/// where the armour ribs meet the collar), porthole_inside.png (from inside)
+/// and porthole_angles.png (default glass at cone angles 10°, 30°, 45°, 60°).
 /// </summary>
 public static class PortholeShot
 {
@@ -35,27 +36,36 @@ public static class PortholeShot
             VolumeProfile profile = null;
             try
             {
-                string info = BuildRow(root.transform);
+                GameObject row = BuildRow(root.transform, null, out string info);
 
                 profile = CreateProfile();
                 Camera camera = CreateCamera();
                 BuildLights(root.transform);
                 SetLayer(root, Layer);
 
-            string row = Render(camera, "porthole_row.png",
-                new Vector3(0f, 8.0f, 19.5f), new Vector3(0f, 0.95f, 0f), 28f, false);
-            string close = Render(camera, "porthole_close.png",
-                new Vector3(0f, 4.8f, 8.8f), new Vector3(0f, 1.36f, 0f), 30f, false);
-            string rim = Render(camera, "porthole_rim.png",
-                new Vector3(2.45f, 1.24f, 2.75f), new Vector3(2.2f, 1.16f, 0f), 38f, false);
+                string rowShot = Render(camera, "porthole_row.png",
+                    new Vector3(0f, 8.0f, 19.5f), new Vector3(0f, 0.95f, 0f), 28f, false);
+                string close = Render(camera, "porthole_close.png",
+                    new Vector3(0f, 4.8f, 8.8f), new Vector3(0f, 1.36f, 0f), 30f, false);
+                string rim = Render(camera, "porthole_rim.png",
+                    new Vector3(2.45f, 1.24f, 2.75f), new Vector3(2.2f, 1.16f, 0f), 38f, false);
 
-            // Inside the middle stack: look straight up at the plate from the cabin.
-            float insideX = 2.2f;
-            string inside = Render(camera, "porthole_inside.png",
-                new Vector3(insideX, 0.42f, 0.35f), new Vector3(insideX, 1.4f, -0.1f), 68f, true);
+                // Inside the middle stack: look straight up at the plate from the cabin.
+                float insideX = 2.2f;
+                string inside = Render(camera, "porthole_inside.png",
+                    new Vector3(insideX, 0.42f, 0.35f), new Vector3(insideX, 1.4f, -0.1f), 68f, true);
 
-            return info + "\n" + row + "\n" + close + "\n" + rim + "\n" + inside;
-        }
+                // Same default glass, four cone angles: 10°, 30°, 45°, 60°.
+                Object.DestroyImmediate(row);
+                GameObject angleRow = BuildRow(root.transform, new[] { 10f, 30f, 45f, 60f },
+                    out string angleInfo);
+                SetLayer(angleRow, Layer);
+                string angles = Render(camera, "porthole_angles.png",
+                    new Vector3(0f, 8.0f, 19.5f), new Vector3(0f, 1.05f, 0f), 28f, false);
+
+                return info + "\n" + rowShot + "\n" + close + "\n" + rim + "\n" + inside
+                    + "\n" + angleInfo + "\n" + angles;
+            }
         finally
         {
             ReleaseRenderTexture();
@@ -79,15 +89,17 @@ public static class PortholeShot
 
     private static RenderTexture rt;
 
-    private static string BuildRow(Transform parent)
+    private static GameObject BuildRow(Transform parent, float[] bezelOverride, out string info)
     {
+        var row = new GameObject("PortholeRow") { layer = Layer };
+        row.transform.SetParent(parent, false);
         PartMetrics ringMetrics = PartCatalog.MeasureHullRing(1.5f, 1.0f, true);
         var sb = new StringBuilder();
         float[] centers = { -6.6f, -2.2f, 2.2f, 6.6f };
         string[] tags = { "min", "default", "max", "glazed" };
         for (int i = 0; i < centers.Length; i++)
         {
-            bool glazed = i == 3;
+            bool glazed = bezelOverride == null && i == 3;
             PartKind hostKind = glazed ? PartKind.HullRingWindow : PartKind.HullRing;
             PartMetrics hostMetrics = glazed
                 ? PartCatalog.MeasureHullRingWindow(1.5f, 1.0f, true)
@@ -95,29 +107,32 @@ public static class PortholeShot
             PartCatalog.PartVisual ringVisual = PartCatalog.CreateVisual(
                 hostKind, hostMetrics, null,
                 PartCatalog.HullRingHullMaterial, PartCatalog.HullRingPrimerMaterial,
-                PartCatalog.HullRingSolderMaterial, parent,
+                PartCatalog.HullRingSolderMaterial, row.transform,
                 withCollider: false, hullRingSealed: true);
             ringVisual.Root.transform.localPosition = new Vector3(centers[i], 0f, 0f);
             ringVisual.Root.transform.localRotation = Quaternion.identity;
 
             PartCatalog.PortholeGlassRange(1.5f, out _, out float maxGlass, hostKind);
-            float glass = i == 0 ? 0.15f : i == 2 ? maxGlass : 0.825f;
-            PartMetrics metrics = PartCatalog.MeasurePorthole(hostMetrics.Radius, glass, hostKind);
+            float glass = bezelOverride != null ? 0.825f : i == 0 ? 0.15f : i == 2 ? maxGlass : 0.825f;
+            float bezel = bezelOverride != null ? bezelOverride[i] : 0f;
+            PartMetrics metrics = PartCatalog.MeasurePorthole(hostMetrics.Radius, glass, hostKind, bezel);
             PartCatalog.PartVisual portVisual = PartCatalog.CreateVisual(
                 PartKind.Porthole, metrics, null,
                 PartCatalog.HullRingHullMaterial, PartCatalog.HullRingPrimerMaterial,
-                PartCatalog.HullRingSolderMaterial, parent,
-                withCollider: false, floorHole: glass);
+                PartCatalog.HullRingSolderMaterial, row.transform,
+                withCollider: false, floorHole: glass, portholeBezelDegrees: bezel);
             portVisual.Root.transform.localPosition = new Vector3(centers[i], hostMetrics.Height, 0f);
             portVisual.Root.transform.localRotation = Quaternion.identity;
-            sb.AppendLine(string.Format("{0,-8} glass O{1:F2} m H {2:F3} m mass {3:F0} kg (host {4})",
-                tags[i], glass * 2f, metrics.Height, metrics.MassKg, hostKind));
+            float shownBezel = bezel > 0f ? bezel : PartCatalog.PortholeBezelDefaultDegrees;
+            sb.AppendLine(string.Format("{0,-8} glass O{1:F2} m angle {2:F0}° H {3:F3} m mass {4:F0} kg (host {5})",
+                bezelOverride != null ? "angle" : tags[i], glass * 2f, shownBezel,
+                metrics.Height, metrics.MassKg, hostKind));
         }
 
         // Matte studio floor.
         var floor = GameObject.CreatePrimitive(PrimitiveType.Plane);
         floor.name = "StudioFloor";
-        floor.transform.SetParent(parent, false);
+        floor.transform.SetParent(row.transform, false);
         floor.transform.localPosition = new Vector3(0f, -0.004f, 0f);
         floor.transform.localScale = new Vector3(4f, 1f, 4f);
         Object.DestroyImmediate(floor.GetComponent<Collider>());
@@ -128,7 +143,8 @@ public static class PortholeShot
         };
         floorMaterial.SetColor("_UnlitColor", new Color(0.085f, 0.095f, 0.115f));
         floor.GetComponent<MeshRenderer>().sharedMaterial = floorMaterial;
-        return sb.ToString().TrimEnd();
+        info = sb.ToString().TrimEnd();
+        return row;
     }
 
     private static VolumeProfile CreateProfile()

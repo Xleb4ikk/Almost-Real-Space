@@ -17,53 +17,76 @@ steel (flange, bolts, piers, ribs), gasket, glass, armour.
   **Aim anywhere at the top of the stack** — `PartCatalog.IsCap(kind)` makes
   the generous `TryFindTopNodeAim` work exactly as for the M-08 lid. RMB
   installs the porthole on that node; its plate takes the host top radius.
-* **The player changes only the glass diameter** — LMB held ←/→ in hand
-  (`SpacecraftBuilder.StackShape.cs`, `HasLeftShapeDrag(PartKind.Porthole)`),
-  0.1 m per step on the **diameter**. The pending glass radius lives in
-  `stackPendingRadius` (shared with the tank/separator drag, reset on slot
-  change, kept after installation like the other shapes) and the step math is
-  `SpacecraftBuilder.Porthole.cs` (`ComputePortholeGlass`).
-* **Height is not a setting.** The dome rise is `DomeRatio (0.4) × glass
-  radius`; the flange, pier ribs, hub and total `Metrics.Height` all follow
-  the glass. A larger window is a taller dome and a heavier part.
+* **Two settings in hand** (LMB held, `SpacecraftBuilder.StackShape.cs`,
+  `HasLeftShapeDrag(PartKind.Porthole)`):
+  * **←/→ — glass diameter**, 0.1 m per step. The pending glass radius lives in
+    `stackPendingRadius` (shared with the tank/separator drag, reset on slot
+    change, kept after installation like the other shapes); step math is
+    `ComputePortholeGlass` (`SpacecraftBuilder.Porthole.cs`).
+  * **↑/↓ — cone angle** (steepness of the steel surround), 5° per step,
+    clamped to 10°…60°, default 30°. The pending angle lives in
+    `stackPendingAngle` (degrees, reset with the shape); step math is
+    `ComputePortholeBezel`.
+  * The HUD shows both readouts (`ОКНО Ø` and `УГОЛ КОНУСА`) while dragging.
+  * **The dome curvature never changes**: the glass rise is always
+    `DomeRatio (0.4) × glass radius`, independent of the cone angle.
+* **Height is not a setting.** Height and mass follow the glass and the cone
+  angle: the whole top is a steel cone from the plate edge to the glass rim,
+  so a smaller window or a steeper angle gives a taller, heavier "nose cone";
+  a larger window or a shallower angle gives a lower, wider cap.
 * `PartCatalog.PortholeGlassRange(radius, out min, out max, hostKind)` clamps
-  the glass so the flange never reaches the plate bolts and the glass edge
-  stays inside the ring's spigot channel. At Ø 3 m (plain M-05): glass
-  Ø 0.30 … Ø 2.62 m (default Ø 1.65 m), height 0.140 … 0.619 m, mass
-  141 … 1212 kg (default 500 kg). A Ø 1.2 m ring spans Ø 0.30 … Ø 0.89 m
+  the glass so it stays inside the ring's spigot channel and the bronze
+  collar clears the mounting-bolt washers. At Ø 3 m (plain M-05), 30°: glass
+  Ø 0.30 … Ø 2.69 m (default Ø 1.65 m), height 0.703 … 0.899 m (0.783 m at
+  the default glass), mass 1034 … 1271 kg (default 1033 kg). Same window
+  (Ø 1.65 m) at 10° / 30° / 45° / 60°: height 0.515 / 0.783 / 1.065 /
+  1.553 m, mass 970 / 1033 / 1151 / 1420 kg. A Ø 1.2 m ring spans
+  Ø 0.30 … Ø 0.89 m
   (Ø 0.87 m on a glazed M-05W: its wall is 10 mm thicker, so the spigot
   channel is narrower). On the smallest Ø 0.6 m ring the channel leaves a
   single size (Ø 0.29 m).
-* **The glass radius is stored in `PlacedPart.FloorHole`** — the existing
-  "floor hatch radius" field (blueprints and history already save it).
-  `AddPart` re-clamps it for the actual host (`ClampPortholeGlass`), re-measures
-  `Metrics` (height and mass) and stores it in `SizeA/SizeB` like any part.
-  `IsPlausiblePart` accepts the new kind through `PartKind.Porthole`
-  (the enum's last value).
+* **The glass radius is stored in `PlacedPart.FloorHole` and the cone angle
+  (degrees) in `PlacedPart.FloorAngle`** — the existing floor hatch fields
+  (blueprints and history already save both). `AddPart` re-clamps both
+  (`ClampPortholeGlass`, `ClampPortholeBezel`), re-measures `Metrics` (height
+  and mass) and stores it in `SizeA/SizeB` like any part. `IsPlausiblePart`
+  accepts the new kind through `PartKind.Porthole` (the enum's last value).
 * The pivot is the gasket face (bottom) on the host's top node; the part is a
   normal stack part: it occupies `TopOccupied`, so an `Always` auto lid stands
   down on that ring, removing the ring removes the porthole, and MMB rotation
-  works (`SupportsTiltRotation` includes it). FloorHole is carried through
-  `CaptureBlueprint` / `ApplyBlueprint`.
+  works (`SupportsTiltRotation` includes it). FloorHole and FloorAngle are
+  carried through `CaptureBlueprint` / `ApplyBlueprint` and undo snapshots.
 
 ## Geometry (`PortholeMesh`)
 
 * **Plate** — the M-08 sandwich: rubber gasket ring on the ring's channel, a
-  spigot entering the channel, chamfered aluminium plate with bolts on the
-  ring's bolt circle, plus a raised stiffening bead when there is room.
-* **Flange** — a steel ring raised 16 mm above the plate around the opening,
-  chamfered, with a dense ring of flange bolts (`~0.12 × flame width` heads).
+  spigot entering the channel, chamfered aluminium outer rim. There is **no
+  flat top face**: the aluminium top chamfer ends right where the steel cone
+  starts (`FlangeOuter = Outer − TopChamfer`).
+* **Conical top** — the entire area around the window is one sloped steel
+  frustum, like a rocket nose cone with the window at its tip: a 4 mm base
+  skirt (`FlangeSkirt`), then a slope of `BezelDegrees` (`BezelSlopeFor =
+  tan(angle)`; player-set 10°…60°, default 30°) from the plate edge up to the
+  6 mm top lip at `glass + BezelLip`. The cone height is
+  `(FlangeOuter − glass − BezelLip) × tan(BezelDegrees)`, so the smaller the
+  window or the steeper the angle, the taller the cone;
+  `EdgeY = Top + FlangeRise − 0.010`. The 32 mounting bolts sit on the lower
+  slope (`BezelY`) and a dense ring of small bezel bolts on the upper slope
+  around the collar only when it fits between the collar and the mounting-bolt
+  washers; every bolt is built with `PrismAlong`, perpendicular to the slope
+  (axis = slope normal), so washers sit flush at any angle.
 * **Glass** — a moderately domed spherical shell (`DomeRatio = 0.4`, 24 mm
   laminated) with an inner and an outer surface, edge face and a rubber lip
-  under the flange. Transparent `HullRingWindowGlass` (no shadow caster).
+  under the bezel lip. Transparent `HullRingWindowGlass` (no shadow caster).
 * **Armour** — a bronze `PortholeArmor` cage embedded in the outer glass
   surface: a central hub with a chamfered top, an even number (6–16) of
   meridians, 1–3 parallel rings, and a thicker collar (`CollarRib = 1.4 ×
-  RibRadius`) that **rests on the steel flange** around the opening. Its
-  centre sits `0.95 × CollarRib` outside the glass edge and `0.20 ×
-  CollarRib` above the flange top, so the lower half is embedded in the
-  flange (no gap above the plate). Every meridian runs past the glass edge by
-  one rib radius (`theta + rib / rt`) into that collar and the flange, so the
+  RibRadius`) that **crowns the conical bezel** at the glass rim. Its centre
+  sits `0.70 × CollarRib` outside the glass edge and `0.35 × CollarRib`
+  above the cone surface at that radius (computed from `BezelY`, so the
+  embedding does not depend on the cone angle), so its lower half is embedded
+  in the cone slope and glass (no gap above the plate at any angle). Every meridian runs past the glass edge by
+  one rib radius (`theta + rib / rt`) into that collar and the cone, so the
   open tube ends are buried in metal — no rod tips end in the air.
 * **Underside (cabin)** — ceiling liner around the opening, a steel reveal
   tube down to the glass edge, and radial steel ribs under the plate when the
@@ -88,17 +111,20 @@ M-05 set: `HullRingHull` (plate), `HullRingLiner` (ceiling),
     channel. Expected `RESULT=PASS`.
   * `Mesh` — vertex/normal/UV/index integrity, bounds = plate diameter and
     `Height`, collider prism, mesh reuse, ring extremes. Expected `RESULT=PASS`.
-  * `Part` — `AddPart` on a ring: parent link, `FloorHole` = glass, metrics,
-    6 submeshes/materials, convex collider, clamping out-of-range glass,
-    no auto lid under `Always`, blueprint DTO, left-drag step math and ring
-    removal. Expected `RESULT=PASS`.
+  * `Part` — `AddPart` on a ring: parent link, `FloorHole` = glass,
+    `FloorAngle` = cone angle, metrics, 6 submeshes/materials, convex
+    collider, clamping out-of-range glass and angle, no auto lid under
+    `Always`, blueprint DTO, left-drag glass (`0.1 m`) and angle (`5°`) math
+    and ring removal. Expected `RESULT=PASS`.
 * `AgentScripts/PortholePlayProbe.cs` (Play mode, `run_script`): the real
-  builder: aim at ring top → ghost is `ProceduralPorthole` with default glass →
-  pending glass changes ghost and height → oversized drag clamps to max →
-  `PlaceGhostedPart` → blueprint round-trip keeps the glass diameter → ring
-  removal takes the porthole. Expected `PASS failures=0`.
+  builder: aim at ring top → ghost is `ProceduralPorthole` with default glass
+  and 30° → pending angle 45° changes ghost and height → pending glass changes
+  ghost and height → oversized drags clamp (glass to host max, angle to 60°)
+  → `PlaceGhostedPart` → blueprint round-trip keeps the glass diameter and
+  cone angle → ring removal takes the porthole. Expected `PASS failures=0`.
 * `AgentScripts/PortholeShot.cs` (edit mode): offscreen studio renders
   (`Screenshots/porthole_row.png`, `porthole_close.png`, `porthole_rim.png`,
-  `porthole_inside.png`) with min/default/max glass and the glazed host;
+  `porthole_inside.png`, `porthole_angles.png`) with min/default/max glass and
+  the glazed host, plus the default glass at 10° / 30° / 45° / 60°;
   `porthole_rim.png` is the low close-up of the max-glass rim where the
-  collar sits on the flange and the meridians run into it.
+  collar sits on the cone and the meridians run into it.

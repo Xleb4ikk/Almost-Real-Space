@@ -328,18 +328,24 @@ the 256-polygon warning. Full write-up: **[`Docs/HullCap.md`](Docs/HullCap.md)**
 
 `PartKind.Porthole` (M-11, `Иллюминатор верхний M-11`) is a catalog part that
 takes the M-08's place on a stack top (`PartCatalog.IsCap`): aimed anywhere at
-the top, it takes the host's top radius. A bolted plate carries a raised steel
-flange, a domed laminated glass and a bronze armour cage over the glass (hub,
-meridians, parallel rings, thick collar that rests on the steel flange; the
-meridians run past the glass edge into the collar, so nothing ends in the
-air). **Only the glass diameter is
-editable**: LMB held ←/→ in hand changes it by 0.1 m per step, clamped by
-`PortholeGlassRange` to the host's bolt circle / spigot channel (Ø 3 m ring:
-glass Ø 0.30…2.62 m, default Ø 1.65 m). **Height is not a setting** — the dome
-rise is 0.4 × glass radius, so height (0.140…0.619 m on Ø 3 m) and mass
-(141…1212 kg) follow the glass. The glass radius is stored in
-`PlacedPart.FloorHole` (blueprints/history already save it; re-clamped in
-`AddPart` for the actual host, M-05W has a 10 mm narrower channel). The part
+the top, it takes the host's top radius. **The entire top of the bolted plate
+is a steel cone** rising from the plate edge to the glass rim — there is no
+flat annulus around the window (like a rocket nose cone with the window at
+its tip; mounting bolts sit on the lower slope and are built perpendicular to
+it, a dense bolt ring around the collar only when it fits), then a domed
+laminated glass and a bronze armour cage over the glass (hub, meridians,
+parallel rings, thick collar crowning the cone; the meridians run past the
+glass edge into the collar, so nothing ends in the air). **Two settings are
+editable in hand** (LMB held): ←/→ changes the glass diameter by 0.1 m per
+step (`PortholeGlassRange`: Ø 3 m ring → glass Ø 0.30…2.69 m, default
+Ø 1.65 m); ↑/↓ changes the cone angle by 5° per step (10°…60°, default 30°).
+The dome curvature is fixed (rise = 0.4 × glass radius) and never changes.
+**Height is not a setting** — it and mass follow the glass and the cone angle
+(Ø 3 m, default glass: 10°/30°/45°/60° → height 0.515/0.783/1.065/1.553 m,
+mass 970/1033/1151/1420 kg). The glass radius is stored in
+`PlacedPart.FloorHole` and the cone angle (degrees) in `PlacedPart.FloorAngle`
+(blueprints/history already save both; re-clamped in `AddPart` for the actual
+host, M-05W has a 10 mm narrower channel). The part
 occupies the top node (so an `Always` auto lid stays off), is removed with the
 part below, and floors an M-08 install on the same ring. Full write-up:
 **[`Docs/Porthole.md`](Docs/Porthole.md)**; probes

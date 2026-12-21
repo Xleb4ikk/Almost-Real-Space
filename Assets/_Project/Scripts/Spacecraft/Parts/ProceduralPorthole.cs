@@ -9,7 +9,9 @@ namespace Galilego.Spacecraft
     ///
     /// Устройство (геометрию строит <see cref="PortholeMesh"/>):
     ///  * плита: алюминиевая, с болтами по кругу кольца, прокладкой и поясками, как у M-08;
-    ///  * по центру — стальной фланец на болтах вокруг светового проёма;
+    ///  * вся площадь верха — наклонный конусный стальной обод на болтах (склон от края
+    ///    плиты к кромке стекла, как у наконечника ракеты с окном в вершине), плоской
+    ///    полки вокруг окна нет;
     ///  * в проёме — умеренно выпуклое стекло (стрела = 0,4 радиуса стекла);
     ///  * поверх стекла — редкое армирование: ступица, несколько меридианов, 1–3 кольца;
     ///  * снизу, со стороны кабины, — потолочный лайнер, стальной откос проёма и рёбра.
@@ -36,6 +38,9 @@ namespace Galilego.Spacecraft
         [Tooltip("Радиус светового проёма, м. 0 — по умолчанию (чуть больше половины радиуса кольца). "
             + "Зажимается в допустимый для кольца диапазон.")]
         [Min(0f)] public float GlassRadius = 0f;
+        [Tooltip("Угол наклона стального конуса вокруг окна к плите, градусы: 10…60, по умолчанию 30.")]
+        [Range(PortholeMesh.BezelMinDegrees, PortholeMesh.BezelMaxDegrees)]
+        public float BezelDegrees = PortholeMesh.BezelDefaultDegrees;
 
         [Header("Автоподбор")]
         [Tooltip("Кольцо, которое закрывает иллюминатор. Задано — плита, положение и материалы берутся у него.")]
@@ -52,7 +57,7 @@ namespace Galilego.Spacecraft
         public Material PlateMaterial;
         [Tooltip("Лайнер потолка: тот же, что внутри кольца.")]
         public Material CeilingMaterial;
-        [Tooltip("Сталь фланца, болтов и откоса проёма.")]
+        [Tooltip("Сталь конусного обода, болтов и откоса проёма.")]
         public Material SteelMaterial;
         [Tooltip("Резиновая прокладка.")]
         public Material GasketMaterial;
@@ -92,6 +97,7 @@ namespace Galilego.Spacecraft
                     Overhang = Overhang,
                     BoreRadius = BoreRadius,
                     GlassRadius = GlassRadius,
+                    BezelDegrees = BezelDegrees,
                     Segments = Segments,
                     BoltCount = BoltCount,
                     MetersPerTile = TextureMetersPerTile,

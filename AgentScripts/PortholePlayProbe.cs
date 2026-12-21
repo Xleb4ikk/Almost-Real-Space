@@ -88,6 +88,23 @@ public static class PortholePlayProbe
                 && Mathf.Abs(ghostPorthole.GlassRadius - defaultGlass) < 1e-3f
                 && ghost.Root.GetComponent<MeshCollider>() == null,
                 ghostPorthole != null ? ghostPorthole.GlassRadius.ToString("F3") : "null");
+            Check("default cone angle in ghost", ghostPorthole != null
+                && Mathf.Abs(ghostPorthole.BezelDegrees - PartCatalog.PortholeBezelDefaultDegrees) < 1e-3f
+                && Mathf.Abs(Field<float>(builder, "lastPortholeBezel")
+                    - PartCatalog.PortholeBezelDefaultDegrees) < 1e-3f,
+                ghostPorthole != null ? ghostPorthole.BezelDegrees.ToString("F1") : "null");
+
+            // Vertical drag: pending cone angle = 45° → ghost and height follow with the same glass.
+            SetField(builder, "stackPendingAngle", 45f);
+            Invoke(builder, "UpdatePlacement");
+            PartMetrics steeper = Field<PartMetrics>(builder, "lastMetrics");
+            ghost = Field<PartCatalog.PartVisual>(builder, "ghost");
+            ghostPorthole = ghost != null && ghost.Root != null ? ghost.Root.GetComponent<ProceduralPorthole>() : null;
+            Check("drag sets the cone angle", Mathf.Abs(Field<float>(builder, "lastPortholeBezel") - 45f) < 1e-3f
+                && ghostPorthole != null && Mathf.Abs(ghostPorthole.BezelDegrees - 45f) < 1e-3f,
+                ghostPorthole != null ? ghostPorthole.BezelDegrees.ToString("F1") : "null");
+            Check("steeper cone raises the part", steeper.Height > inHand.Height + 0.1f,
+                inHand.Height.ToString("F3") + " -> " + steeper.Height.ToString("F3"));
 
             // Left drag: pending glass radius = 0.5 m (Ø 1.0 m) → ghost and metrics follow.
             SetField(builder, "stackPendingRadius", 0.5f);
@@ -109,8 +126,18 @@ public static class PortholePlayProbe
             Check("oversized drag clamps to host max",
                 Mathf.Abs(Field<float>(builder, "lastPortholeGlass") - maxGlass) < 1e-3f,
                 Field<float>(builder, "lastPortholeGlass").ToString("F3") + " max=" + maxGlass.ToString("F3"));
-            Check("height grows with glass", big.Height > mid.Height + 0.05f,
+            Check("height follows the glass and angle",
+                Mathf.Abs(big.Height - mid.Height) > 0.05f,
                 mid.Height.ToString("F3") + " -> " + big.Height.ToString("F3"));
+
+            SetField(builder, "stackPendingAngle", 999f);
+            Invoke(builder, "UpdatePlacement");
+            Check("oversized angle clamps to 60°",
+                Mathf.Abs(Field<float>(builder, "lastPortholeBezel") - PartCatalog.PortholeBezelMaxDegrees) < 1e-3f,
+                Field<float>(builder, "lastPortholeBezel").ToString("F1"));
+            SetField(builder, "stackPendingAngle", 45f);
+            Invoke(builder, "UpdatePlacement");
+            big = Field<PartMetrics>(builder, "lastMetrics");
 
             Invoke(builder, "PlaceGhostedPart");
             Check("installed the porthole (2 parts)", builder.Parts.Count == 2, "count=" + builder.Parts.Count);
@@ -127,7 +154,9 @@ public static class PortholePlayProbe
                 (port.Pivot.y - topCentre.y).ToString("F4"));
             Check("glass stored in FloorHole", Mathf.Abs(port.FloorHole - maxGlass) < 1e-3f,
                 port.FloorHole.ToString("F3"));
-            Check("metrics follow glass", Mathf.Abs(port.Metrics.Height - big.Height) < 1e-3f
+            Check("cone angle stored in FloorAngle", Mathf.Abs(port.FloorAngle - 45f) < 1e-3f,
+                port.FloorAngle.ToString("F1"));
+            Check("metrics follow glass and angle", Mathf.Abs(port.Metrics.Height - big.Height) < 1e-3f
                 && port.Metrics.MassKg > inHand.MassKg,
                 port.Metrics.Height.ToString("F3") + " m " + port.Metrics.MassKg.ToString("F0") + " kg");
 
@@ -137,6 +166,7 @@ public static class PortholePlayProbe
             MeshCollider placedCollider = placed != null ? placed.GetComponent<MeshCollider>() : null;
             Check("placed visual built", placed != null
                 && Mathf.Abs(placed.GlassRadius - maxGlass) < 1e-3f
+                && Mathf.Abs(placed.BezelDegrees - 45f) < 1e-3f
                 && Mathf.Abs(placed.Height - port.Metrics.Height) < 1e-3f
                 && placedRenderer != null && placedRenderer.sharedMaterials.Length == PortholeMesh.SubmeshCount
                 && placedCollider != null && placedCollider.convex && placedCollider.enabled,
@@ -152,12 +182,15 @@ public static class PortholePlayProbe
                 PlacedPart restored = builder.Parts[1];
                 ProceduralPorthole restoredVisual = restored.Visual != null && restored.Visual.Root != null
                     ? restored.Visual.Root.GetComponent<ProceduralPorthole>() : null;
-                Check("blueprint keeps the glass diameter",
+                Check("blueprint keeps the glass diameter and cone angle",
                     restored.Kind == PartKind.Porthole
                     && Mathf.Abs(restored.FloorHole - maxGlass) < 1e-3f
+                    && Mathf.Abs(restored.FloorAngle - 45f) < 1e-3f
                     && restoredVisual != null && Mathf.Abs(restoredVisual.GlassRadius - maxGlass) < 1e-3f
+                    && Mathf.Abs(restoredVisual.BezelDegrees - 45f) < 1e-3f
                     && Mathf.Abs(restored.Metrics.Height - port.Metrics.Height) < 1e-3f,
-                    "FloorHole=" + restored.FloorHole.ToString("F3") + " H=" + restored.Metrics.Height.ToString("F3"));
+                    "FloorHole=" + restored.FloorHole.ToString("F3") + " FloorAngle="
+                    + restored.FloorAngle.ToString("F1") + " H=" + restored.Metrics.Height.ToString("F3"));
             }
 
             // Removing the host ring removes the porthole with it.

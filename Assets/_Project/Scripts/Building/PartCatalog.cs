@@ -1916,7 +1916,8 @@ namespace Galilego.Building
             Material tankSide, Material tankCap, Material separatorMaterial, Transform parent,
             bool withCollider = true, bool hullRingSealed = false,
             float hullRingWindowShare = HullRingWindowShareDefault,
-            float shelfArc = 0f, float shelfDepth = 0f, float floorHole = 0f, int ladderMode = 0)
+            float shelfArc = 0f, float shelfDepth = 0f, float floorHole = 0f, int ladderMode = 0,
+            float portholeBezelDegrees = 0f)
         {
             var root = new GameObject(DisplayName(kind, engine != null ? engine.Spec : null));
             root.transform.SetParent(parent, false);
@@ -2042,8 +2043,10 @@ namespace Galilego.Building
                 }
 
                 case PartKind.Porthole:
-                    // floorHole carries the glass radius (0 — the default for this ring).
-                    BuildPortholeVisual(root, metrics, floorHole, tankSide, withCollider);
+                    // floorHole carries the glass radius (0 - the default for this ring);
+                    // portholeBezelDegrees carries the cone angle (0 - default 30°).
+                    BuildPortholeVisual(root, metrics, floorHole, tankSide, withCollider,
+                        portholeBezelDegrees);
                     break;
 
                 case PartKind.Chair:

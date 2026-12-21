@@ -7,18 +7,43 @@ namespace Galilego.Building
     /// M-11 верхний иллюминатор (часть SpacecraftBuilder).
     ///
     /// Иллюминатор — универсальная крышка верха стопки, как M-08: прицел на верхнюю деталь,
-    /// плита берёт радиус её верха. Единственная настройка в руке — диаметр стекла: ЛКМ
-    /// зажата, ←/→ меняет его шагом 0,1 м (общий жест «ЛКМ — форма детали», см.
-    /// SpacecraftBuilder.StackShape.cs). Высоту игрок не задаёт: купол умеренно выпуклый, его высота следует за диаметром окна.
+    /// плита берёт радиус её верха. В руке две настройки (общий жест «ЛКМ — форма детали»,
+    /// см. SpacecraftBuilder.StackShape.cs): ←/→ меняет диаметр стекла шагом 0,1 м,
+    /// ↑/↓ — угол наклона стального конуса вокруг окна шагом 5° (10°…60°, по умолчанию 30°).
+    /// Выпуклость купола не настраивается (стрела = 0,4 радиуса стекла).
     ///
-    /// Ожидающий радиус стекла живёт в stackPendingRadius (0 — по умолчанию для кольца) и,
-    /// как размеры бака, сохраняется для следующей детали; смена слота сбрасывает его.
-    /// Радиус в призраке и в установленной детали зажимается в диапазон, который выдерживает
-    /// именно это кольцо (PartCatalog.ClampPortholeGlass), поэтому на узком кольце стекло
-    /// не выйдет за канал, а на широком дойдёт почти до края плиты.
+    /// Ожидаемые радиус стекла (stackPendingRadius) и угол конуса (stackPendingAngle)
+    /// сохраняются для следующей детали, как размеры бака; смена слота их сбрасывает.
+    /// Диаметр стекла в призраке и установленной детали зажимается под конкретное кольцо
+    /// (PartCatalog.ClampPortholeGlass), угол — в общий диапазон (ClampPortholeBezel).
+    /// Радиус стекла хранится в FloorHole, угол конуса — в FloorAngle (градусы).
     /// </summary>
     public sealed partial class SpacecraftBuilder
     {
+        /// <summary>Угол конуса, с которого начинается драг: текущий в призраке или 30°.</summary>
+        private float CurrentPortholeBezel()
+        {
+            if (lastPortholeBezel > 0f)
+            {
+                return lastPortholeBezel;
+            }
+
+            return PartCatalog.PortholeBezelDefaultDegrees;
+        }
+
+        /// <summary>
+        /// Угол конуса после steps шагов по вертикали (шаг 5°, пределы 10°…60°). Чистая функция
+        /// состояния прицела (призрак не двигается, пока ЛКМ зажата: взгляд заморожен).
+        /// </summary>
+        private static float ComputePortholeBezel(float startDegrees, int stepsY)
+        {
+            return Mathf.Clamp(
+                (Mathf.Round(startDegrees / PartCatalog.PortholeBezelStepDegrees)
+                    * PartCatalog.PortholeBezelStepDegrees)
+                    + (stepsY * PartCatalog.PortholeBezelStepDegrees),
+                PartCatalog.PortholeBezelMinDegrees, PartCatalog.PortholeBezelMaxDegrees);
+        }
+
         /// <summary>Радиус стекла, с которого начинается драг: текущий в призраке или по умолчанию.</summary>
         private float CurrentPortholeGlass()
         {

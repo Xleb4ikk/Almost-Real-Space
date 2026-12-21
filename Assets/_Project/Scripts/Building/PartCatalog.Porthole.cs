@@ -6,14 +6,27 @@ namespace Galilego.Building
     /// <summary>
     /// M-11 верхний иллюминатор в каталоге деталей: метрики, материалы и сборка визуала.
     /// Универсальная крышка с армированным стеклом: ставится на верх стопки (как M-08),
-    /// плита берёт радиус верхней детали, диаметр стекла игрок меняет ЛКМ ←/→,
-    /// высота купола (стрела 0,4 радиуса окна) следует за диаметром, отдельной настройки нет. Радиус стекла хранится в PlacedPart.FloorHole
-    /// (то же поле «радиус отверстия», что у пола M-07: чертежи и история его уже сохраняют).
+    /// плита берёт радиус верхней детали. Вся площадь верха — стальной конус вокруг окна.
+    /// Игрок меняет ЛКМ ←/→ диаметр стекла и ЛКМ ↑/↓ угол конуса; выпуклость купола
+    /// (стрела 0,4 радиуса окна) фиксирована. Радиус стекла хранится в PlacedPart.FloorHole,
+    /// угол конуса — в PlacedPart.FloorAngle (чертежи и история оба поля уже сохраняют).
     /// </summary>
     public static partial class PartCatalog
     {
         public const float PortholeDefaultRadius = HullRingDefaultRadius;
         public const double PortholeJointNewtons = 1.0e8d;
+
+        public const float PortholeBezelDefaultDegrees = PortholeMesh.BezelDefaultDegrees;
+        public const float PortholeBezelMinDegrees = PortholeMesh.BezelMinDegrees;
+        public const float PortholeBezelMaxDegrees = PortholeMesh.BezelMaxDegrees;
+        public const float PortholeBezelStepDegrees = PortholeMesh.BezelStepDegrees;
+
+        /// <summary>Зажать угол конуса (≤ 0 — по умолчанию 30°) в допустимый диапазон, градусы.</summary>
+        public static float ClampPortholeBezel(float bezelDegrees)
+        {
+            return Mathf.Clamp(bezelDegrees > 0f ? bezelDegrees : PortholeBezelDefaultDegrees,
+                PortholeBezelMinDegrees, PortholeBezelMaxDegrees);
+        }
 
         /// <summary>Крышки верха стопки: плоская M-08 и иллюминатор M-11 (одна посадка, один радиус).</summary>
         public static bool IsCap(PartKind kind)
@@ -24,10 +37,10 @@ namespace Galilego.Building
         /// <summary>
         /// Форма иллюминатора для верха радиуса radius. hostKind задаёт толщину стенки кольца
         /// (остеклённое M-05W толще), от неё зависит радиус канала и наибольшее стекло.
-        /// glassRadius ≤ 0 — стекло по умолчанию.
+        /// glassRadius ≤ 0 — стекло по умолчанию, bezelDegrees ≤ 0 — угол конуса по умолчанию.
         /// </summary>
         public static PortholeShape PortholeShapeFor(float radius, float glassRadius = 0f,
-            PartKind hostKind = PartKind.HullRing)
+            PartKind hostKind = PartKind.HullRing, float bezelDegrees = 0f)
         {
             radius = Mathf.Clamp(radius, HullRingMinRadius, HullRingMaxRadius);
             return new PortholeShape
@@ -36,6 +49,7 @@ namespace Galilego.Building
                 Overhang = HullCapOverhang,
                 BoreRadius = Mathf.Max(0.05f, radius - HullRingWallThickness(hostKind)),
                 GlassRadius = glassRadius,
+                BezelDegrees = ClampPortholeBezel(bezelDegrees),
                 Segments = HullCapSegments,
                 BoltCount = HullCapBolts,
                 MetersPerTile = HullCapMetersPerTile,
@@ -64,12 +78,12 @@ namespace Galilego.Building
 
         /// <summary>
         /// Метрики иллюминатора. Точка привязки — низ детали (лицо прокладки, садится на верхний
-        /// узел). Высота и масса следуют за стеклом (купол ≈ 0,4 его радиуса).
+        /// узел). Высота и масса следуют за стеклом (купол ≈ 0,4 его радиуса) и углом конуса.
         /// </summary>
         public static PartMetrics MeasurePorthole(float radius, float glassRadius = 0f,
-            PartKind hostKind = PartKind.HullRing)
+            PartKind hostKind = PartKind.HullRing, float bezelDegrees = 0f)
         {
-            PortholeShape shape = PortholeShapeFor(radius, glassRadius, hostKind);
+            PortholeShape shape = PortholeShapeFor(radius, glassRadius, hostKind, bezelDegrees);
             PortholeDims dims = PortholeMesh.Measure(shape);
             double mass = PortholeMesh.EstimateMassKg(shape);
             return new PartMetrics(
@@ -102,10 +116,10 @@ namespace Galilego.Building
         /// Строится выключенным, чтобы OnEnable отработал один раз с готовыми полями.
         /// </summary>
         private static void BuildPortholeVisual(GameObject root, PartMetrics metrics, float glass,
-            Material tankSide, bool withCollider)
+            Material tankSide, bool withCollider, float bezelDegrees)
         {
             EnsurePortholeMaterials();
-            PortholeShape shape = PortholeShapeFor(metrics.Radius, glass);
+            PortholeShape shape = PortholeShapeFor(metrics.Radius, glass, PartKind.HullRing, bezelDegrees);
             root.SetActive(false);
             var porthole = root.AddComponent<ProceduralPorthole>();
             porthole.Radius = shape.Radius;
@@ -115,6 +129,7 @@ namespace Galilego.Building
             porthole.BoltCount = shape.BoltCount;
             porthole.TextureMetersPerTile = shape.MetersPerTile;
             porthole.GlassRadius = glass;
+            porthole.BezelDegrees = shape.BezelDegrees;
             porthole.PlateMaterial = HullRingHullMaterial != null ? HullRingHullMaterial : tankSide;
             porthole.CeilingMaterial = HullRingLinerMaterial != null
                 ? HullRingLinerMaterial : porthole.PlateMaterial;

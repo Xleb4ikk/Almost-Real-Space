@@ -31,6 +31,7 @@ namespace Galilego.Building
             public float StartRadius;
             public float StartTopRadius;
             public float StartHeight;
+            public float StartBezel;
             public Vector2 Drag;
             public int StepsX;
             public int StepsY;
@@ -46,6 +47,7 @@ namespace Galilego.Building
         private float stackPendingRadius;
         private float stackPendingTopRadius;
         private float stackPendingHeight;
+        private float stackPendingAngle;
 
         /// <summary>Parts whose size the left drag edits (rotation is on MMB for all).</summary>
         public static bool HasLeftShapeDrag(PartKind kind)
@@ -94,6 +96,7 @@ namespace Galilego.Building
                 StartRadius = preset.Kind == PartKind.Porthole ? CurrentPortholeGlass() : current.Radius,
                 StartTopRadius = current.TopRadius,
                 StartHeight = current.Height,
+                StartBezel = preset.Kind == PartKind.Porthole ? CurrentPortholeBezel() : 0f,
                 Drag = Vector2.zero,
             };
         }
@@ -133,8 +136,10 @@ namespace Galilego.Building
 
             if (st.Kind == PartKind.Porthole)
             {
-                // Pending radius = the glass radius; the height is not editable.
+                // Pending radius = the glass radius (←/→), pending angle = the cone angle in
+                // degrees (↑/↓); the dome curvature is fixed.
                 stackPendingRadius = ComputePortholeGlass(st.StartRadius, stepsX);
+                stackPendingAngle = ComputePortholeBezel(st.StartBezel, stepsY);
                 return;
             }
 
@@ -225,9 +230,12 @@ namespace Galilego.Building
             else if (st.Kind == PartKind.Porthole)
             {
                 float glass = lastPortholeGlass > 0f ? lastPortholeGlass : CurrentPortholeGlass();
+                float bezel = lastPortholeBezel > 0f ? lastPortholeBezel : CurrentPortholeBezel();
                 DrawHullRingReadout(new Vector2(centerX, centerY - (76f * scale)),
                     "ОКНО Ø", (glass * 2f).ToString("F2") + " м", scale);
-                hint = "←/→ диаметр окна   ·   ПКМ — поставить";
+                DrawHullRingReadout(new Vector2(centerX, centerY + (76f * scale)),
+                    "УГОЛ КОНУСА", Mathf.RoundToInt(bezel) + "°", scale);
+                hint = "←/→ диаметр окна   ·   ↑/↓ угол конуса   ·   ПКМ — поставить";
             }
             else
             {

@@ -48,8 +48,10 @@ public static class PortholeProbe
             PartMetrics mDef = PartCatalog.MeasurePorthole(r, def);
             bool rangeOk = gmin > 0f && gmax >= gmin && def >= gmin - 1e-5f && def <= gmax + 1e-5f;
             bool variable = gmax - gmin > 1e-3f;
-            bool follows = !variable || (dmax.Height > dmin.Height + 1e-4f && dmax.Rise > dmin.Rise
-                && mMax.MassKg > mMin.MassKg);
+            // Height is derived from the glass (dome rise grows, cone height shrinks), so
+            // it changes with the glass but is not monotonic once the whole top is a cone.
+            bool follows = !variable || (Mathf.Abs(dmax.Height - dmin.Height) > 1e-4f
+                && dmax.Rise > dmin.Rise && System.Math.Abs(mMax.MassKg - mMin.MassKg) > 0.5);
             bool samePlate = !variable || (Mathf.Abs(dmin.Radius - dmax.Radius) < 1e-6f
                 && Mathf.Abs(dmin.SphereRadius - dmax.SphereRadius) > 1e-4f);
             bool metricsOk = Mathf.Abs(dDef.Height * 0.5f - mDef.Center) < 1e-5f;
@@ -71,6 +73,22 @@ public static class PortholeProbe
         sb.AppendLine(string.Format(
             "M-05W host O1.2 m: glass O{0:F2}..O{1:F2} vs plain O{2:F2}..O{3:F2} | thickerWall={4}",
             wmin * 2f, wmax * 2f, pmin * 2f, pmax * 2f, thickerWall));
+
+        // Cone angle: the whole top is sloped; steeper angle = taller cone, heavier part;
+        // the dome curvature (glass rise) never depends on the angle.
+        PartMetrics aMin = PartCatalog.MeasurePorthole(1.5f, 0.825f, PartKind.HullRing, 10f);
+        PartMetrics aDef = PartCatalog.MeasurePorthole(1.5f, 0.825f, PartKind.HullRing, 30f);
+        PartMetrics aMax = PartCatalog.MeasurePorthole(1.5f, 0.825f, PartKind.HullRing, 60f);
+        bool angleOk = aDef.Height > aMin.Height + 0.05f && aMax.Height > aDef.Height + 0.05f
+            && aMax.MassKg > aDef.MassKg
+            && Mathf.Abs(PartCatalog.MeasurePorthole(1.5f, 0.825f, PartKind.HullRing, 1f).Height
+                - aMin.Height) < 1e-4f
+            && Mathf.Abs(PartCatalog.MeasurePorthole(1.5f, 0.825f, PartKind.HullRing, 99f).Height
+                - aMax.Height) < 1e-4f;
+        ok &= angleOk;
+        sb.AppendLine(string.Format(
+            "angle 10°: H {0:F3} m {1:F0} kg | 30°: H {2:F3} m {3:F0} kg | 60°: H {4:F3} m {5:F0} kg | angleOk={6}",
+            aMin.Height, aMin.MassKg, aDef.Height, aDef.MassKg, aMax.Height, aMax.MassKg, angleOk));
 
         PartMetrics demo = PartCatalog.MeasurePorthole(PartCatalog.PortholeDefaultRadius);
         sb.AppendLine(string.Format(
@@ -185,20 +203,33 @@ public static class PortholeProbe
         partsField.SetValue(builder, parts);
         typeof(SpacecraftBuilder).GetField("HullCaps").SetValue(builder, HullCapMode.Off);
 
+        // An uninitialized builder has ShipTransform = null, so AddPart creates
+        // the visuals as scene-root objects at the world origin — right on the
+        // camera, untextured and magenta — and a single throw before the cleanup
+        // left them there. Snapshot the scene roots and always destroy whatever
+        // the probe added, even when a check fails mid-way.
+        UnityEngine.SceneManagement.Scene scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+        var rootsBefore = new HashSet<GameObject>(scene.GetRootGameObjects());
+        try
+        {
+
         PartMetrics ringMetrics = PartCatalog.MeasureHullRing(1.5f, 1.0f, true);
         PlacedPart ring = builder.AddPart(
             PartKind.HullRing, ringMetrics, Vector3.zero, -1, false,
             hullRingSealed: true);
 
         const float glass = 0.9f;
-        PartMetrics metrics = PartCatalog.MeasurePorthole(ringMetrics.Radius, glass);
+        const float bezel = 45f;
+        PartMetrics metrics = PartCatalog.MeasurePorthole(ringMetrics.Radius, glass, PartKind.HullRing, bezel);
         PlacedPart port = builder.AddPart(
             PartKind.Porthole, metrics, new Vector3(0f, ringMetrics.Height, 0f), 0, true,
-            floorHole: glass);
+            floorHole: glass, floorAngle: bezel);
         bool added = port != null && parts.Count == 2;
         bool linked = port.ParentIndex == 0 && port.ParentOnTop && ring.TopOccupied && port.BottomOccupied;
         bool glassStored = Mathf.Abs(port.FloorHole - glass) < 1e-4f;
-        bool measured = Mathf.Abs(port.Metrics.Height - PartCatalog.MeasurePorthole(ringMetrics.Radius, glass).Height) < 1e-4f
+        bool angleStored = Mathf.Abs(port.FloorAngle - bezel) < 1e-4f;
+        bool measured = Mathf.Abs(port.Metrics.Height
+                - PartCatalog.MeasurePorthole(ringMetrics.Radius, glass, PartKind.HullRing, bezel).Height) < 1e-4f
             && Mathf.Abs(port.Metrics.Radius - ringMetrics.Radius) < 1e-4f;
         bool onTop = Mathf.Abs(port.Pivot.y - ringMetrics.Height) < 1e-4f;
 
@@ -213,6 +244,7 @@ public static class PortholeProbe
         bool visualOk = visual != null && visual.Host == null
             && Mathf.Abs(visual.GlassRadius - glass) < 1e-4f
             && Mathf.Abs(visual.EffectiveGlassRadius - glass) < 1e-4f
+            && Mathf.Abs(visual.BezelDegrees - bezel) < 1e-4f
             && Mathf.Abs(visual.Height - port.Metrics.Height) < 1e-4f
             && filter != null && filter.sharedMesh != null
             && filter.sharedMesh.subMeshCount == PortholeMesh.SubmeshCount
@@ -226,13 +258,15 @@ public static class PortholeProbe
             && renderer.sharedMaterials[PortholeMesh.SubSteel].name == "HullRingWindowFrame"
             && renderer.sharedMaterials[PortholeMesh.SubPlate].name == "HullRingHull";
 
-        // The glass clamps to the host range even if AddPart gets an out-of-range value.
+        // Both the glass radius and the cone angle clamp to their ranges in AddPart.
         PlacedPart wide = builder.AddPart(
             PartKind.Porthole, PartCatalog.MeasurePorthole(ringMetrics.Radius, 0f),
-            new Vector3(0f, ringMetrics.Height, 0f), 0, true, floorHole: 99f);
+            new Vector3(0f, ringMetrics.Height, 0f), 0, true, floorHole: 99f, floorAngle: 999f);
         PartCatalog.PortholeGlassRange(ringMetrics.Radius, out _, out float maxGlass);
         bool clamped = wide.FloorHole > 0f && Mathf.Abs(wide.FloorHole - maxGlass) < 1e-4f
-            && Mathf.Abs(wide.Metrics.Height - PartCatalog.MeasurePorthole(ringMetrics.Radius, maxGlass).Height) < 1e-4f
+            && Mathf.Abs(wide.FloorAngle - PartCatalog.PortholeBezelMaxDegrees) < 1e-4f
+            && Mathf.Abs(wide.Metrics.Height
+                - PartCatalog.MeasurePorthole(ringMetrics.Radius, maxGlass, PartKind.HullRing, 60f).Height) < 1e-4f
             && wide.Metrics.MassKg > port.Metrics.MassKg;
         GameObject wideRoot = wide.Visual != null ? wide.Visual.Root : null;
         wide.Visual = null;                     // RemoveAt would call Destroy in edit mode
@@ -254,6 +288,7 @@ public static class PortholeProbe
         BlueprintPart dto = bp != null && bp.Parts != null && bp.Parts.Length == 2 ? bp.Parts[1] : null;
         bool blueprint = dto != null && dto.Kind == (int)PartKind.Porthole
             && Mathf.Abs(dto.FloorHole - glass) < 1e-4f
+            && Mathf.Abs(dto.FloorAngle - bezel) < 1e-4f
             && Mathf.Abs(dto.Height - port.Metrics.Height) < 1e-4f
             && (bool)typeof(SpacecraftBuilder).GetMethod("IsPlausiblePart",
                 BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)
@@ -276,6 +311,19 @@ public static class PortholeProbe
             && Mathf.Abs((g0 * 2f) - (gMinus * 2f) - 0.1f) < 1e-4f
             && Mathf.Abs(gHuge - maxGlass) < 1e-4f
             && Mathf.Abs(gTiny - minGlass) < 1e-4f;
+        MethodInfo computeBezel = typeof(SpacecraftBuilder).GetMethod(
+            "ComputePortholeBezel", BindingFlags.Static | BindingFlags.NonPublic);
+        float b0 = (float)computeBezel.Invoke(null, new object[] { 30f, 0 });
+        float bUp = (float)computeBezel.Invoke(null, new object[] { 30f, 1 });
+        float bDown = (float)computeBezel.Invoke(null, new object[] { 30f, -1 });
+        float bMax = (float)computeBezel.Invoke(null, new object[] { 30f, 99 });
+        float bMin = (float)computeBezel.Invoke(null, new object[] { 30f, -99 });
+        bool bezelDrag = Mathf.Abs(b0 - 30f) < 1e-4f
+            && Mathf.Abs(bUp - 35f) < 1e-4f
+            && Mathf.Abs(bDown - 25f) < 1e-4f
+            && Mathf.Abs(bMax - PartCatalog.PortholeBezelMaxDegrees) < 1e-4f
+            && Mathf.Abs(bMin - PartCatalog.PortholeBezelMinDegrees) < 1e-4f;
+
         bool hasDrag = SpacecraftBuilder.HasLeftShapeDrag(PartKind.Porthole)
             && !SpacecraftBuilder.HasLeftShapeDrag(PartKind.HullCap);
 
@@ -296,15 +344,30 @@ public static class PortholeProbe
             UnityEngine.Object.DestroyImmediate(ringRoot);
         }
 
-        bool ok = added && linked && glassStored && measured && onTop && visualOk && mats
-            && clamped && noAutoLid && blueprint && drag && hasDrag && ringTakesPort;
+        bool ok = added && linked && glassStored && angleStored && measured && onTop && visualOk && mats
+            && clamped && noAutoLid && blueprint && drag && bezelDrag && hasDrag && ringTakesPort;
         return string.Format(
-            "added={0} linked={1} glassStored={2} measured={3} onTop={4} visual={5} mats={6} clamped={7}"
-            + " noAutoLid={8} blueprint={9} drag={10} hasDrag={11} ringTakesPort={12}"
-            + " | H={13:F3} m mass={14:F0} kg glass O{15:F2}..O{16:F2} drag O{17:F2},{18:F2},{19:F2}",
-            added, linked, glassStored, measured, onTop, visualOk, mats, clamped, noAutoLid,
-            blueprint, drag, hasDrag, ringTakesPort, port.Metrics.Height, port.Metrics.MassKg,
-            minGlass * 2f, maxGlass * 2f, gMinus * 2f, g0 * 2f, gPlus * 2f)
+            "added={0} linked={1} glassStored={2} angleStored={3} measured={4} onTop={5} visual={6} mats={7} clamped={8}"
+            + " noAutoLid={9} blueprint={10} drag={11} bezelDrag={12} hasDrag={13} ringTakesPort={14}"
+            + " | H={15:F3} m mass={16:F0} kg glass O{17:F2}..O{18:F2} drag O{19:F2},{20:F2},{21:F2}"
+            + " angle {22:F0},{23:F0},{24:F0}°",
+            added, linked, glassStored, angleStored, measured, onTop, visualOk, mats, clamped, noAutoLid,
+            blueprint, drag, bezelDrag, hasDrag, ringTakesPort, port.Metrics.Height, port.Metrics.MassKg,
+            minGlass * 2f, maxGlass * 2f, gMinus * 2f, g0 * 2f, gPlus * 2f, bDown, b0, bUp)
             + "\nRESULT=" + (ok ? "PASS" : "FAIL");
+        }
+        finally
+        {
+            if (scene.IsValid() && scene.isLoaded)
+            {
+                foreach (GameObject root in scene.GetRootGameObjects())
+                {
+                    if (root != null && !rootsBefore.Contains(root))
+                    {
+                        UnityEngine.Object.DestroyImmediate(root);
+                    }
+                }
+            }
+        }
     }
 }
