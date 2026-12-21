@@ -347,13 +347,19 @@ mass 970/1033/1151/1420 kg). The glass radius is stored in
 (blueprints/history already save both; re-clamped in `AddPart` for the actual
 host, M-05W has a 10 mm narrower channel). The part
 occupies the top node (so an `Always` auto lid stays off), is removed with the
-part below, and floors an M-08 install on the same ring. **The collider is the
-real hollow body, not a flat lid**: `PortholeMesh.FillColliders` builds convex
-hulls — ring sectors (plate + cone, inner radius = glass radius), dome
-sectors × bands (inner glass sphere to outer armour radius) and the hub — on a
-`PortholeCollision` child, all following the player's glass radius and cone
-angle; the reveal and dome cavity are free from the cabin (the old 32-gon
-prism sealed them). Default Ø 3 m / 30°: 97 hulls, ≤ ~1.4 cm chord error. Full
+part below, and floors an M-08 install on the same ring. **The cabin side is a
+hollow funnel, not a flat ceiling**: the inner face is a sloped wall from the
+spigot lip at `SpigotInner`, `y = 0`, straight up to the glass edge (`glass`,
+`EdgeY`) — steel reveal band on the first 15 % next to the glass
+(`FunnelSteelShare`), cabin liner below, normals inward/down; the old flat
+ceiling, vertical reveal tube and under-plate ribs are gone. **The collider is
+the matching hollow body**: `PortholeMesh.FillColliders` builds convex hulls —
+ring sectors (plate + cone, inner face = the funnel wall from `SpigotInner` to
+the glass edge, no flat floor under it), dome sectors × bands (inner glass
+sphere to outer armour radius) and the hub — on a `PortholeCollision` child,
+all following the player's glass radius and cone angle; the funnel interior
+and dome cavity are free from the cabin. Default Ø 3 m / 30°: 97 hulls, ≤
+~1.4 cm chord error. Full
 write-up: **[`Docs/Porthole.md`](Docs/Porthole.md)**; probes
 `AgentScripts/PortholeProbe.cs`, `AgentScripts/PortholePlayProbe.cs`,
 renders `AgentScripts/PortholeShot.cs`.

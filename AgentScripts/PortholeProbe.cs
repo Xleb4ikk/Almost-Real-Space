@@ -158,7 +158,9 @@ public static class PortholeProbe
             float hullMinY = float.PositiveInfinity;
             float hullMaxY = float.NegativeInfinity;
             float hullMaxR = 0f;
-            bool hasReveal = false;
+            bool hasFunnelBase = false;
+            bool hasFunnelTop = false;
+            bool flatFloorInFunnel = false;
             bool hasInnerDome = false;
             for (int h = 0; h < hulls.Count && hullsOk; h++)
             {
@@ -189,9 +191,19 @@ public static class PortholeProbe
                         hullsOk = false;                   // тело залезло в откос проёма
                     }
 
-                    if (p.y < d.EdgeY * 0.5f && Mathf.Abs(radial - d.Glass) < 0.004f)
+                    if (p.y < 0.002f && Mathf.Abs(radial - d.Cap.SpigotInner) < 0.004f)
                     {
-                        hasReveal = true;
+                        hasFunnelBase = true;
+                    }
+
+                    if (Mathf.Abs(p.y - d.EdgeY) < 0.004f && Mathf.Abs(radial - d.Glass) < 0.004f)
+                    {
+                        hasFunnelTop = true;
+                    }
+
+                    if (p.y < 0.002f && radial < d.Cap.SpigotInner - 1e-3f)
+                    {
+                        flatFloorInFunnel = true;          // дно под воронкой (сплошная плита)
                     }
 
                     float dy = p.y - d.CenterY;
@@ -225,10 +237,70 @@ public static class PortholeProbe
                 }
             }
 
-            bool colOk = hullsOk && hasReveal && hasInnerDome
+            bool colOk = hullsOk && hasFunnelBase && hasFunnelTop && !flatFloorInFunnel && hasInnerDome
                 && Mathf.Abs(hullMinY) < 1e-3f
                 && Mathf.Abs(hullMaxY - d.Height) < 1e-3f
                 && Mathf.Abs(hullMaxR - d.Outer) < 0.01f;
+
+            // Внутренняя стенка (вид из кабины) — наклонная воронка от юбки у кольца к кромке
+            // стекла: у лайнера и стального откоса вершины на линии воронки, нормали внутрь
+            // и вниз; плоского потолка (y = 0) и вертикальной гильзы старой формы нет.
+            bool[] inCeiling = new bool[v.Length];
+            bool[] inSteel = new bool[v.Length];
+            int[] cIdx = target.GetTriangles(PortholeMesh.SubCeiling);
+            for (int k = 0; k < cIdx.Length; k++)
+            {
+                inCeiling[cIdx[k]] = true;
+            }
+
+            int[] sIdx = target.GetTriangles(PortholeMesh.SubSteel);
+            for (int k = 0; k < sIdx.Length; k++)
+            {
+                inSteel[sIdx[k]] = true;
+            }
+
+            float spig = d.Cap.SpigotInner;
+            int funnelLiner = 0;
+            int funnelSteel = 0;
+            int oldFlatCeiling = 0;
+            int oldVerticalReveal = 0;
+            for (int k = 0; k < v.Length; k++)
+            {
+                Vector3 p = v[k];
+                float radial = Mathf.Sqrt((p.x * p.x) + (p.z * p.z));
+                Vector3 nn = n[k];
+                float radialN = radial > 1e-5f ? ((nn.x * p.x) + (nn.z * p.z)) / radial : 0f;
+                float line = spig + ((d.Glass - spig) * Mathf.Clamp01(p.y / d.EdgeY));
+                bool onWall = Mathf.Abs(radial - line) < 0.0025f && radialN < -0.15f && nn.y < -0.05f;
+                if (inCeiling[k])
+                {
+                    if (p.y > d.EdgeY * 0.5f && p.y < d.EdgeY * 0.9f && onWall)
+                    {
+                        funnelLiner++;
+                    }
+
+                    if (Mathf.Abs(p.y) < 0.0015f && radial < spig - 0.003f)
+                    {
+                        oldFlatCeiling++;
+                    }
+                }
+
+                if (inSteel[k])
+                {
+                    if (p.y > d.EdgeY * 0.5f && p.y < d.EdgeY * 0.9f && onWall)
+                    {
+                        funnelSteel++;
+                    }
+
+                    if (Mathf.Abs(p.y) < 0.0015f && Mathf.Abs(radial - d.Glass) < 0.003f)
+                    {
+                        oldVerticalReveal++;
+                    }
+                }
+            }
+
+            bool funnelVisual = funnelLiner > 0 && funnelSteel > 0
+                && oldFlatCeiling == 0 && oldVerticalReveal == 0;
             // Второй вызов переиспользует те же меши и не плодит новые.
             int beforeHulls = hulls.Count;
             int again = PortholeMesh.FillColliders(shape, hulls);
@@ -244,14 +316,17 @@ public static class PortholeProbe
             bool reused = target.vertexCount == before;
 
             ok &= finite && indicesOk && boundsOk && glassOk && colOk && hullsReused && reused && hubClosed
+                && funnelVisual
                 && target.indexFormat == UnityEngine.Rendering.IndexFormat.UInt16;
             sb.AppendLine(string.Format(
                 "glass O{0:F2}: verts={1} tris={2} idxOk={3} finite={4} bounds={5:F3}x{6:F3}x{7:F3} (maxY {8:F3} vs H {9:F3}) "
-                + "hulls={10} colOk={11} hullsReused={12} reused={13} hubClosed={14} ok={15}",
+                + "hulls={10} colOk={11} hullsReused={12} reused={13} hubClosed={14} funnel={15} (liner {16}, steel {17}, flat {18}, tube {19}) ok={20}",
                 d.Glass * 2f, v.Length, tris, indicesOk, finite,
                 bounds.size.x, bounds.size.y, bounds.size.z, bounds.max.y, d.Height,
-                pieces, colOk, hullsReused, reused, hubClosed,
-                finite && indicesOk && boundsOk && glassOk && colOk && hullsReused && reused && hubClosed));
+                pieces, colOk, hullsReused, reused, hubClosed, funnelVisual, funnelLiner, funnelSteel,
+                oldFlatCeiling, oldVerticalReveal,
+                finite && indicesOk && boundsOk && glassOk && colOk && hullsReused && reused && hubClosed
+                    && funnelVisual));
         }
 
         // Extreme radii: a 0.6 m ring and a 10 m ring must triangulate too.

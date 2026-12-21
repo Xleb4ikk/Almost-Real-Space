@@ -50,10 +50,11 @@ public static class PortholeShot
                 string rim = Render(camera, "porthole_rim.png",
                     new Vector3(2.45f, 1.24f, 2.75f), new Vector3(2.2f, 1.16f, 0f), 38f, false);
 
-                // Inside the middle stack: look straight up at the plate from the cabin.
-                float insideX = 2.2f;
+                // Inside the default-glass stack (x = -2.2): from the cabin looking up at
+                // the conical inner wall (funnel) rising from the ring bore to the glass.
+                float insideX = -2.2f;
                 string inside = Render(camera, "porthole_inside.png",
-                    new Vector3(insideX, 0.42f, 0.35f), new Vector3(insideX, 1.4f, -0.1f), 68f, true);
+                    new Vector3(insideX, 0.14f, 1.02f), new Vector3(insideX, 1.02f, -0.80f), 82f, true);
 
                 // Same default glass, four cone angles: 10°, 30°, 45°, 60°.
                 Object.DestroyImmediate(row);
@@ -251,13 +252,13 @@ public static class PortholeShot
         {
             inside = new GameObject("InsideLight") { layer = Layer };
             inside.transform.SetParent(GameObject.Find("PortholeShotRig").transform, false);
-            inside.transform.position = new Vector3(position.x + 0.45f, 0.5f, position.z + 0.35f);
+            inside.transform.position = new Vector3(position.x + 0.35f, 0.78f, 0.05f);
             var light = inside.AddComponent<Light>();
             light.type = LightType.Point;
             light.color = new Color(1f, 0.95f, 0.88f);
-            light.range = 6f;
+            light.range = 8f;
             light.lightUnit = LightUnit.Lumen;
-            light.intensity = 7f;
+            light.intensity = 18f;
             light.shadows = LightShadows.None;
         }
 

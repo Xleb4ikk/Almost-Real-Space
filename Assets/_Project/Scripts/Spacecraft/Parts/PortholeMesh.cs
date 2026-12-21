@@ -114,13 +114,17 @@ namespace Galilego.Spacecraft
     /// в вершине — умеренно выпуклое стекло и поверх стекла редкий армирующий каркас: ступица,
     /// несколько меридианов, кольца и кромочный ободок, венчающий конус.
     ///
+    /// Со стороны кабины — не плоский потолок, а наклонная внутренняя стенка-воронка от юбки
+    /// у кольца к кромке стекла: полость конуса открыта и повторяет наклон снаружи.
+    ///
     /// Ось — локальный Y, низ детали (низ прокладки) в y = 0 ложится на верхний торец кольца.
-    /// Меняется только диаметр стекла; высота купола — доля DomeRatio от его радиуса.
+    /// Меняется диаметр стекла (←/→) и угол конуса (↑/↓); высота купола — доля DomeRatio от
+    /// радиуса стекла.
     /// Профили тел вращения обходятся так, что наружная нормаль сегмента — (dy, −dr):
     /// справа от направления обхода.
     ///
-    /// 6 подмешей (PortholeMesh.Sub*): 0 плита, 1 потолок, 2 сталь, 3 прокладка, 4 стекло,
-    /// 5 армирование.
+    /// 6 подмешей (PortholeMesh.Sub*): 0 плита, 1 лайнер кабины (воронка), 2 сталь, 3 прокладка,
+    /// 4 стекло, 5 армирование.
     /// </summary>
     public static class PortholeMesh
     {
@@ -146,6 +150,12 @@ namespace Galilego.Spacecraft
 
         /// <summary>Узкая стальная губа-фаска по верху конуса (и ширина верхнего торца), м.</summary>
         private const float BezelLip = 0.006f;
+
+        /// <summary>
+        /// Доля наклонной внутренней стенки у стекла, отданная стальному откосу (по радиусу от
+        /// кромки стекла к юбке кольца); остальная часть воронки — лайнер в цвет кабинета кольца.
+        /// </summary>
+        private const float FunnelSteelShare = 0.15f;
 
         /// <summary>Угол конуса по умолчанию (30°), пределы и шаг ЛКМ ↑/↓ — в градусах.</summary>
         public const float BezelDefaultDegrees = 30f;
@@ -348,14 +358,19 @@ namespace Galilego.Spacecraft
             float top = d.Top;
             float flangeTop = top + d.FlangeRise;
 
-            // ── Потолок кабины вокруг проёма, поясок-центратор ──
-            b.Lathe(nodes, g, 0f, c.SpigotInner, 0f, SubCeiling);
+            // ── Поясок-центратор под прокладкой (кольцо-юбка в канал кольца) ──
             b.Lathe(nodes, c.SpigotInner, 0f, c.SpigotInner, -c.SpigotDepth, SubCeiling);
             b.Lathe(nodes, c.SpigotInner, -c.SpigotDepth, c.SpigotOuter, -c.SpigotDepth, SubCeiling);
             b.Lathe(nodes, c.SpigotOuter, -c.SpigotDepth, c.SpigotOuter, 0f, SubCeiling);
 
-            // ── Откос проёма (виден изнутри): стальная гильза от потолка до кромки стекла ──
-            b.Lathe(nodes, g, d.EdgeY, g, 0f, SubSteel);
+            // ── Внутренняя стенка (вид из кабины): не плоский потолок, а наклонная воронка от
+            // юбки у кольца (r = SpigotInner, y = 0) вверх к кромке стекла (r = g, y = EdgeY).
+            // Полость конуса открыта и повторяет наклон снаружи; у стекла — стальной откос,
+            // ниже — лайнер в цвет кабинета кольца. Нормали смотрят внутрь воронки и вниз. ──
+            float funnelSteelR = g + ((c.SpigotInner - g) * FunnelSteelShare);
+            float funnelSteelY = d.EdgeY * (1f - FunnelSteelShare);
+            b.Lathe(nodes, g, d.EdgeY, funnelSteelR, funnelSteelY, SubSteel);
+            b.Lathe(nodes, funnelSteelR, funnelSteelY, c.SpigotInner, 0f, SubCeiling);
 
             // ── Прокладка и плита: как у крышки, но без центрального люка ──
             b.Lathe(nodes, c.SpigotOuter, 0f, c.GasketRadius, 0f, SubGasket);
@@ -428,9 +443,6 @@ namespace Galilego.Spacecraft
                 }
             }
 
-            // ── Рёбра жёсткости под плитой (вид из кабины), если вокруг проёма есть место ──
-            BuildUnderside(b, d);
-
             // ── Стекло, прокладка по кромке и армирование ──
             BuildGlass(b, nodes, d);
             BuildArmor(b, nodes, d, segments);
@@ -452,26 +464,6 @@ namespace Galilego.Spacecraft
             }
 
             target.RecalculateBounds();
-        }
-
-        /// <summary>Радиальные рёбра на изнанке плиты в кольце между проёмом и центратором.</summary>
-        private static void BuildUnderside(Builder b, PortholeDims d)
-        {
-            HullCapDims c = d.Cap;
-            float r0 = d.Glass + 0.018f;
-            float r1 = c.SpigotInner - 0.008f;
-            if (r1 - r0 < 0.09f)
-            {
-                return;
-            }
-
-            float ribWidth = Mathf.Clamp(d.Radius * 0.010f, 0.010f, 0.028f);
-            float ribDepth = Mathf.Clamp(d.Radius * 0.012f, 0.012f, 0.036f);
-            int ribs = d.Radius < 0.45f ? 4 : 12;
-            for (int i = 0; i < ribs; i++)
-            {
-                b.RadialBox(Tau * i / ribs, r0, r1, ribWidth * 0.5f, -ribDepth, SubSteel);
-            }
         }
 
         /// <summary>
@@ -661,13 +653,13 @@ namespace Galilego.Spacecraft
 
         /// <summary>
         /// Разбить коллайдер иллюминатора на выпуклые тела по реальной геометрии:
-        /// кольцо плиты с наклонным конусным ободом (секторы по окружности; внутренний
-        /// радиус — радиус стекла, поэтому откос проёма открыт из кабины), оболочка
-        /// купола стекла с каркасом (секторы × пояса; внутренняя поверхность — вписанная
-        /// сфера радиуса стекла, так что полость купола свободна со стороны кабины и
-        /// замкнута снаружи) и ступица на вершине. Число тел и их размеры берутся из
-        /// <see cref="Measure"/>: радиус стекла, угол конуса и высота следуют за
-        /// настройками игрока.
+        /// кольцо плиты с наклонным конусным ободом (секторы по окружности; внутренняя
+        /// грань — наклонная стенка-воронка от юбки у кольца к кромке стекла, поэтому
+        /// полость конуса открыта из кабины), оболочка купола стекла с каркасом (секторы ×
+        /// пояса; внутренняя поверхность — вписанная сфера радиуса стекла, так что полость
+        /// купола свободна со стороны кабины и замкнута снаружи) и ступица на вершине.
+        /// Число тел и их размеры берутся из <see cref="Measure"/>: радиус стекла, угол конуса
+        /// и высота следуют за настройками игрока.
         ///
         /// Только выпуклые тела: Physics.ComputePenetration (ходьба и столкновения EVA)
         /// игнорирует невыпуклые MeshCollider. Щелей между соседними телами нет — они
@@ -690,15 +682,16 @@ namespace Galilego.Spacecraft
             var points = new List<Vector3>(16);
 
             // ── Кольцо плиты с конусным ободом: выпуклая призма-сектор по профилю (r, y) ──
-            // Профиль выпуклый: низ от проёма до края плиты, борт, верх плиты и единый
-            // наклон к кромке стекла (внешняя фаска плиты 10 мм и юбка 4 мм спрямлены —
-            // расхождение с визуалом ≤ 4 мм), затем стальная губа и откос проёма вниз.
+            // Профиль выпуклый: внутренняя стенка-воронка от юбки у кольца (SpigotInner, 0) вверх
+            // к кромке стекла (g, EdgeY), затем стальная губа, единый наклон конуса к верху плиты
+            // (внешняя фаска плиты 10 мм и юбка 4 мм спрямлены — расхождение с визуалом ≤ 4 мм),
+            // борт и низ плиты обратно к юбке. Внутри воронки (r меньше её радиуса) — пусто. ──
             float g = d.Glass;
             float rimR = g + BezelLip;
             float flangeTop = d.Top + d.FlangeRise;
             Vector2[] profile =
             {
-                new Vector2(g, 0f),
+                new Vector2(d.Cap.SpigotInner, 0f),
                 new Vector2(d.Outer, 0f),
                 new Vector2(d.Outer, d.Top),
                 new Vector2(rimR, flangeTop),
@@ -1148,56 +1141,6 @@ namespace Galilego.Spacecraft
                 }
             }
 
-            /// <summary>
-            /// Радиальное ребро жёсткости, висящее под потолком (верх в y = 0).
-            /// Верхняя грань прижата к потолку и не строится.
-            /// </summary>
-            public void RadialBox(float angle, float r0, float r1, float halfWidth, float yBottom, int sub)
-            {
-                var u = new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
-                var w = new Vector3(-Mathf.Sin(angle), 0f, Mathf.Cos(angle));
-                Vector3 a = (u * r0) - (w * halfWidth);
-                Vector3 b = (u * r1) - (w * halfWidth);
-                Vector3 c = (u * r1) + (w * halfWidth);
-                Vector3 d = (u * r0) + (w * halfWidth);
-
-                Vector3 down = Vector3.down;
-                Face(Lift(a, yBottom), Lift(b, yBottom), Lift(c, yBottom), Lift(d, yBottom), down, sub);
-                Face(Lift(a, yBottom), Lift(b, yBottom), Lift(b, 0f), Lift(a, 0f), -w, sub);
-                Face(Lift(d, yBottom), Lift(c, yBottom), Lift(c, 0f), Lift(d, 0f), w, sub);
-                Face(Lift(b, yBottom), Lift(c, yBottom), Lift(c, 0f), Lift(b, 0f), u, sub);
-                Face(Lift(a, yBottom), Lift(d, yBottom), Lift(d, 0f), Lift(a, 0f), -u, sub);
-            }
-
-            private static Vector3 Lift(Vector3 p, float y)
-            {
-                return new Vector3(p.x, y, p.z);
-            }
-
-            private void Face(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 normal, int sub)
-            {
-                int ia = Add(a, normal, Planar(a, normal));
-                int ib = Add(b, normal, Planar(b, normal));
-                int ic = Add(c, normal, Planar(c, normal));
-                int id = Add(d, normal, Planar(d, normal));
-                Quad(ia, ib, ic, id, sub);
-            }
-
-            /// <summary>Коробочная развёртка по доминирующей оси нормали.</summary>
-            private Vector2 Planar(Vector3 p, Vector3 n)
-            {
-                float ax = Mathf.Abs(n.x);
-                float ay = Mathf.Abs(n.y);
-                float az = Mathf.Abs(n.z);
-                if (ay >= ax && ay >= az)
-                {
-                    return new Vector2(p.x / tile, p.z / tile);
-                }
-
-                return ax >= az
-                    ? new Vector2(p.z / tile, p.y / tile)
-                    : new Vector2(p.x / tile, p.y / tile);
-            }
         }
     }
 }

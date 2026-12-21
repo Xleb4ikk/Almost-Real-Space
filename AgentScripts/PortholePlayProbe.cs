@@ -180,8 +180,9 @@ public static class PortholePlayProbe
                 placed != null ? "H=" + placed.Height.ToString("F3")
                     + " hulls=" + (placedColliderSet != null ? placedColliderSet.Length : 0) : "null");
 
-            // The collider is the real body, not a flat lid: the reveal and the dome
-            // cavity are open from the cabin, the plate ring and the glass are solid.
+            // The collider is the real hollow body, not a solid block: the conical inner
+            // wall (funnel) is solid, the cavity inside it and the dome are open from the
+            // cabin, the plate ring and the glass are solid.
             if (placed != null)
             {
                 Physics.SyncTransforms();
@@ -204,10 +205,19 @@ public static class PortholePlayProbe
                 Vector3 platePoint = pt.TransformPoint(new Vector3(
                     Mathf.Lerp(pd.Glass, pd.Outer, 0.5f), 0.02f, 0f));
                 bool plateSolid = PortholeOverlaps(pt, platePoint, platePoint, 0.02f, ownHits);
+                float funnelY = pd.EdgeY * 0.5f;
+                float funnelR = pd.Cap.SpigotInner
+                    + ((pd.Glass - pd.Cap.SpigotInner) * 0.5f);
+                Vector3 funnelWall = pt.TransformPoint(new Vector3(funnelR + 0.05f, funnelY, 0f));
+                bool funnelSolid = PortholeOverlaps(pt, funnelWall, funnelWall, 0.01f, ownHits);
+                Vector3 funnelFree = pt.TransformPoint(new Vector3(funnelR - 0.07f, funnelY, 0f));
+                bool funnelOpen = !PortholeOverlaps(pt, funnelFree, funnelFree, 0.01f, ownHits);
                 Check("porthole opening and dome cavity are free", cavityFree && domeFree,
                     "rest=" + cavityFree + " dome=" + domeFree);
                 Check("porthole plate and glass are solid", glassSolid && plateSolid,
                     "glass=" + glassSolid + " plate=" + plateSolid);
+                Check("porthole funnel wall is solid, inside it is open", funnelSolid && funnelOpen,
+                    "wall=" + funnelSolid + " inside=" + funnelOpen);
             }
 
             // Blueprint round-trip restores the chosen glass diameter.

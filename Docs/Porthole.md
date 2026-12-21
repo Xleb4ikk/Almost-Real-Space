@@ -91,16 +91,24 @@ steel (flange, bolts, piers, ribs), gasket, glass, armour.
   in the cone slope and glass (no gap above the plate at any angle). Every meridian runs past the glass edge by
   one rib radius (`theta + rib / rt`) into that collar and the cone, so the
   open tube ends are buried in metal — no rod tips end in the air.
-* **Underside (cabin)** — ceiling liner around the opening, a steel reveal
-  tube down to the glass edge, and radial steel ribs under the plate when the
-  ring between glass and spigot has room.
+* **Inner wall (cabin)** — there is **no flat ceiling and no vertical reveal
+  tube**: the cabin-facing face is a sloped funnel (the underside of the cone)
+  from the spigot lip at `SpigotInner`, `y = 0`, straight up to the glass edge
+  at `glass`, `EdgeY`. Its first 15 % of radial span next to the glass
+  (`FunnelSteelShare`) is the steel reveal (`HullRingWindowFrame`), the rest
+  is the cabin liner (`HullRingLiner`, the ring interior paint); normals face
+  inward and down into the funnel, so the cone cavity is open and the crew can
+  enter it from the cabin up to the glass and the dome. The old radial ribs
+  under a flat plate are gone.
 * **Collider** — the real body as a set of **convex** hulls
   (`PortholeMesh.FillColliders(shape, List<Mesh>)`, owned by
   `ProceduralPorthole` on a `PortholeCollision` child, one `MeshCollider` per
   hull):
-  * **ring** — angular sectors of the plate + cone profile (bottom from the
-    reveal to the plate edge, outer wall, plate top, straight slope to the glass
-    lip, reveal wall at the glass radius);
+  * **ring** — angular sectors of the plate + cone profile: from the funnel
+    base at `SpigotInner`, `y = 0`, to the plate edge, outer wall, plate top,
+    straight slope to the glass lip, then the **funnel wall** back down to
+    `SpigotInner` (no flat bottom under the funnel: the cavity inside it is
+    empty);
   * **dome** — sectors × meridian bands of the spherical shell between the
     inner glass sphere (`SphereRadius − GlassThickness`) and the outer armour
     radius (`SphereRadius + 1.55·RibRadius`), exact knuckle at the crown;
@@ -108,9 +116,10 @@ steel (flange, bolts, piers, ribs), gasket, glass, armour.
   Everything comes from `Measure(shape)`: the opening radius is the glass
   radius, the cone slope follows the bezel angle up to `EdgeY`, and the dome
   depth follows the glass radius, so the collider grows and shrinks with the
-  player's two settings. The reveal and the dome cavity are **free space from
-  the cabin** (the crew can enter the dome and is stopped by its inner
-  surface), while the shell stays closed from outside. Sector count is chosen
+  player's two settings. The funnel interior and the dome cavity are **free
+  space from the cabin** (the crew can enter the funnel up to the glass and is
+  stopped by the funnel wall and the dome's inner surface), while the shell
+  stays closed from outside. Sector count is chosen
   so the plate chord is ≤ 1–3 cm (`ColliderSectors`, 12–40, multiple of 4);
   dome bands keep the meridian chord near 1 cm, capped at 96 dome hulls
   (`MaxDomePieces`). At Ø 3 m / default glass / 30°: 24 sectors, 3 bands →
@@ -125,8 +134,9 @@ steel (flange, bolts, piers, ribs), gasket, glass, armour.
 ## Materials
 
 Created on demand by `PartCatalog.EnsurePortholeMaterials()` from the shared
-M-05 set: `HullRingHull` (plate), `HullRingLiner` (ceiling),
-`HullRingWindowFrame` (steel flange/bolts/ribs), `HullRingWindowGasket`
+M-05 set: `HullRingHull` (plate), `HullRingLiner` (inner funnel / cabin
+liner), `HullRingWindowFrame` (steel cone, bolts, steel reveal band around the
+glass), `HullRingWindowGasket`
 (gasket), `HullRingWindowGlass` (glass) and `PortholeArmor` (bronze, metallic
 1, smoothness 0.52).
 
@@ -137,10 +147,13 @@ M-05 set: `HullRingHull` (plate), `HullRingLiner` (ceiling),
     channel. Expected `RESULT=PASS`.
   * `Mesh` — vertex/normal/UV/index integrity, bounds = plate diameter and
     `Height`, hub underside present (axis vertex at the hub bottom with a
-    downward normal), `FillColliders` hulls (≥ 20 pieces, vertices outside the reveal
-    and the inner dome sphere, bounds top = `Height`, reveal and inner-dome
-    vertices present, mesh reuse), mesh reuse, ring extremes. Expected
-    `RESULT=PASS`.
+    downward normal), `FillColliders` hulls (≥ 20 pieces, vertices outside the
+    funnel and the inner dome sphere, bounds top = `Height`, funnel base/top
+    and inner-dome vertices present, no flat floor under the funnel, mesh
+    reuse), **inner funnel in the display mesh** (ceiling-liner and steel
+    vertices on the funnel line with inward/down normals; no flat ceiling
+    vertices at `y = 0` and no vertical reveal at the glass radius), mesh
+    reuse, ring extremes. Expected `RESULT=PASS`.
   * `Part` — `AddPart` on a ring: parent link, `FloorHole` = glass,
     `FloorAngle` = cone angle, metrics, 6 submeshes/materials, convex collider
     set on the `PortholeCollision` child (all convex/enabled, root has no
@@ -153,13 +166,16 @@ M-05 set: `HullRingHull` (plate), `HullRingLiner` (ceiling),
   and 30° and no colliders → pending angle 45° changes ghost and height →
   pending glass changes ghost and height → oversized drags clamp (glass to
   host max, angle to 60°) → `PlaceGhostedPart` → placed hull set → physics
-  queries: a 0.22 m capsule stands in the reveal and the dome cavity is free,
-  the plate ring and the glass shell are solid → blueprint round-trip keeps
+  queries: a 0.22 m capsule stands in the funnel and the dome cavity is free,
+  the plate ring and the glass shell are solid, the funnel wall is solid and
+  the space inside it is open → blueprint round-trip keeps
   the glass diameter and cone angle → ring removal takes the porthole.
   Expected `PASS failures=0`.
 * `AgentScripts/PortholeShot.cs` (edit mode): offscreen studio renders
   (`Screenshots/porthole_row.png`, `porthole_close.png`, `porthole_rim.png`,
   `porthole_inside.png`, `porthole_angles.png`) with min/default/max glass and
   the glazed host, plus the default glass at 10° / 30° / 45° / 60°;
+  `porthole_inside.png` is the view from the cabin: the sloped inner funnel
+  (liner + steel band) rising from the ring bore to the window, no flat ceiling;
   `porthole_rim.png` is the low close-up of the max-glass rim where the
   collar sits on the cone and the meridians run into it.
