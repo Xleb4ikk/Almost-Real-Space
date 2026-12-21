@@ -166,8 +166,14 @@ namespace Galilego.Flight
             Quaternion qz = Quaternion.Inverse(zt.rotation) * rootShip;           // ship → zone axes
             Vector3 wBody = Quaternion.Inverse(rootShip) * root.angularVelocity;  // ω in ship axes
             double pressure = Runner.AmbientPressurePa(Runner.Ship.Position, Runner.TimeSeconds);
+            // Zone axes are (north, up, east); the aim direction is stored in the
+            // inertial astro frame — hand the zone→astro orientation to the model.
+            SiteFrame zoneFrame = Zone.ZoneFrameAt(Runner.TimeSeconds);
+            QuaternionD referenceToWorld = zoneFrame != null
+                ? AttitudeMath.FromAxes(zoneFrame.North, zoneFrame.Up, zoneFrame.East)
+                : QuaternionD.Identity;
             model.Prepare(dt, new QuaternionD(qz.x, qz.y, qz.z, qz.w), new Vector3d(wBody.x, wBody.y, wBody.z),
-                Runner.RawThrottle, pressure, true);
+                Runner.RawThrottle, pressure, true, referenceToWorld);
 
             // Forces at real points: application point and axis are in the host-part frame.
             foreach (Thruster t in model.Thrusters)

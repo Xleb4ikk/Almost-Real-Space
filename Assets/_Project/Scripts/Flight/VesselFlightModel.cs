@@ -9,7 +9,7 @@ namespace Galilego.Flight
     /// Single 6-DOF flight model of a vessel (no Unity). Holds the real engines/nozzles with their
     /// application points, computes COM and inertia tensor from the CURRENT part masses (propellant
     /// burns proportionally per stage), total force and torque (about the COM),
-    /// flows, the autopilot (attitude hold: engine gimbals + RCS).
+    /// flows, the autopilot (attitude hold or directional aim: engine gimbals + RCS).
     /// One step: Prepare (commands→throttle levels, force/torque cache) → integrator/PhysX →
     /// Finish (hardware propellant bookkeeping). Force/torque are cached per chunk — the same
     /// control-tick granularity as throttle elsewhere in the project (×3 physics matches ×1).
@@ -27,8 +27,10 @@ namespace Galilego.Flight
         public double MaxManualRateRadS = 0.35d;
         public double ManualAlphaRadS2 = 0.3d;
         public double HoldOmega = 0.8d;      // hold natural frequency, rad/s
-        public double RcsDeadbandRadS2 = 0.004d;
+        public double RcsDeadbandRadS2 = 1e-5d;
         public double HoldCaptureRadS = 0.01d;   // below this rotation rate the hold target is captured
+        public double AimToleranceRad = 0.0005d;  // ~0.03°: aimed nose is "strictly" on the marker
+        public double AimRateToleranceRadS = 0.0002d;
         public bool EnforceMinThrottle = true;
 
         // ─ part data ─
@@ -50,6 +52,13 @@ namespace Galilego.Flight
         // ─ autopilot ─
         private QuaternionD holdTarget = QuaternionD.Identity;
         private bool holdValid;
+        private bool aimActive;
+        private Vector3d aimDirectionWorld;
+        private Vector3d aimPreviousWorld;
+        private Vector3d aimRateWorld;
+        private double aimPreviousTime = double.NaN;
+        private bool aimRateValid;
+        private readonly Vector3d noseAxis = new Vector3d(0d, 1d, 0d);
 
         public VesselFlightModel(PartDefinition[] defs, double[] dryKg, double[] propStartKg, int[] stages, double[] hardwareDryKg)
         {
@@ -58,6 +67,14 @@ namespace Galilego.Flight
             gone = new bool[defs.Length];
             PartOfBody = new int[defs.Length];
             for (int i = 0; i < defs.Length; i++) PartOfBody[i] = i;
+            for (int i = 0; i < defs.Length; i++)
+            {
+                if (!defs[i].IsCrewCapsule) continue;
+                var o = defs[i].Orientation;
+                Vector3d axis = new QuaternionD(o.x, o.y, o.z, o.w).Normalized.Rotate(new Vector3d(0d, 1d, 0d));
+                if (axis.SqrMagnitude > 1e-12d) noseAxis = axis.Normalized;
+                break;
+            }
         }
 
         /// <summary>Proxy body b ↔ model part PartOfBody[b] (changes when the remainder is rebuilt).</summary>
@@ -244,6 +261,19 @@ namespace Galilego.Flight
         /// </summary>
         public void Prepare(double dt, QuaternionD attitude, Vector3d omegaBody, double throttle, double pressurePa, bool allowed)
         {
+            Prepare(dt, attitude, omegaBody, throttle, pressurePa, allowed, QuaternionD.Identity);
+        }
+
+        /// <summary>
+        /// Same as Prepare, with the target reference frame's orientation in the astro
+        /// world: <paramref name="attitude"/> maps body→reference, the SAS aim direction
+        /// is stored in astro world coordinates. Free flight passes identity; the
+        /// contact zone passes zone-axes→astro so the nose still aims at the same
+        /// world direction while the vessel sits on a rotating planet.
+        /// </summary>
+        public void Prepare(double dt, QuaternionD attitude, Vector3d omegaBody, double throttle, double pressurePa, bool allowed,
+            QuaternionD referenceToWorld)
+        {
             PressurePa = pressurePa;
             RefreshMassProps();
             if (!allowed) { ZeroLevels(); Evaluate(); return; }
@@ -263,7 +293,7 @@ namespace Galilego.Flight
             }
 
             // 2) Autopilot: required torque → gimbals + RCS.
-            Vector3d tauReq = RequiredTorque(attitude, omegaBody);
+            Vector3d tauReq = RequiredTorque(attitude, omegaBody, referenceToWorld);
             Vector3d tauRes = AllocateGimbal(tauReq, dt);
             AllocateRcs(tauRes, omegaBody);
 
@@ -283,7 +313,7 @@ namespace Galilego.Flight
 
         // ─── Autopilot ───────────────────────────────────────────────────────
 
-        private Vector3d RequiredTorque(QuaternionD q, Vector3d omega)
+        private Vector3d RequiredTorque(QuaternionD q, Vector3d omega, QuaternionD referenceToWorld)
         {
             var c = Controls;
             var manual = new Vector3d(c.Pitch, c.Roll, c.Yaw); // X, Y (rocket axis), Z
@@ -301,14 +331,189 @@ namespace Galilego.Flight
             }
             else if (c.SasOn)
             {
-                // The target is captured only once rotation is damped out; before that — ω damping.
-                if (!holdValid && omega.Magnitude < HoldCaptureRadS) { holdTarget = q; holdValid = true; }
-                alpha = holdValid ? (ErrorVector(q, holdTarget) * kp) - (omega * kd) : -(omega * kd);
+                if (aimActive)
+                {
+                    alpha = AimError(q, omega, kp, kd, referenceToWorld);
+                }
+                else
+                {
+                    // The target is captured only once rotation is damped out; before that — ω damping.
+                    if (!holdValid && omega.Magnitude < HoldCaptureRadS) { holdTarget = q; holdValid = true; }
+                    alpha = holdValid ? (ErrorVector(q, holdTarget) * kp) - (omega * kd) : -(omega * kd);
+                }
             }
             else return Vector3d.Zero;
 
             return Inertia * alpha;
         }
+
+        private Vector3d AimError(QuaternionD q, Vector3d omega, double kp, double kd, QuaternionD referenceToWorld)
+        {
+            QuaternionD referenceFromWorld = referenceToWorld.Conjugated;
+            Vector3d directionInReference = referenceFromWorld.Rotate(aimDirectionWorld);
+            Vector3d err = ErrorVector(q, AimTargetAttitude(q, noseAxis, directionInReference));
+
+            // Feed-forward the measured motion of the marker direction: without
+            // it a critically damped PD follows a moving target (prograde in a
+            // fast orbit) with a steady 2·rate/HoldOmega lag.
+            Vector3d omegaTarget = Vector3d.Zero;
+            if (aimRateValid)
+            {
+                Vector3d rateInReference = referenceFromWorld.Rotate(aimRateWorld);
+                rateInReference -= directionInReference * Vector3d.Dot(rateInReference, directionInReference);
+                Vector3d dirRateBody = q.Conjugated.Rotate(rateInReference);
+                omegaTarget = Vector3d.Cross(noseAxis, dirRateBody);
+            }
+
+            Vector3d omegaError = omega - omegaTarget;
+            if (err.SqrMagnitude <= AimToleranceRad * AimToleranceRad
+                && omegaError.SqrMagnitude <= AimRateToleranceRadS * AimRateToleranceRadS)
+            {
+                return Vector3d.Zero;
+            }
+
+            return (err * kp) - (omegaError * kd);
+        }
+
+        /// <summary>
+        /// Closest attitude to <paramref name="q"/> whose nose axis points along
+        /// <paramref name="targetDirWorld"/>. The correction is the shortest arc
+        /// (twist around the nose is left untouched), so the autopilot never rolls
+        /// the rocket just to aim it.
+        /// </summary>
+        public static QuaternionD AimTargetAttitude(QuaternionD q, Vector3d noseLocal, Vector3d targetDirWorld)
+        {
+            q = q.Normalized;
+            Vector3d local = noseLocal.Normalized;
+            Vector3d target = targetDirWorld.Normalized;
+            if (local.SqrMagnitude < 0.5d || target.SqrMagnitude < 0.5d)
+            {
+                return q;
+            }
+
+            Vector3d current = q.Rotate(local).Normalized;
+            if (current.SqrMagnitude < 0.5d)
+            {
+                return q;
+            }
+
+            Vector3d cross = Vector3d.Cross(current, target);
+            double sin = cross.Magnitude;
+            double cos = Math.Max(-1d, Math.Min(1d, Vector3d.Dot(current, target)));
+            if (sin < 1e-9d)
+            {
+                if (cos >= 0d)
+                {
+                    return q;
+                }
+
+                // Exactly opposite: rotate 180° about a body axis perpendicular
+                // to the nose. The choice is deterministic and does not disturb
+                // the rest of the attitude more than necessary.
+                Vector3d reference = Math.Abs(local.X) < 0.9d ? new Vector3d(1d, 0d, 0d) : new Vector3d(0d, 0d, 1d);
+                Vector3d axisLocal = reference - (local * Vector3d.Dot(reference, local));
+                Vector3d axisWorld = q.Rotate(axisLocal.Normalized).Normalized;
+                return (QuaternionD.FromAxisAngle(axisWorld, Math.PI) * q).Normalized;
+            }
+
+            double angle = Math.Atan2(sin, cos);
+            QuaternionD delta = QuaternionD.FromAxisAngle(cross / sin, angle);
+            return (delta * q).Normalized;
+        }
+
+        /// <summary>World direction the nose points at with the current attitude.</summary>
+        public Vector3d NoseDirectionWorld(QuaternionD q)
+        {
+            return q.Normalized.Rotate(noseAxis).Normalized;
+        }
+
+        /// <summary>Enable directional SAS: the nose follows a world-frame direction.</summary>
+        public void SetSasAimDirection(Vector3d worldDirection)
+        {
+            SetSasAimDirection(worldDirection, double.NaN);
+        }
+
+        /// <summary>
+        /// Same, with the simulation time of this sample: consecutive smooth
+        /// directions give the marker's angular velocity for feed-forward. A jump
+        /// (new marker, frame switch) or a non-finite/rewound time clears it.
+        /// </summary>
+        public void SetSasAimDirection(Vector3d worldDirection, double timeSeconds)
+        {
+            if (!worldDirection.IsFinite || worldDirection.SqrMagnitude < 1e-18d)
+            {
+                ClearSasAim();
+                return;
+            }
+
+            Vector3d dir = worldDirection.Normalized;
+            bool hasPrevious = aimActive && double.IsFinite(aimPreviousTime) && aimPreviousWorld.SqrMagnitude > 0.5d;
+            if (hasPrevious && (dir - aimPreviousWorld).SqrMagnitude > 0.0025d)
+            {
+                aimRateValid = false;
+                aimRateWorld = Vector3d.Zero;
+                aimPreviousWorld = dir;
+                aimPreviousTime = timeSeconds;
+            }
+            else if (double.IsFinite(timeSeconds))
+            {
+                if (hasPrevious)
+                {
+                    double dt = timeSeconds - aimPreviousTime;
+                    if (dt > 1e-5d && dt < 2d)
+                    {
+                        aimRateWorld = (dir - aimPreviousWorld) / dt;
+                        aimRateValid = true;
+                        aimPreviousWorld = dir;
+                        aimPreviousTime = timeSeconds;
+                    }
+                    else if (dt > 2d || dt < -1e-5d)
+                    {
+                        aimRateValid = false;
+                        aimRateWorld = Vector3d.Zero;
+                        aimPreviousWorld = dir;
+                        aimPreviousTime = timeSeconds;
+                    }
+                }
+                else
+                {
+                    aimPreviousWorld = dir;
+                    aimPreviousTime = timeSeconds;
+                    aimRateValid = false;
+                    aimRateWorld = Vector3d.Zero;
+                }
+            }
+            else
+            {
+                aimPreviousWorld = dir;
+                aimPreviousTime = double.NaN;
+                aimRateValid = false;
+                aimRateWorld = Vector3d.Zero;
+            }
+
+            aimDirectionWorld = dir;
+            aimActive = true;
+        }
+
+        /// <summary>Forget the marker's measured angular velocity (new marker, frame or body).</summary>
+        public void ResetSasAimRate()
+        {
+            aimPreviousWorld = Vector3d.Zero;
+            aimPreviousTime = double.NaN;
+            aimRateWorld = Vector3d.Zero;
+            aimRateValid = false;
+        }
+
+        /// <summary>Back to stability hold (no directional target).</summary>
+        public void ClearSasAim()
+        {
+            aimActive = false;
+            aimDirectionWorld = Vector3d.Zero;
+            ResetSasAimRate();
+        }
+
+        public bool SasAimActive { get { return aimActive; } }
+        public Vector3d SasAimDirection { get { return aimDirectionWorld; } }
 
         /// <summary>Rotation vector (in ship axes) from the current attitude to the target.</summary>
         public static Vector3d ErrorVector(QuaternionD q, QuaternionD target)
@@ -332,23 +537,34 @@ namespace Galilego.Flight
         {
             public readonly bool Valid;
             public readonly QuaternionD Target;
+            public readonly bool AimActive;
+            public readonly Vector3d AimDirection;
 
             public AttitudeHoldState(bool valid, QuaternionD target)
+                : this(valid, target, false, Vector3d.Zero)
+            {
+            }
+
+            public AttitudeHoldState(bool valid, QuaternionD target, bool aimActive, Vector3d aimDirection)
             {
                 Valid = valid;
                 Target = target;
+                AimActive = aimActive;
+                AimDirection = aimDirection;
             }
         }
 
         public AttitudeHoldState CaptureHoldState()
         {
-            return new AttitudeHoldState(holdValid, holdTarget);
+            return new AttitudeHoldState(holdValid, holdTarget, aimActive, aimDirectionWorld);
         }
 
         public void RestoreHoldState(AttitudeHoldState state)
         {
             holdValid = state.Valid;
             holdTarget = state.Valid ? state.Target : QuaternionD.Identity;
+            aimActive = state.AimActive;
+            aimDirectionWorld = state.AimActive ? state.AimDirection : Vector3d.Zero;
         }
 
         /// <summary>
@@ -523,8 +739,10 @@ namespace Galilego.Flight
         /// <summary>
         /// RCS: greedy nozzle-set selection minimizing the residual (torque + unwanted force).
         /// A single nozzle of the ring produces both force and torque; pure roll or pitch comes only
-        /// from a PAIR — the set is found by minimizing |τ_res|² + (λ·|F_res|)². This also yields the
-        /// deadband: a nozzle is not fired if it would overshoot the target.
+        /// from a PAIR. Each chosen single/pair may run at a fractional duty level, so a small
+        /// correction does not have to round up to a full 450 N pulse (the old full-on-only
+        /// allocator left a steady angular-rate floor below one-nozzle granularity and SAS
+        /// simply drifted). The selection stops when no candidate lowers the cost.
         /// </summary>
         private void AllocateRcs(Vector3d tauDesired, Vector3d omega)
         {
@@ -541,12 +759,12 @@ namespace Galilego.Flight
             Vector3d rt = rot ? tauDesired : Vector3d.Zero;
             Vector3d rf = trans ? c.Translate * maxF : Vector3d.Zero;
             const double Lambda = 3d;
-            double cost = rt.SqrMagnitude + (Lambda * Lambda * rf.SqrMagnitude);
+            const double Lambda2 = Lambda * Lambda;
+            double cost = rt.SqrMagnitude + (Lambda2 * rf.SqrMagnitude);
             int n = Thrusters.Count;
             for (int guard = 0; guard < n; guard++)
             {
-                // Candidate — a single nozzle OR a pair (a pair gives pure torque with the force cancelled).
-                int bi = -1, bj = -1; double bestCost = cost; Vector3d bt = rt, bf = rf;
+                int bi = -1, bj = -1; double bestLevel = 0d; double bestCost = cost; Vector3d bt = rt, bf = rf;
                 for (int i = 0; i < n; i++)
                 {
                     Thruster a = Thrusters[i];
@@ -557,20 +775,32 @@ namespace Galilego.Flight
                     {
                         Thruster b = Thrusters[j];
                         if (j != i && !RcsFree(b)) continue;
-                        Vector3d nt = rt - ta, nf = rf - fa;
+                        Vector3d ts = ta, fs = fa;
                         if (j != i)
                         {
                             Vector3d fb = b.Direction.Normalized * b.ThrustVacN;
-                            nt -= Vector3d.Cross(b.Position - Com, fb); nf -= fb;
+                            ts += Vector3d.Cross(b.Position - Com, fb);
+                            fs += fb;
                         }
 
-                        double nc = nt.SqrMagnitude + (Lambda * Lambda * nf.SqrMagnitude);
-                        if (nc < bestCost - 1e-9d * (1d + cost)) { bestCost = nc; bi = i; bj = j; bt = nt; bf = nf; }
+                        double denom = ts.SqrMagnitude + (Lambda2 * fs.SqrMagnitude);
+                        if (denom <= 1e-12d) continue;
+                        double level = (Vector3d.Dot(rt, ts) + (Lambda2 * Vector3d.Dot(rf, fs))) / denom;
+                        if (level <= 1e-7d) continue;
+                        if (level > 1d) level = 1d;
+                        Vector3d nt = rt - (ts * level), nf = rf - (fs * level);
+                        double nc = nt.SqrMagnitude + (Lambda2 * nf.SqrMagnitude);
+                        if (nc < bestCost - (1e-12d * (1d + cost)))
+                        {
+                            bestCost = nc; bi = i; bj = j; bestLevel = level; bt = nt; bf = nf;
+                        }
                     }
                 }
 
                 if (bi < 0) break;
-                Thrusters[bi].Level = 1d; Thrusters[bj].Level = 1d;
+                Thruster sa = Thrusters[bi], sb = Thrusters[bj];
+                sa.Level = bestLevel;
+                if (bj != bi) sb.Level = bestLevel;
                 cost = bestCost; rt = bt; rf = bf;
             }
         }

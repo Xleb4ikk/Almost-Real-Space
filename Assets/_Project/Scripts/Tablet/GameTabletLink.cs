@@ -18,8 +18,10 @@ namespace Galilego.Tablet
     ///  • speed reference frame (surface/orbit) and reference body really
     ///    change the readouts (default body is the dominant one, from the SOI);
     ///  • SAS/RCS on/off goes to the flight model autopilot
-    ///    (VesselFlightModel.Controls); directional SAS modes (prograde,
-    ///    normal, etc.) are not implemented — noted honestly on screen;
+    ///    (VesselFlightModel.Controls); clicking one of the six navball
+    ///    markers selects a directional SAS mode (prograde, retrograde,
+    ///    normal, antinormal, radial in/out) and the autopilot steers the
+    ///    nose onto that direction in the selected reference frame;
     ///  • ship control: throttle (RawThrottle), engine master switch
     ///    (SetAllEngines) and stage (SpacecraftBuilder.StageJettison).
     ///
@@ -60,6 +62,13 @@ namespace Galilego.Tablet
         private SpeedFrame frame = SpeedFrame.Surface;
         private int referenceBodyIndex = -1;      // -1 — auto: dominant body
 
+        // Latest marker directions in the astro frame (for directional SAS).
+        private Galilego.Flight.VesselFlightModel flightSeen;
+        private Vector3d lastProgradeWorld;
+        private Vector3d lastNormalWorld;
+        private Vector3d lastRadialWorld;
+        private bool lastMarkersWorldValid;
+
         private string[] bodyNames = { "—" };
         private int bodyCountSeen = -1;
 
@@ -81,14 +90,79 @@ namespace Galilego.Tablet
                 flight.Controls.SasOn = on;
                 if (on)
                 {
-                    flight.HoldCurrentAttitude();
+                    if (sasMode == SasMode.Stability)
+                    {
+                        flight.ClearSasAim();
+                        flight.HoldCurrentAttitude();
+                    }
+                    else
+                    {
+                        ApplySasAim(flight);
+                    }
                 }
             }
         }
 
         public override void SetSasMode(SasMode mode)
         {
+            bool changed = sasMode != mode;
             sasMode = mode;
+            Galilego.Flight.VesselFlightModel flight = Runner != null ? Runner.Flight : null;
+            if (flight == null)
+            {
+                return;
+            }
+
+            if (changed)
+            {
+                flight.ResetSasAimRate();
+            }
+
+            if (mode == SasMode.Stability)
+            {
+                flight.ClearSasAim();
+                flight.HoldCurrentAttitude();
+            }
+            else
+            {
+                ApplySasAim(flight);
+            }
+        }
+
+        /// <summary>
+        /// Push the selected marker direction to the flight-model autopilot. Only a
+        /// link in a directional mode writes the aim: a TV or another tablet in
+        /// stability mode refreshes every frame and must not wipe the aim chosen on
+        /// the pilot's tablet. Switching back to stability clears it explicitly in
+        /// <see cref="SetSasMode"/>.
+        /// </summary>
+        private void ApplySasAim(Galilego.Flight.VesselFlightModel flight)
+        {
+            if (flight == null || sasMode == SasMode.Stability || !lastMarkersWorldValid)
+            {
+                return;
+            }
+
+            Vector3d dir;
+            switch (sasMode)
+            {
+                case SasMode.Prograde: dir = lastProgradeWorld; break;
+                case SasMode.Retrograde: dir = -lastProgradeWorld; break;
+                case SasMode.Normal: dir = lastNormalWorld; break;
+                case SasMode.Antinormal: dir = -lastNormalWorld; break;
+                case SasMode.RadialOut: dir = lastRadialWorld; break;
+                case SasMode.RadialIn: dir = -lastRadialWorld; break;
+                default: dir = Vector3d.Zero; break;
+            }
+
+            if (dir.IsFinite && dir.SqrMagnitude > 1e-12d)
+            {
+                flight.SetSasAimDirection(dir, Runner != null ? Runner.TimeSeconds : double.NaN);
+            }
+            else
+            {
+                flight.ClearSasAim();
+            }
         }
 
         public override void SetRcsEnabled(bool on)
@@ -103,12 +177,30 @@ namespace Galilego.Tablet
 
         public override void SetSpeedFrame(SpeedFrame f)
         {
-            frame = f;
+            if (frame != f)
+            {
+                frame = f;
+                ResetSasAimRate();
+            }
         }
 
         public override void SetReferenceBody(int index)
         {
-            referenceBodyIndex = index;
+            if (referenceBodyIndex != index)
+            {
+                referenceBodyIndex = index;
+                ResetSasAimRate();
+            }
+        }
+
+        /// <summary>The marker set changed (frame/body): drop the old marker's velocity estimate.</summary>
+        private void ResetSasAimRate()
+        {
+            Galilego.Flight.VesselFlightModel flight = Runner != null ? Runner.Flight : null;
+            if (flight != null && sasMode != SasMode.Stability)
+            {
+                flight.ResetSasAimRate();
+            }
         }
 
         public override void SetThrottle(double throttle01)
@@ -198,6 +290,7 @@ namespace Galilego.Tablet
         public override void Fill(TabletTelemetry t)
         {
             EnsureRefs();
+            lastMarkersWorldValid = false;
 
             // A lone capsule has no vessel controls or propulsion, but its own
             // telemetry (motion, gravity, altitude, orbit) is still known.
@@ -214,11 +307,21 @@ namespace Galilego.Tablet
 
             t.ReferenceBodies = bodyNames;
             t.Frame = frame;
-            t.SasMode = sasMode;
 
             // Systems and controls: the live flight model owns the state (T/G keys
-            // and tablet buttons act on the same Controls).
+            // and tablet buttons act on the same Controls). A new flight model starts
+            // in stability mode, not in the previous craft's marker aim.
             Galilego.Flight.VesselFlightModel flight = Runner != null ? Runner.Flight : null;
+            if (!ReferenceEquals(flight, flightSeen))
+            {
+                flightSeen = flight;
+                if (flight != null)
+                {
+                    sasMode = SasMode.Stability;
+                }
+            }
+
+            t.SasMode = sasMode;
             if (flight != null)
             {
                 sasEnabled = flight.Controls.SasOn;
@@ -353,6 +456,10 @@ namespace Galilego.Tablet
 
             FillAttitude(t, ship, chartRight, up, north);
             FillMarkers(t, v, vInertial, r, up, chartRight, north);
+            if (sasMode != SasMode.Stability)
+            {
+                ApplySasAim(flight);
+            }
             FillOrbit(t, body, r, vInertial);
 
             // Mass / thrust / TWR. Thrust is the sum of the engines' ACTUAL output
@@ -387,7 +494,6 @@ namespace Galilego.Tablet
             t.Twr = ship.Mass > 0d && localGravity > 1e-9d ? thrust / (ship.Mass * localGravity) : 0d;
 
             FillStages(t, ship);
-            AppendCommandNote(t);
 
             if (hasCapsule && !controlsAvailable)
             {
@@ -931,6 +1037,11 @@ namespace Galilego.Tablet
             t.ProgradeDir = ToHorizon(prograde, chartRight, up, north);
             t.NormalDir = ToHorizon(normal, chartRight, up, north);
             t.RadialOutDir = ToHorizon(radialUp, chartRight, up, north);
+
+            lastProgradeWorld = prograde;
+            lastNormalWorld = normal;
+            lastRadialWorld = radialUp;
+            lastMarkersWorldValid = true;
         }
 
         private static void FillOrbit(TabletTelemetry t, OrbitingBody body, Vector3d r, Vector3d vRel)
@@ -1076,21 +1187,5 @@ namespace Galilego.Tablet
             }
         }
 
-        /// <summary>
-        /// SAS/RCS are executed by the flight model, but directional SAS modes (prograde,
-        /// normal…) are absent from the autopilot — the selected mode must be
-        /// explained on screen, otherwise the interface silently lies.
-        /// </summary>
-        private void AppendCommandNote(TabletTelemetry t)
-        {
-            if (sasMode == SasMode.Stability)
-            {
-                return;
-            }
-
-            var notes = new List<string>(t.Notes ?? new string[0]);
-            notes.Add("Направленные режимы САС (по скорости, нормаль и т.д.) ещё не исполняются: автопилот держит текущую ориентацию");
-            t.Notes = notes.ToArray();
-        }
     }
 }
