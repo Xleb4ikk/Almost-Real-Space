@@ -128,6 +128,13 @@ namespace Galilego.Universe
                 && Math.Abs(x.SoftHalfZ - y.SoftHalfZ) <= TableTolerance;
         }
 
+        /// <summary>Same tolerance comparison the table scan uses — exposed so the
+        /// renderer can localize which decor cells a changed zone invalidates.</summary>
+        public static bool ZoneEquals(in DecorExclusionData x, in DecorExclusionData y)
+        {
+            return Same(x, y);
+        }
+
         private static bool Near(double3 a, double3 b)
         {
             return math.lengthsq(a - b) <= TableTolerance * TableTolerance;

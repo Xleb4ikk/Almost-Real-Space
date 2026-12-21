@@ -184,6 +184,9 @@ namespace Galilego.Universe
         private float LastOpacity = 1f;
         /// <summary>How strongly the disc is held up because the terrain is incomplete.</summary>
         private float hold;
+        private bool handoverCommitted;
+        private double lastNearSurface = double.MaxValue;
+        private bool hasLastNearSurface;
 
         private void Start()
         {
@@ -376,10 +379,10 @@ namespace Galilego.Universe
             //  * distance — a flat quad at a fixed depth and the real sphere never match in
             //    parallax, so inside FadeStartRadii the disc starts blending into the
             //    terrain and at HandoverRadii it is gone;
-            //  * readiness — chunks of a body arrive asynchronously (its first view is
-            //    hundreds of tiles). If the disc went away on distance alone the player
-            //    would watch the sphere assemble out of a hole. ViewCoverage lets us hold
-            //    it until the surface renderer has the view.
+            //  * readiness — chunks arrive asynchronously. ViewCoverage gates the disc so it
+            //    never uncovers a half-built sphere; crossing HandoverRadii on a fast
+            //    approach holds the disc until the terrain is covered instead of cutting it
+            //    the frame the radius is crossed.
             float surfaceRendererCoverage = 1f;
             bool meshDrawn = false;
             if (surface != null && surface.isActiveAndEnabled)
@@ -398,36 +401,52 @@ namespace Galilego.Universe
 
             float handoverMeters = (float)(body.Radius * System.Math.Max(1f, HandoverRadii));
             float fadeStartMeters = (float)(body.Radius * System.Math.Max(HandoverRadii, FadeStartRadii));
+            bool coverReady = surfaceRendererCoverage >= HandoverCoverage;
+            bool jumped = hasLastNearSurface
+                && System.Math.Abs(nearSurface - lastNearSurface) > (body.Radius * 3d);
+            bool crossedHandoverContinuously = hasLastNearSurface && !jumped
+                && lastNearSurface > handoverMeters && nearSurface <= handoverMeters
+                && nearSurface > 0d;
+            if (nearSurface > handoverMeters * 1.05d)
+            {
+                handoverCommitted = false;
+            }
 
             float opacity;
-            // Hide the disc only when the terrain is ACTUALLY drawing. Above the
-            // surface renderer's altitude limit (SurfaceVisible = false, e.g. a free
-            // camera at 1.5 R) the near branch used to hide the disc as well, leaving
-            // a hole: neither the chunks nor the billboard drew Mars.
-            if (nearSurface <= handoverMeters && meshDrawn)
+            if (!meshDrawn)
             {
-                // The billboard's flat parallax is plainly wrong this close: the near
-                // terrain is what the player has to see. Never resurrect the disc here,
-                // even if chunks are still missing.
-                opacity = 0f;
-            }
-            else if (!meshDrawn)
-            {
-                // No real geometry can be rasterised (the body is behind the camera or
-                // beyond its far plane): the disc IS the body, at its true angular size and
-                // phase. Keep the hold primed, so the first frame the mesh comes back waits
-                // for coverage instead of flashing a hole.
+                // No real geometry can be rasterised (behind the camera or beyond its far
+                // plane): the disc IS the body. Keep the hold primed for the next mesh frame.
                 hold = 1f;
                 opacity = 1f;
             }
+            else if (nearSurface <= handoverMeters)
+            {
+                // Inside the handover radius the flat quad's parallax is plainly wrong, so
+                // it must not linger. But cutting it the frame the radius is crossed showed
+                // an unbuilt coarse sphere on a fast approach: hold it until coverage is
+                // ready only when the camera actually flew across the radius. A teleport or
+                // start at the ground relies on the renderer's immediate coarse cover.
+                if (!handoverCommitted && !coverReady && crossedHandoverContinuously)
+                {
+                    hold = 1f;
+                    opacity = 1f;
+                }
+                else
+                {
+                    handoverCommitted = true;
+                    // A jump/start already inside the radius must not leave a fading flat
+                    // quad in front of the ground; only a continuous crossing may fade out.
+                    hold = crossedHandoverContinuously
+                        ? Mathf.MoveTowards(hold, 0f, Time.deltaTime * 1.5f)
+                        : 0f;
+                    opacity = hold;
+                }
+            }
             else if (OnlyWhenMeshMissing)
             {
-                // The real sphere is drawn: it is at the true position with the real
-                // shader, so it wins at any distance. But it arrives ASYNCHRONOUSLY (a
-                // first view is many chunks): hold the disc until the mesh covers the
-                // view, then fade it out. Turning it off the frame the mesh appears
-                // would show the planet as a hole for the first seconds of the approach.
-                bool coverReady = surfaceRendererCoverage >= HandoverCoverage;
+                // Real sphere drawn at a distance: hold while coverage is not ready, then
+                // fade out smoothly (re-hold immediately if a hole ever appears).
                 float holdTarget = coverReady ? 0f : 1f;
                 hold = holdTarget > hold
                     ? holdTarget
@@ -437,19 +456,15 @@ namespace Galilego.Universe
             else
             {
                 float distanceFade = Mathf.InverseLerp(handoverMeters, fadeStartMeters, (float)nearSurface);
-
-                // Hold the disc while the terrain for this view is NOT covered by geometry
-                // (no built ancestor at all — a half-arrived sphere, black gaps between
-                // chunks). Released smoothly so the hand-over is a blend, not a cut: rising
-                // is immediate (a hole must never be shown), falling takes ~0.7 s.
-                bool coverReady = surfaceRendererCoverage >= HandoverCoverage;
                 float holdTarget = coverReady ? 0f : 1f;
                 hold = holdTarget > hold
                     ? holdTarget
                     : Mathf.MoveTowards(hold, holdTarget, Time.deltaTime * 1.5f);
-
                 opacity = Mathf.Clamp01(Mathf.Max(distanceFade, hold));
             }
+
+            lastNearSurface = nearSurface;
+            hasLastNearSurface = true;
 
             // The quad must sit IN FRONT of the body it represents, or the near terrain
             // slices it (far*0.28 lands inside a body at low altitude). The 0.55 cap also

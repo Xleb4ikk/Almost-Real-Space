@@ -215,6 +215,12 @@ namespace Galilego.Universe
                  "и LOD флапал каждый кадр.")]
         public float TierDownDelaySeconds = 1.5f;
 
+        [Tooltip("С, сколько скорость должна держаться выше порога, прежде чем поднять тир. "
+                 + "Короткая задержка гасит случайные однокадровые всплески (телепорт, "
+                 + "телепорт камеры, рывок ввода), которые иначе перестраивали весь LOD.")]
+        [Range(0f, 1f)]
+        public float TierUpDelaySeconds = 0.15f;
+
         [Tooltip("На сколько уровней глубины срезать в тире Fast.")]
         public int TierDepthDropFast = 1;
 
@@ -328,90 +334,6 @@ namespace Galilego.Universe
                  "99 = огрубление выключено, все чанки на полном разрешении.")]
         [Range(1, 99)]
         public int ResolutionHalveEveryLevels = 4;
-
-        /// <summary>
-        /// Share of the desired nodes that are built at (or one level below) the LOD the
-        /// camera asks for, 0..1 — read by <see cref="BodyFarDiscView"/> to hold the
-        /// billboard until the real sphere is there.
-        ///
-        /// Not a node COUNT and not a solid angle: the question is whether the screen has
-        /// a hole, and the quadtree answers it exactly. But "any ancestor is built" was too
-        /// generous: right after the camera arrives only the six depth-0 faces may exist,
-        /// the metric reported 1.0, the disc dropped, and the player watched a smooth
-        /// low-poly ball sharpen — the "I can see it loading" report. The ancestor must now
-        /// be at most <see cref="MaxCoverageCoarsenLevels"/> levels coarser than desired,
-        /// and the near band (the finely split ring around the camera) must be covered too,
-        /// because it is the part the eye reads as "the ground".
-        ///
-        /// Only evaluated where it matters — the disc fades out between 4 R and 1.6 R of
-        /// altitude, and the desired sets out there are tens of nodes, not thousands.
-        /// </summary>
-        private float ComputeViewCoverage(Vector3 cameraPosition)
-        {
-            if (body == null || desired.Count == 0)
-            {
-                return 1f;
-            }
-
-            double camRadius = (cameraPosition - bodyRenderPosition).magnitude;
-            if (camRadius > body.Radius * 5d || camRadius < body.Radius * 1.5d)
-            {
-                return 1f;
-            }
-
-            int covered = 0;
-            int nearCovered = 0;
-            int nearTotal = 0;
-            int nearDepthFrom = Mathf.Max(0, MaxDepth - CoverageNearBandLevels);
-            for (int i = 0; i < desired.Count; i++)
-            {
-                Node n = desired[i];
-                int depth = n.Depth;
-                int ix = n.Ix;
-                int iy = n.Iy;
-                int builtDepth = -1;
-                while (true)
-                {
-                    if (chunks.ContainsKey(NodeId(n.Face, depth, ix, iy)))
-                    {
-                        builtDepth = depth;
-                        break;
-                    }
-
-                    if (depth == 0)
-                    {
-                        break;
-                    }
-
-                    depth--;
-                    ix >>= 1;
-                    iy >>= 1;
-                }
-
-                bool built = builtDepth >= 0 && (n.Depth - builtDepth) <= MaxCoverageCoarsenLevels;
-                if (built)
-                {
-                    covered++;
-                }
-
-                if (n.Depth >= nearDepthFrom)
-                {
-                    nearTotal++;
-                    if (built)
-                    {
-                        nearCovered++;
-                    }
-                }
-            }
-
-            float coverage = (float)covered / desired.Count;
-            if (nearTotal > 0)
-            {
-                coverage = Mathf.Min(coverage, (float)nearCovered / nearTotal);
-            }
-
-            return coverage;
-        }
 
         /// <summary>How many LOD levels a built ancestor may be coarser and still count as
         /// "covered": one level is the traversal's own hole plug, two is a visible pop.</summary>
@@ -671,11 +593,9 @@ namespace Galilego.Universe
             /// every visibility change and GetComponent walks the hierarchy.</summary>
             public MeshRenderer WaterRenderer;
             public bool Visible;
-            public int DecorBuiltMask;
             /// <summary>Build-time camera local to the chunk per layer (even when a layer
             /// produced 0 instances): it decides whether the density cloud is rebuilt on
             /// approach.</summary>
-            public Vector3[] DecorBuildCameraLocal;
             public Node Node;
             public int Depth;
             public Vector3d CenterAstro;
@@ -691,7 +611,6 @@ namespace Galilego.Universe
             /// frame number: at 10 fps the last 90 frames span nine seconds, not
             /// 1.5, so eviction would lag exactly when it is needed most.</summary>
             public float LastKeepTime;
-            public readonly List<DecorLayerRuntime> Decor = new List<DecorLayerRuntime>();
         }
 
         /// <summary>Built instances of one decor layer in a chunk (chunk-local).</summary>
@@ -749,6 +668,35 @@ namespace Galilego.Universe
             public GraphicsBuffer MatrixBuffer;
             public GraphicsBuffer ArgsBuffer;
             public Mesh DrawMesh;
+
+            /// <summary>Local-space AABB of this pool's instances plus the largest mesh
+            /// footprint (cell-local sim axes). Built once at finalization; decor cells
+            /// have no render mesh to borrow bounds from.</summary>
+            public Vector3 LocalBoundsCenter;
+            public Vector3 LocalBoundsExtents;
+        }
+
+        /// <summary>
+        /// Stable decor spatial cell: a fixed body-fixed quadtree node at a depth chosen per
+        /// layer. Unlike a terrain chunk, it NEVER splits/merges with camera distance, so a
+        /// forest, rock field or grass pool survives every terrain LOD transition and tier
+        /// change — only the layers' own distance range and the exclusion/settings rebuild
+        /// rules add or retire it. Its instance positions are cell-local (center at body radius
+        /// on the cell's cube-face direction), same frame as the old chunk-local decor.
+        /// </summary>
+        private sealed class DecorCell
+        {
+            public Node Node;
+            public int LayerIndex;
+            public long Id;
+            public Vector3d CenterAstro;
+            public float BoundsRadius;
+            public bool Removed;
+            public bool Trimmed;
+            public float LastKeepTime;
+            public int DecorBuiltMask;
+            public Vector3[] DecorBuildCameraLocal;
+            public readonly List<DecorLayerRuntime> Decor = new List<DecorLayerRuntime>();
         }
 
         /// <summary>
@@ -760,8 +708,8 @@ namespace Galilego.Universe
         /// </summary>
         private sealed class DecorBuildSession
         {
-            public long ChunkId;
-            public Chunk Chunk;
+            public long CellId;
+            public DecorCell Cell;
             public int LayerIndex;
             public GroundDecorLayer Layer;
             public Node Node;
@@ -784,8 +732,6 @@ namespace Galilego.Universe
             /// <summary>How many records the new build may add (minus the kept old ones).</summary>
             public int ExpandTake;
             public GroundDecorPlacementParams Placement;
-            public Vector3[] MeshVertices;
-            public int CoreN;
 
             public double SizeUv;
             public double U0;
@@ -809,9 +755,6 @@ namespace Galilego.Universe
             public NativeArray<GroundDecorInstance> Instances;
             public NativeArray<GroundDecorInstance> Stored;
 
-            /// <summary>Burst path (layers with PerInstanceDensity): mesh vertices in
-            /// native memory, blade counters, write slots.</summary>
-            public NativeArray<Vector3> MeshVerticesNative;
             /// <summary>Blade count of the cell from the Burst weight (allocator input).</summary>
             public NativeArray<int> SubsFor;
             /// <summary>How many blades the cell actually writes after cap clamping.</summary>
@@ -911,14 +854,33 @@ namespace Galilego.Universe
         {
             public Node Node;
             public long Id;
+            /// <summary>Priority class: the node's depth for the visible quadtree
+            /// (coarse-first, so every level covers the view before the next refines it),
+            /// plus PrefetchPriorityBase for speculative prefetch nodes (after all visible
+            /// work).</summary>
             public float Priority;
             public float Distance;
-
-            /// <summary>Frame the entry was queued. Used to drop stale entries: a node
-            /// the player has left behind no longer enters desired and would otherwise
-            /// linger in the queue.</summary>
-            public int EnqueuedFrame;
         }
+
+        private const float PrefetchPriorityBase = 10000f;
+
+        /// <summary>Nodes the visible quadtree wants: every ancestor/leaf of every desired
+        /// leaf plus the siblings of split nodes (a parent hands its quad to the children
+        /// only when all four exist, so the off-screen sibling must be built too).</summary>
+        private readonly Dictionary<long, Node> wantedNodes = new Dictionary<long, Node>();
+        private readonly List<Node> wantedList = new List<Node>();
+        private readonly HashSet<long> visibleIds = new HashSet<long>();
+        private readonly HashSet<long> prefetchQueuedIds = new HashSet<long>();
+
+        /// <summary>Build the coarse cover synchronously on the first frame of a view /
+        /// after a cache clear, bounded by InitialSyncBudgetMs. The rest arrives through
+        /// the async queue, coarse levels first.</summary>
+        private bool syncCoverPending = true;
+
+        [Tooltip("Мс синхронной постройки стартового покрытия (самые грубые узлы) на "
+                 + "первом кадре вида/после сброса кэша. Дальше — асинхронно, ярусами.")]
+        [Range(0f, 1000f)]
+        public float InitialSyncBudgetMs = 120f;
 
         private struct ChunkBuildInFlight
         {
@@ -946,7 +908,9 @@ namespace Galilego.Universe
         }
 
         private MotionTier motionTier;
+        private MotionTier pendingTier;
         private float motionTierSince;
+        private float pendingTierSince;
         private Vector3 smoothedSurfaceVelocity;
         private Vector3 predictedCamera;
         private float predictedLeadMeters;
@@ -957,7 +921,6 @@ namespace Galilego.Universe
         private readonly List<Node> prefetchDesired = new List<Node>();
         private readonly HashSet<long> prefetchSplitNodes = new HashSet<long>();
         private readonly HashSet<long> prefetchSplitNext = new HashSet<long>();
-        private readonly HashSet<long> prefetchKeep = new HashSet<long>();
 
         /// <summary>Depth ceiling for the current tier. Must NEVER be passed into
         /// ResolutionForDepth: that computes stepsBelowFinest from MaxDepth, and if the
@@ -996,6 +959,16 @@ namespace Galilego.Universe
                 return SplitFactor * scale * user;
             }
         }
+        private readonly List<Dictionary<long, DecorCell>> decorCellsByLayer = new List<Dictionary<long, DecorCell>>();
+        private int[] decorLayerCellDepth = new int[0];
+        private readonly List<DecorCell> decorCellsScratch = new List<DecorCell>();
+        private readonly List<DecorCell> decorCellsRemoveScratch = new List<DecorCell>();
+        private struct DecorZoneChange
+        {
+            public Unity.Mathematics.double3 Center;
+            public double Radius;
+        }
+        private readonly List<DecorZoneChange> decorZoneChanges = new List<DecorZoneChange>();
         private readonly List<DecorBuildSession> decorBuildSessions = new List<DecorBuildSession>();
         private readonly List<DecorCandidate> decorCandidates = new List<DecorCandidate>(256);
         private readonly List<BurstDecorDraw> burstDecorDraws = new List<BurstDecorDraw>();
@@ -1088,7 +1061,6 @@ namespace Galilego.Universe
         /// the normal budgeted/async path, otherwise every edit froze the game for the
         /// full build time (≈900 chunks × 2.4 ms = 2 s).
         /// </summary>
-        private bool initialFillDone;
 
         /// <summary>
         /// Share of the LOD nodes for the current view that are already built and drawn
@@ -1140,6 +1112,19 @@ namespace Galilego.Universe
 
         /// <summary>Managed counter snapshot taken at the start of this frame's LateUpdate.</summary>
         private long lateUpdateAllocBefore;
+        /// <summary>
+        /// Live-tuning poll interval, seconds. BodyAuthoring profile edits are picked
+        /// up at this rate instead of every frame: ApplyToTerrain copies ~100 fields,
+        /// clones the lunar settings and refreshes the noise descriptor, and the profile
+        /// is static in a build anyway. 4 Hz keeps the Inspector responsive.
+        /// </summary>
+        private const float LiveTuneIntervalSeconds = 0.25f;
+        private float nextLiveTuneTime;
+        /// <summary>
+        /// Chunks kept above the current keep set + prefetch set before LRU eviction
+        /// starts. MaxCachedChunks remains the hard ceiling.
+        /// </summary>
+        private const int CacheSpareChunks = 256;
         private bool blobDiagLogged;
         private Vector3 bodyRenderPosition;
         /// <summary>Player speed relative to the surface in body-fixed axes (same as the
@@ -1213,23 +1198,14 @@ namespace Galilego.Universe
             decorProfile = CloneDecorProfile(sourceDecorProfile);
             appliedGrassQuality = Mathf.Clamp(GameSettings.Data.grassQuality, 0, 4);
             ApplyGrassQuality(decorProfile, appliedGrassQuality);
+            EnsureDecorCellTables();
             // Clean state on every Play: with Enter Play Mode Options (no Reload
             // Scene/Domain) private component fields can survive the previous run while
-            // their chunks are already destroyed. initialFillDone included: a stale true
-            // would skip the synchronous first build and start the run with holes.
+            // their chunks are already destroyed. ClearChunkCache also resets
+            // syncCoverPending so the coarse cover is built synchronously again.
             //
-            // The synchronous first frame is for the body the player STARTS on: the world
-            // must be ready before he sees it. A body he flies to later must not build its
-            // whole view in one frame — at 200 km above Artemis that is hundreds of
-            // 129×129 chunks, i.e. seconds of freeze — so there it goes through the async
-            // path and the far disc holds until the chunks arrive.
-            //
-            // Decided by DISTANCE, not by CameraBody: at Start the position cache of the
-            // system may still be cold (a body at the origin claims the SOI test), and a
-            // wrong answer here would leave the spawn point empty.
-            body.EvaluateWorldState(Runner.TimeSeconds, out Vector3d startBodyPos, out _);
-            bool cameraStartsHere = (Runner.PlayerPosition - startBodyPos).Magnitude <= body.Radius * 2d;
-            initialFillDone = !cameraStartsHere;
+            // The coarse cover is built synchronously within InitialSyncBudgetMs on the
+            // first frame of any view (syncCoverPending); finer levels stream async.
             viewIsLive = false;
             ViewCoverage = 0f;
             ClearChunkCache();
@@ -1294,6 +1270,7 @@ namespace Galilego.Universe
         {
             GameSettings.Changed -= OnSettingsChanged;
             CancelAllDecorBuilds();
+            ClearDecorCellsOnly();
 
             // [PHASE 1] Chunks are cleared BEFORE Destroy(surfaceRoot.gameObject) and
             // with the same DestroyChunkResources used for eviction: after the root is
@@ -1367,6 +1344,7 @@ namespace Galilego.Universe
             // Teardown: drain the decor buffer pool (otherwise the Persistent arrays
             // leak on exiting play or on domain reload). The same required step applies
             // to the chunk pool and the shared index buffers.
+            ClearDecorCellsOnly();
             DecorArrayPool.ClearAll();
             CancelAllChunkBuilds();
             SurfaceChunkPool.ClearAll();
@@ -1376,9 +1354,10 @@ namespace Galilego.Universe
         [ContextMenu("Clear chunk cache")]
         public void ClearChunkCache()
         {
-            // The refill goes through the async path (see initialFillDone), and the whole
-            // planet is missing until it drains: give it a larger per-frame budget for a
-            // few seconds, otherwise 2000+ chunks refill over ~25 s of holes.
+            // The next frame builds the coarse cover synchronously within
+            // InitialSyncBudgetMs, so the view is whole immediately; the remaining levels
+            // stream through the normal budgeted/async path. The larger cold budget gives
+            // the finalize queue a head start for a few seconds.
             coldRefillUntilFrame = Time.frameCount + ColdRefillFrames;
             CancelAllDecorBuilds();
             // [PHASE 2] Order matters: first clear the intents, then paramsAlive, and
@@ -1394,7 +1373,14 @@ namespace Galilego.Universe
 
             chunks.Clear();
             splitNodes.Clear();
+            splitNext.Clear();
             visibleChunks.Clear();
+            wantedNodes.Clear();
+            wantedList.Clear();
+            visibleIds.Clear();
+            prefetchQueuedIds.Clear();
+            ClearDecorCellsOnly();
+            syncCoverPending = true;
 
             // The water material is recreated on every Play: with Enter Play Mode without
             // Reload Domain the old material (different shader/colours) would survive the
@@ -1423,19 +1409,6 @@ namespace Galilego.Universe
             }
 
             decorBuildSessions.Clear();
-        }
-
-        private static void DisposeDecor(Chunk chunk)
-        {
-            for (int i = 0; i < chunk.Decor.Count; i++)
-            {
-                DecorArrayPool.Return(ref chunk.Decor[i].Instances);
-                DecorArrayPool.Return(ref chunk.Decor[i].WorldMatrices);
-                DecorArrayPool.Return(ref chunk.Decor[i].CellOffsets);
-                DecorArrayPool.Return(ref chunk.Decor[i].CellCounts);
-            }
-
-            chunk.Decor.Clear();
         }
 
         // ─── Grass quality ───────────────────────────────────────────────────
@@ -1611,54 +1584,6 @@ namespace Galilego.Universe
             ClearGrassRuntimes();
         }
 
-        private void ClearGrassRuntimes()
-        {
-            if (decorProfile == null || decorProfile.Layers == null)
-            {
-                return;
-            }
-
-            int grassMask = 0;
-            for (int i = 0; i < decorProfile.Layers.Count; i++)
-            {
-                GroundDecorLayer layer = decorProfile.Layers[i];
-                if (layer != null && layer.PerInstanceDensity)
-                {
-                    grassMask |= 1 << i;
-                }
-            }
-
-            if (grassMask == 0)
-            {
-                return;
-            }
-
-            foreach (KeyValuePair<long, Chunk> kv in chunks)
-            {
-                Chunk chunk = kv.Value;
-                for (int i = chunk.Decor.Count - 1; i >= 0; i--)
-                {
-                    DecorLayerRuntime runtime = chunk.Decor[i];
-                    if (runtime == null)
-                    {
-                        chunk.Decor.RemoveAt(i);
-                        continue;
-                    }
-
-                    if (runtime.Profile != null && runtime.Profile.PerInstanceDensity)
-                    {
-                        chunk.DecorBuiltMask &= ~(1 << runtime.LayerIndex);
-                        DisposeDecorLayerRuntime(runtime);
-                        chunk.Decor.RemoveAt(i);
-                    }
-                }
-
-                chunk.DecorBuiltMask &= ~grassMask;
-            }
-
-            decorScanBlockedUntil = 0f;
-        }
-
         /// <summary>
         /// Live tuning in Play: copy terrain parameters from the neighbouring
         /// BodyAuthoring into the live HeightfieldTerrain, refresh the noise snapshot
@@ -1690,9 +1615,10 @@ namespace Galilego.Universe
             decorProfile = CloneDecorProfile(sourceDecorProfile);
             appliedGrassQuality = Mathf.Clamp(GameSettings.Data.grassQuality, 0, 4);
             ApplyGrassQuality(decorProfile, appliedGrassQuality);
+            ResetDecorTables();
 
             // No synchronous refill: the cleared chunks are rebuilt through the normal
-            // budgeted/async path (see initialFillDone).
+            // budgeted/async path.
             ClearChunkCache();
         }
 
@@ -1713,6 +1639,15 @@ namespace Galilego.Universe
                 return;
             }
 
+            // Poll live-tuning inputs at 4 Hz instead of every frame: all three bodies
+            // run this Update, and the per-frame ApplyToTerrain/Clone work was pure
+            // overhead while the profile only changes when an Inspector is edited.
+            if (Time.unscaledTime < nextLiveTuneTime)
+            {
+                return;
+            }
+
+            nextLiveTuneTime = Time.unscaledTime + LiveTuneIntervalSeconds;
             bodyAuthoring.ApplyToTerrain(terrain);
 
             // Decor exclusion zones: collected from site objects (every 0.5 s, with a
@@ -1729,15 +1664,25 @@ namespace Galilego.Universe
                 decorProfile = CloneDecorProfile(sourceDecorProfile);
                 appliedGrassQuality = Mathf.Clamp(GameSettings.Data.grassQuality, 0, 4);
                 ApplyGrassQuality(decorProfile, appliedGrassQuality);
-                ClearChunkCache();
+                ResetDecorTables();
             }
 
             TerrainNoiseParams current = TerrainNoiseParams.FromTerrain(terrain);
+            NativeArray<DecorExclusionData> oldZones = noiseParams.DecorExclusions;
             if (!ParamsEqual(current, noiseParams))
             {
+                // Geometry changed: chunks and decor both depend on the height function.
                 noiseParams = current;
                 ApplyTerrainGlobals();
                 ClearChunkCache();
+            }
+            else if (!DecorExclusionTable.TableEqual(current.DecorExclusions, oldZones))
+            {
+                // Exclusion zones affect ONLY decor: keep every terrain chunk, invalidate the
+                // few decor cells overlapping the changed zones. The old coupling wiped the
+                // whole planet (and its trees) on the first scan after loading.
+                noiseParams = current;
+                InvalidateDecorForExclusions(oldZones, current.DecorExclusions);
             }
             else if (!ColorStateEquals(CaptureColorState(), colorStateCache))
             {
@@ -1861,20 +1806,23 @@ namespace Galilego.Universe
                 // NativeArray == compares pointers, so an identical set from two builds
                 // would look different.
                 && TerrainModifiers.TableEqual(a.Mods, b.Mods)
-                && a.Lunar.ContentHash == b.Lunar.ContentHash
-                // Decor exclusion zones follow the same rule: rebuilding them must rebuild
-                // decor chunks, otherwise a zone silently drifts from the table contents.
-                && DecorExclusionTable.TableEqual(a.DecorExclusions, b.DecorExclusions);
+                && a.Lunar.ContentHash == b.Lunar.ContentHash;
         }
 
         private void LateUpdate()
         {
-            // [PHASE 0] Surface render frame accounting. Opened BEFORE everything and
-            // closed at every exit point: managed allocation is measured across the whole
-            // LateUpdate, not just its interesting part.
-            SurfacePerf.BeginFrame();
-            long perfAllocBefore = System.GC.GetAllocatedBytesForCurrentThread();
-            lateUpdateAllocBefore = perfAllocBefore;
+            // [PHASE 0] Surface render frame accounting. The counters are static and
+            // shared, so only the renderer of the body under the camera owns the frame:
+            // otherwise the other bodies' LateUpdate (usually early-outs) reset the
+            // counters to zero and the PerfLog showed empty terrain statistics.
+            bool perfOwner = Runner != null && body != null && Runner.CameraBody == body;
+            long perfAllocBefore = 0L;
+            if (perfOwner)
+            {
+                SurfacePerf.BeginFrame();
+                perfAllocBefore = System.GC.GetAllocatedBytesForCurrentThread();
+                lateUpdateAllocBefore = perfAllocBefore;
+            }
 
             // Water must always stay alive: wave time and camera position are set BEFORE
             // all early-outs (no Ship / foreign DominantBody / no MainCamera). Otherwise
@@ -1890,7 +1838,10 @@ namespace Galilego.Universe
             if (body == null || terrain == null || Runner.Ship == null)
             {
                 SurfaceVisible = false;
-                SurfacePerf.EndFrame(perfAllocBefore);
+                if (perfOwner)
+                {
+                    SurfacePerf.EndFrame(perfAllocBefore);
+                }
                 return;
             }
 
@@ -1900,7 +1851,10 @@ namespace Galilego.Universe
             if (camera == null)
             {
                 SurfaceVisible = false;
-                SurfacePerf.EndFrame(perfAllocBefore);
+                if (perfOwner)
+                {
+                    SurfacePerf.EndFrame(perfAllocBefore);
+                }
                 return;
             }
 
@@ -1926,7 +1880,10 @@ namespace Galilego.Universe
                 ViewCoverage = 0f;
                 viewIsLive = false;
                 SetAllInvisible();
-                SurfacePerf.EndFrame(perfAllocBefore);
+                if (perfOwner)
+                {
+                    SurfacePerf.EndFrame(perfAllocBefore);
+                }
                 return;
             }
 
@@ -1942,6 +1899,7 @@ namespace Galilego.Universe
                 if (chunks.Count == 0)
                 {
                     coldRefillUntilFrame = Time.frameCount + ColdRefillFrames;
+                    syncCoverPending = true;
                 }
             }
 
@@ -1970,7 +1928,28 @@ namespace Galilego.Universe
                 currentBodyOrientation.Conjugated.Rotate(Runner.PlayerPosition - currentBodyPosition));
             if (hasSurfaceLocalPosition)
             {
-                surfaceVelocityLocal = (surfaceLocal - lastSurfaceLocalPosition) / Mathf.Max(1e-4f, Time.deltaTime);
+                // A teleport/jump (cheats, camera cut, body change) is not speed: a single
+                // huge frame delta used to poison the smoothed velocity for seconds, forcing
+                // the Extreme tier and rebuilding the whole LOD for a jump the player did not
+                // fly. Reset the motion state instead.
+                float dt = Mathf.Max(1e-4f, Time.deltaTime);
+                Vector3 delta = surfaceLocal - lastSurfaceLocalPosition;
+                float jump = delta.magnitude;
+                float teleportThreshold = Mathf.Max(20000f, (float)body.Radius * 0.2f);
+                if (jump > teleportThreshold)
+                {
+                    surfaceVelocityLocal = Vector3.zero;
+                    smoothedSurfaceVelocity = Vector3.zero;
+                    decorSpeed = 0f;
+                }
+                else
+                {
+                    surfaceVelocityLocal = delta / dt;
+                }
+            }
+            else
+            {
+                surfaceVelocityLocal = Vector3.zero;
             }
 
             lastSurfaceLocalPosition = surfaceLocal;
@@ -2011,6 +1990,13 @@ namespace Galilego.Universe
                         * System.Math.Max(1d, HorizonMargin);
                 }
 
+                // [PHASE 3] Speed tier and the predicted point are computed BEFORE the
+                // traversal: EffectiveMaxDepth and EffectiveSplitFactor are read directly in
+                // Traverse, and prefetch runs as a second pass over the predicted camera.
+                UpdateMotionTier(surfaceVelocityLocal.magnitude);
+                UpdatePredictedCamera(cameraPosition);
+                UpdatePrefetchPass();
+
                 using (SurfacePerf.TraverseMarker.Auto())
                 {
                     for (int face = 0; face < CubeSphere.FaceCount; face++)
@@ -2021,188 +2007,89 @@ namespace Galilego.Universe
 
                 SurfacePerf.DesiredNodes = desired.Count;
 
-                // [PHASE 3] The speed tier and the predicted point are computed BEFORE the
-                // traversal: EffectiveMaxDepth and EffectiveSplitFactor are read directly in
-                // Traverse, and prefetch runs as a second pass over the predicted camera.
-                UpdateMotionTier(surfaceVelocityLocal.magnitude);
-                UpdatePredictedCamera(cameraPosition);
-
                 // Freeze this frame's subdivision — next frame it is the hysteresis base in
                 // Traverse, so a node does not split/merge every frame.
                 splitNodes.Clear();
                 splitNodes.UnionWith(splitNext);
 
-                // First BUILD/SHOW the desired nodes and only then compute keep from the
-                // actual frame state. Otherwise, on the frame a child appears, keep would
-                // still include the parent (the child was a cache miss) — coarse and detailed
-                // chunks show together: z-fighting/pop on every transition.
-            int budget = initialFillDone ? BuildsPerFrame : int.MaxValue;
-            bool firstFrame = !initialFillDone;
-            initialFillDone = true;
-            int built = 0;
-            int enqueued = 0;
-            // [PHASE 0] Build time is measured with Stopwatch, not ProfilerMarker: a counter
-            // is needed here, not just a profiler entry.
-            //
-            // [PHASE 2] The budget is ChunkFinalizeBudgetMs (milliseconds, not a chunk
-            // count): the build itself runs in jobs, and on the main thread only the cheap
-            // upload of the finished buffer remains.
-            var buildClock = System.Diagnostics.Stopwatch.StartNew();
-            int visibleNow = 0;
-            int builtNow = 0;
-            int terrainTrisNow = 0;
-            for (int i = 0; i < desired.Count; i++)
-            {
-                Node wanted = desired[i];
-                long id = NodeId(wanted);
-                if (chunks.TryGetValue(id, out Chunk cached))
+                // Wanted set = every node on the root→desired-leaf chains plus the four
+                // children of every split node (a parent hands its quad to the children only
+                // when all four exist, so a sibling culled behind the horizon must exist too).
+                BuildWantedNodes();
+                BuildChunkQueue(cameraPosition);
+
+                // [PHASE 0] Build time is measured with Stopwatch, not ProfilerMarker: a counter
+                // is needed here, not just a profiler entry.
+                var buildClock = System.Diagnostics.Stopwatch.StartNew();
+                int built = 0;
+
+                // Cold cover: on the first frame of a view (and after a cache reset) build
+                // the coarse nodes synchronously within a small time budget. Coarse-first
+                // order means the planet is whole immediately and detail refines asynchronously;
+                // the old "build every leaf synchronously" froze for seconds, and async-from-
+                // scratch showed holes because no parent existed to plug them.
+                if (syncCoverPending || !AsyncChunkBuild)
                 {
-                    if (!cached.Visible)
+                    syncCoverPending = false;
+                    float budgetMs = AsyncChunkBuild ? Mathf.Max(0f, InitialSyncBudgetMs) : float.MaxValue;
+                    while (chunkBuildQueue.Count > 0
+                        && (budgetMs >= float.MaxValue || buildClock.Elapsed.TotalMilliseconds < budgetMs))
                     {
-                        SetChunkVisible(cached, true);
-                    }
+                        if (!TryDequeueBest(out ChunkQueueItem item))
+                        {
+                            break;
+                        }
 
-                    visibleNow++;
-                    builtNow++;
-                    terrainTrisNow += ChunkTriangleCount(wanted.Depth);
-                    continue;
+                        if (chunks.ContainsKey(item.Id) || queuedChunkIds.Contains(item.Id))
+                        {
+                            continue;
+                        }
+
+                        BuildChunk(item.Node);
+                        built++;
+                    }
                 }
 
-                if (firstFrame || !AsyncChunkBuild)
+                if (!AsyncChunkBuild)
                 {
-                    // The first frame and the build-synchronously mode stay synchronous:
-                    // smoothness does not matter there, but the world must be ready by the
-                    // first shown frame. The async path would fill the cache over seconds and
-                    // the player would fly off into holes.
-                    if (built >= budget)
+                    // Synchronous fallback path: build everything wanted now.
+                    while (TryDequeueBest(out ChunkQueueItem item))
                     {
-                        continue;
+                        if (chunks.ContainsKey(item.Id))
+                        {
+                            continue;
+                        }
+
+                        BuildChunk(item.Node);
+                        built++;
                     }
-
-                    BuildChunk(wanted);
-                    built++;
-                    builtNow++;
-                }
-                else
-                {
-                    EnqueueChunkBuild(wanted);
-                    enqueued++;
                 }
 
-                visibleNow++;
-                terrainTrisNow += ChunkTriangleCount(wanted.Depth);
-            }
-
-            // Built share of the view: drives the finalize catch-up in PumpChunkBuilds.
-            viewBuiltShare = desired.Count > 0 ? (float)builtNow / desired.Count : 1f;
+                // Visible set = cover frontier of the built quadtree. A built parent stays the
+                // cover until ALL four children exist; children are hidden while the switch is
+                // incomplete, so a coarse parent and a fine child never draw over each other
+                // (the old keep-list drew both at once: z-fighting and a visible pop).
+                ApplyChunkVisibility();
 
                 PumpChunkBuilds();
-                EnqueuePrefetchChunks(cameraPosition);
 
-            buildClock.Stop();
-            SurfacePerf.ChunksBuilt = built;
-            SurfacePerf.BuildChunkMs = (float)buildClock.Elapsed.TotalMilliseconds;
-            SurfacePerf.VisibleChunks = visibleNow;
-            SurfacePerf.TerrainTriangles = terrainTrisNow;
-            SurfacePerf.CachedChunks = chunks.Count;
-            SurfacePerf.ChunksEnqueued = enqueued;
-            SurfacePerf.QueuedBuilds = chunkBuildQueue.Count;
-            SurfacePerf.InFlightBuilds = chunkBuildsInFlight.Count;
-
-                // keep = built desired leaves + parents of desired nodes not yet built in
-                // this frame (hole plugs at LOD switches).
+                // keep = every wanted node present in the cache (covers, parents and the
+                // ancestors needed for the next switch). LRU stamps avoid a second pass.
                 keep.Clear();
+                int desiredInKeep = 0;
+                for (int i = 0; i < wantedList.Count; i++)
+                {
+                    long id = NodeId(wantedList[i]);
+                    if (chunks.TryGetValue(id, out Chunk cached))
+                    {
+                        keep.Add(id);
+                        cached.LastKeepTime = Time.unscaledTime;
+                    }
+                }
+
                 for (int i = 0; i < desired.Count; i++)
                 {
                     if (chunks.ContainsKey(NodeId(desired[i])))
-                    {
-                        keep.Add(NodeId(desired[i]));
-                    }
-                }
-
-                int activeNow = 0;
-
-                for (int i = 0; i < desired.Count; i++)
-                {
-                    Node node = desired[i];
-                    if (chunks.ContainsKey(NodeId(node)))
-                    {
-                        continue;
-                    }
-
-                    int face = node.Face;
-                    int depth = node.Depth;
-                    int ix = node.Ix;
-                    int iy = node.Iy;
-                    while (depth > 0)
-                    {
-                        depth--;
-                        ix >>= 1;
-                        iy >>= 1;
-
-                        // [PHASE 1] A parent is needed as a hole plug exactly until all four
-                        // of its children are built: once a node is replaced by its children
-                        // it must leave keep, otherwise it keeps being drawn on top of them.
-                        //
-                        //
-                        // The “has an unbuilt child” condition is sufficient and safe: when
-                        // the last fourth child is built, all children are already in desired
-                        // and visible in the same frame, so no hole appears.
-                        if (!HasAllBuiltChildren(face, depth, ix, iy))
-                        {
-                            keep.Add(NodeId(face, depth, ix, iy));
-                        }
-                    }
-                }
-
-                // Hide everything visible that is not in keep.
-                foreach (KeyValuePair<long, Chunk> kv in chunks)
-                {
-                    if (keep.Contains(kv.Key))
-                    {
-                        // The LRU stamp is set right here, avoiding a second pass: walking
-                        // the whole cache every frame is not free.
-                        kv.Value.LastKeepTime = Time.unscaledTime;
-                        if (kv.Value.Visible)
-                        {
-                            activeNow++;
-                        }
-
-                        continue;
-                    }
-
-                    if (kv.Value.Visible)
-                    {
-                        SetChunkVisible(kv.Value, false);
-                    }
-                }
-
-                for (int i = 0; i < desired.Count; i++)
-                {
-                    if (chunks.TryGetValue(NodeId(desired[i]), out Chunk fresh))
-                    {
-                        fresh.LastKeepTime = Time.unscaledTime;
-                    }
-                }
-
-                // Share of the view that has terrain under it, for the far disc's hand-over.
-                // HERE, after the keep pass: earlier, chunks already hidden this frame would
-                // still count as coverage and a hole would read as filled.
-                ViewCoverage = desired.Count == 0 || builtNow == desired.Count
-                    ? 1f
-                    : ComputeViewCoverage(cameraPosition);
-
-                // [PHASE 2.5] keep size and DesiredInKeep are computed HERE in one pass, not
-                // inside EvictIfNeeded: when eviction exits early (cache under the limit) the
-                // counters would stay zero.
-                //
-                // By construction keep ⊇ desired∩chunks, so DesiredInKeep must equal
-                // VisibleChunks for the same frame. If it does not, the cache changed between
-                // these points and the screen really has holes.
-                int desiredInKeep = 0;
-                for (int i = 0; i < desired.Count; i++)
-                {
-                    if (keep.Contains(NodeId(desired[i])))
                     {
                         desiredInKeep++;
                     }
@@ -2211,10 +2098,12 @@ namespace Galilego.Universe
                 SurfacePerf.KeepCount = keep.Count;
                 SurfacePerf.DesiredInKeep = desiredInKeep;
 
-                // [PHASE 0] Active chunks usually outnumber desired nodes: the difference is
-                // parents left visible as hole plugs. A large difference means holes are
-                // covered too broadly and extra geometry is drawn.
-                SurfacePerf.ActiveChunks = activeNow;
+                SurfacePerf.ChunksBuilt = built;
+                SurfacePerf.BuildChunkMs = (float)buildClock.Elapsed.TotalMilliseconds;
+                SurfacePerf.CachedChunks = chunks.Count;
+                SurfacePerf.QueuedBuilds = chunkBuildQueue.Count;
+                SurfacePerf.InFlightBuilds = chunkBuildsInFlight.Count;
+                SurfacePerf.ActiveChunks = SurfacePerf.VisibleChunks;
 
                 EvictIfNeeded();
                 LogGeometryBudget();
@@ -2284,9 +2173,12 @@ namespace Galilego.Universe
             // [PHASE 0] Close the frame. Absolute counters run once per 2 s and only behind a
             // flag: FindObjectsOfTypeAll<Mesh> over 1000+ meshes causes a hitch and would
             // spoil exactly what is being measured.
-            LogFrameHitch();
-            SurfacePerf.MaybeScanSlowDiagnostics(LogGeometryStats);
-            SurfacePerf.EndFrame(perfAllocBefore);
+            if (perfOwner)
+            {
+                LogFrameHitch();
+                SurfacePerf.MaybeScanSlowDiagnostics(LogGeometryStats);
+                SurfacePerf.EndFrame(perfAllocBefore);
+            }
         }
 
         /// <summary>Hitch logger. State snapshot of the frames where the whole frame
@@ -2451,6 +2343,7 @@ namespace Galilego.Universe
             if (!EnableQualityTiers)
             {
                 motionTier = MotionTier.Normal;
+                pendingTier = MotionTier.Normal;
                 SurfacePerf.MotionTier = 0;
                 return;
             }
@@ -2459,19 +2352,35 @@ namespace Galilego.Universe
                 ? MotionTier.Extreme
                 : (speed > TierFastSpeed ? MotionTier.Fast : MotionTier.Normal);
 
-            // Up — immediately: the faster you fly, the worse it gets without this.
-            // Down — only after a delay, otherwise speed jitters around the threshold and
-            // the LOD flaps every frame.
+            // Up — after a short sustained-speed delay, so a single-frame spike
+            // (teleport, camera cut, input glitch) does not rebuild the whole LOD. Down —
+            // after a longer delay, otherwise speed jitters around the threshold and the
+            // LOD flaps every frame.
             if (want > motionTier)
             {
-                motionTier = want;
-                motionTierSince = Time.unscaledTime;
+                if (want != pendingTier)
+                {
+                    pendingTier = want;
+                    pendingTierSince = Time.unscaledTime;
+                }
+
+                if (Time.unscaledTime - pendingTierSince >= Mathf.Max(0f, TierUpDelaySeconds))
+                {
+                    motionTier = want;
+                    motionTierSince = Time.unscaledTime;
+                    pendingTier = motionTier;
+                }
             }
-            else if (want < motionTier
-                && Time.unscaledTime - motionTierSince > TierDownDelaySeconds)
+            else
             {
-                motionTier = want;
-                motionTierSince = Time.unscaledTime;
+                pendingTier = motionTier;
+                if (want < motionTier
+                    && Time.unscaledTime - motionTierSince > TierDownDelaySeconds)
+                {
+                    motionTier = want;
+                    motionTierSince = Time.unscaledTime;
+                    pendingTier = motionTier;
+                }
             }
 
             SurfacePerf.MotionTier = (int)motionTier;
@@ -2668,11 +2577,9 @@ namespace Galilego.Universe
                 return;
             }
 
-            // [PHASE 1] Above DecorCollisionMaxAltitude decor colliders are not needed:
-            // nothing collides in noclip, and the pool walk is O(chunks × layers ×
-            // instances) EVERY frame; at altitude it checks nothing since the player is
-            // outside collisionRange. Return an empty registry, otherwise it would keep
-            // earlier frames' entries.
+            // Above DecorCollisionMaxAltitude decor colliders are not needed:
+            // nothing collides in noclip, and the pool walk is O(cells × layers ×
+            // instances) EVERY frame.
             if (decorAltitude > DecorCollisionMaxAltitude)
             {
                 GroundDecorCollisionRegistry.Begin(body.Name);
@@ -2682,66 +2589,75 @@ namespace Galilego.Universe
             GroundDecorCollisionRegistry.Begin(body.Name);
             const float collisionRange = 60f;
             Vector3 playerRender = FloatingOrigin.ToRender(Runner.PlayerPosition);
-            foreach (KeyValuePair<long, Chunk> kv in chunks)
+            int layerCount = Mathf.Min(decorProfile.Layers.Count, decorCellsByLayer.Count);
+            for (int layerIndex = 0; layerIndex < layerCount; layerIndex++)
             {
-                Chunk chunk = kv.Value;
-                if (chunk.Decor.Count == 0)
+                GroundDecorLayer layerProfile = decorProfile.Layers[layerIndex];
+                if (layerProfile == null || !layerProfile.Enabled || !layerProfile.Collides)
                 {
                     continue;
                 }
 
-                float chunkDistance = Mathf.Max(
-                    0f, Vector3.Distance(playerRender, chunk.Go.transform.position) - chunk.BoundsRadius);
-                // Colliders are needed regardless of visibility: during an LOD transition a
-                // nearby chunk may be hidden while its trunks are physically there.
-                if (chunkDistance > collisionRange)
+                foreach (KeyValuePair<long, DecorCell> kv in decorCellsByLayer[layerIndex])
                 {
-                    continue;
-                }
-
-                Matrix4x4 chunkMatrix = chunk.Go.transform.localToWorldMatrix;
-                for (int i = 0; i < chunk.Decor.Count; i++)
-                {
-                    DecorLayerRuntime runtime = chunk.Decor[i];
-                    GroundDecorLayer layer = runtime.Profile;
-                    // A pool sinking under ground does not take part in collisions.
-                    if (layer == null || !layer.Collides || runtime.Retiring
-                        || runtime.Instances.Length == 0)
+                    DecorCell cell = kv.Value;
+                    if (cell == null || cell.Decor.Count == 0)
                     {
                         continue;
                     }
 
-                    int count = runtime.Instances.Length;
-                    for (int k = 0; k < count; k++)
+                    Vector3 centerRender = NodeRenderPosition(cell.CenterAstro);
+                    float cellDistance = Mathf.Max(
+                        0f, Vector3.Distance(playerRender, centerRender) - cell.BoundsRadius);
+                    if (cellDistance > collisionRange)
                     {
-                        GroundDecorInstance instance = runtime.Instances[k];
-                        // Sinking instances (the grass pool tail) do not take part in
-                        // collisions — they are no longer on the surface.
-                        if (instance.DeathTime > 0f)
+                        continue;
+                    }
+
+                    Matrix4x4 cellMatrix = DecorCellMatrix(cell);
+                    for (int i = 0; i < cell.Decor.Count; i++)
+                    {
+                        DecorLayerRuntime runtime = cell.Decor[i];
+                        GroundDecorLayer runtimeLayer = runtime.Profile;
+                        // A pool sinking under ground does not take part in collisions.
+                        if (runtimeLayer == null || !runtimeLayer.Collides || runtime.Retiring
+                            || runtime.Instances.Length == 0)
                         {
                             continue;
                         }
 
-                        Vector3 localPosition = new Vector3(instance.Position.x, instance.Position.y, instance.Position.z);
-                        if ((chunkMatrix.MultiplyPoint3x4(localPosition) - playerRender).sqrMagnitude
-                            > collisionRange * collisionRange)
+                        int count = runtime.Instances.Length;
+                        for (int k = 0; k < count; k++)
                         {
-                            continue;
-                        }
+                            GroundDecorInstance instance = runtime.Instances[k];
+                            // Sinking instances (the grass pool tail) do not take part in
+                            // collisions — they are no longer on the surface.
+                            if (instance.DeathTime > 0f)
+                            {
+                                continue;
+                            }
 
-                        Vector3 localNormal = new Vector3(instance.Normal.x, instance.Normal.y, instance.Normal.z);
-                        if (localNormal.sqrMagnitude < 1e-6f)
-                        {
-                            localNormal = Vector3.up;
-                        }
+                            Vector3 localPosition = new Vector3(instance.Position.x, instance.Position.y, instance.Position.z);
+                            if ((cellMatrix.MultiplyPoint3x4(localPosition) - playerRender).sqrMagnitude
+                                > collisionRange * collisionRange)
+                            {
+                                continue;
+                            }
 
-                        Vector3d relAstro = AstroFrame.ToAstro(localPosition);
-                        Vector3d bodyFixed = chunk.CenterAstro + relAstro;
-                        Vector3d inertial = currentBodyPosition + currentBodyOrientation.Rotate(bodyFixed);
-                        Vector3d upAstro = AstroFrame.ToAstro(localNormal).Normalized;
-                        Vector3d upInertial = currentBodyOrientation.Rotate(upAstro);
-                        GroundDecorCollisionRegistry.Add(
-                            inertial, upInertial, layer.CollisionRadiusMeters, layer.CollisionHeightMeters);
+                            Vector3 localNormal = new Vector3(instance.Normal.x, instance.Normal.y, instance.Normal.z);
+                            if (localNormal.sqrMagnitude < 1e-6f)
+                            {
+                                localNormal = Vector3.up;
+                            }
+
+                            Vector3d relAstro = AstroFrame.ToAstro(localPosition);
+                            Vector3d bodyFixed = cell.CenterAstro + relAstro;
+                            Vector3d inertial = currentBodyPosition + currentBodyOrientation.Rotate(bodyFixed);
+                            Vector3d upAstro = AstroFrame.ToAstro(localNormal).Normalized;
+                            Vector3d upInertial = currentBodyOrientation.Rotate(upAstro);
+                            GroundDecorCollisionRegistry.Add(
+                                inertial, upInertial, runtimeLayer.CollisionRadiusMeters, runtimeLayer.CollisionHeightMeters);
+                        }
                     }
                 }
             }
@@ -2934,124 +2850,65 @@ namespace Galilego.Universe
         /// flight. The set covers both queued and in-flight nodes: an id is removed only on
         /// finalization, so a separate “is it in flight” check would be the same search twice.
         /// </summary>
-        private void EnqueueChunkBuild(Node node)
+        private void BuildWantedNodes()
         {
-            long id = NodeId(node);
-            if (chunks.ContainsKey(id) || !queuedChunkIds.Add(id))
-            {
-                return;
-            }
+            wantedNodes.Clear();
+            wantedList.Clear();
 
-            chunkBuildQueue.Add(new ChunkQueueItem
+            for (int i = 0; i < desired.Count; i++)
             {
-                Node = node,
-                Id = id,
-                Priority = HasBuiltAncestor(node) ? 1f : 0f,
-                Distance = (float)ChunkDistanceFromCamera(node),
-                EnqueuedFrame = Time.frameCount
-            });
-        }
-
-        /// <summary>Whether at least one built parent exists. Without a parent the node
-        /// gapes as a hole in the terrain, and that is the only thing the player sees right
-        /// now.</summary>
-        private bool HasBuiltAncestor(Node node)
-        {
-            int face = node.Face;
-            int depth = node.Depth;
-            int ix = node.Ix;
-            int iy = node.Iy;
-            while (depth > 0)
-            {
-                depth--;
-                ix >>= 1;
-                iy >>= 1;
-                if (chunks.ContainsKey(NodeId(face, depth, ix, iy)))
+                Node leaf = desired[i];
+                for (int depth = leaf.Depth; depth >= 0; depth--)
                 {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        /// <summary>Distance to the CLOSEST point of the node — the same metric Traverse
-        /// uses to decide splitting. Mixing “to centre” and “to edge” is not allowed: then
-        /// a near large node would rank farther than a far small one and the queue order
-        /// would break.</summary>
-        private double ChunkDistanceFromCamera(Node node)
-        {
-            Vector3d dir = CubeSphere.NodeCenterDirection(node.Face, node.Depth, node.Ix, node.Iy);
-            double nodeSize = body.Radius * 1.5707963267948966d / (1 << node.Depth);
-            Vector3 worldCenter = NodeRenderPosition(dir * body.Radius);
-            float distance = Vector3.Distance(lastCameraPosition, worldCenter);
-            return System.Math.Max(0d, distance - (nodeSize * 0.70710678d));
-        }
-
-        /// <summary>
-        /// Queues prefetch nodes. Priority is WORSE than the leaf and worse than the hole:
-        /// prefetch is an optimization for the future, not what is visible now.
-        ///
-        /// Their ids go into prefetchKeep, not keep: keep defines VISIBILITY, so
-        /// prefetch nodes must not become visible. Nor can they be unloaded while
-        /// queued — otherwise they are recycled and rebuilt in a loop.
-        ///
-        /// Back-of-camera culling (FOV+30° cone) applies ONLY here. A node must not enter
-        /// desired under any condition: an off-screen node still draws if it is in keep.
-        /// </summary>
-        private void EnqueuePrefetchChunks(Vector3 cameraPosition)
-        {
-            prefetchKeep.Clear();
-            if (!PrefetchEnabled || prefetchDesired.Count == 0)
-            {
-                SurfacePerf.PrefetchQueued = 0;
-                return;
-            }
-
-            Vector3 forward = cameraPosition - bodyRenderPosition;
-            float backConeCos = BuildBackConeCos();
-
-            int queued = 0;
-            for (int i = 0; i < prefetchDesired.Count; i++)
-            {
-                Node node = prefetchDesired[i];
-                long id = NodeId(node);
-                if (chunks.ContainsKey(id))
-                {
-                    continue;
-                }
-
-                prefetchKeep.Add(id);
-                if (queued >= MaxPrefetchQueued)
-                {
-                    continue;
-                }
-
-                if (backConeCos > -1f)
-                {
-                    Vector3d dir = CubeSphere.NodeCenterDirection(node.Face, node.Depth, node.Ix, node.Iy);
-                    Vector3 toNode = NodeRenderPosition(dir * body.Radius) - cameraPosition;
-                    if (toNode.sqrMagnitude > 1e-6f && forward.sqrMagnitude > 1e-6f
-                        && Vector3.Dot(toNode.normalized, forward.normalized) < backConeCos)
+                    int shift = leaf.Depth - depth;
+                    var ancestor = new Node
                     {
-                        // Back cone: the camera will not look there within the lead time,
-                        // nothing to build.
-                        continue;
+                        Face = leaf.Face,
+                        Depth = depth,
+                        Ix = leaf.Ix >> shift,
+                        Iy = leaf.Iy >> shift
+                    };
+                    long id = NodeId(ancestor);
+                    if (!wantedNodes.ContainsKey(id))
+                    {
+                        wantedNodes.Add(id, ancestor);
+                        wantedList.Add(ancestor);
                     }
                 }
-
-                EnqueuePrefetchChunk(node);
-                queued++;
             }
 
-            SurfacePerf.PrefetchQueued = queued;
-            SurfacePerf.PrefetchNodes = prefetchDesired.Count;
+            foreach (long splitId in splitNext)
+            {
+                Node parent = DecodeNodeId(splitId);
+                if (parent.Depth >= EffectiveMaxDepth)
+                {
+                    continue;
+                }
+
+                int cx = parent.Ix * 2;
+                int cy = parent.Iy * 2;
+                for (int dy = 0; dy <= 1; dy++)
+                {
+                    for (int dx = 0; dx <= 1; dx++)
+                    {
+                        var child = new Node
+                        {
+                            Face = parent.Face,
+                            Depth = parent.Depth + 1,
+                            Ix = cx + dx,
+                            Iy = cy + dy
+                        };
+                        long id = NodeId(child);
+                        if (!wantedNodes.ContainsKey(id))
+                        {
+                            wantedNodes.Add(id, child);
+                            wantedList.Add(child);
+                        }
+                    }
+                }
+            }
         }
 
-        /// <summary>Cosine of the “no building behind the back” angle. The camera FOV is
-        /// vertical while the cone is 3D, so half the diagonal is used:
-        /// tan(diag/2) = tan(v/2)·sqrt(1 + (h/v)²), plus a 30° margin. No camera — no cull
-        /// (cosine -1 = “never”).</summary>
         private float BuildBackConeCos()
         {
             Camera cam = Camera.main;
@@ -3067,24 +2924,208 @@ namespace Galilego.Universe
             return Mathf.Cos(Mathf.Clamp(halfDiag, 0f, 3.14159f));
         }
 
-        private void EnqueuePrefetchChunk(Node node)
+        private void BuildChunkQueue(Vector3 cameraPosition)
         {
-            long id = NodeId(node);
-            if (chunks.ContainsKey(id) || !queuedChunkIds.Add(id))
+            chunkBuildQueue.Clear();
+            int missingVisible = 0;
+            for (int i = 0; i < wantedList.Count; i++)
             {
-                return;
+                Node node = wantedList[i];
+                long id = NodeId(node);
+                if (chunks.ContainsKey(id))
+                {
+                    continue;
+                }
+
+                missingVisible++;
+                chunkBuildQueue.Add(new ChunkQueueItem
+                {
+                    Node = node,
+                    Id = id,
+                    Priority = node.Depth,
+                    Distance = (float)ChunkDistanceFromCamera(node)
+                });
             }
 
-            chunkBuildQueue.Add(new ChunkQueueItem
+            SurfacePerf.ChunksEnqueued = missingVisible;
+            prefetchQueuedIds.Clear();
+            int prefetchAdded = 0;
+            if (PrefetchEnabled && predictedLeadMeters > 0f && prefetchDesired.Count > 0)
             {
-                Node = node,
-                Id = id,
-                // 2 — worse than a leaf (1) and worse than a hole (0).
-                Priority = 2f,
-                Distance = (float)ChunkDistanceFromCamera(node),
-                EnqueuedFrame = Time.frameCount
-            });
+                Vector3 forward = cameraPosition - bodyRenderPosition;
+                float backConeCos = BuildBackConeCos();
+                for (int i = 0; i < prefetchDesired.Count && prefetchAdded < MaxPrefetchQueued; i++)
+                {
+                    Node leaf = prefetchDesired[i];
+                    for (int depth = 0; depth <= leaf.Depth && prefetchAdded < MaxPrefetchQueued; depth++)
+                    {
+                        int shift = leaf.Depth - depth;
+                        var node = new Node
+                        {
+                            Face = leaf.Face,
+                            Depth = depth,
+                            Ix = leaf.Ix >> shift,
+                            Iy = leaf.Iy >> shift
+                        };
+                        long id = NodeId(node);
+                        if (wantedNodes.ContainsKey(id) || !prefetchQueuedIds.Add(id))
+                        {
+                            continue;
+                        }
+
+                        if (chunks.ContainsKey(id))
+                        {
+                            continue;
+                        }
+
+                        if (backConeCos > -1f)
+                        {
+                            Vector3d dir = CubeSphere.NodeCenterDirection(node.Face, node.Depth, node.Ix, node.Iy);
+                            Vector3 toNode = NodeRenderPosition(dir * body.Radius) - cameraPosition;
+                            if (toNode.sqrMagnitude > 1e-6f && forward.sqrMagnitude > 1e-6f
+                                && Vector3.Dot(toNode.normalized, forward.normalized) < backConeCos)
+                            {
+                                continue;
+                            }
+                        }
+
+                        chunkBuildQueue.Add(new ChunkQueueItem
+                        {
+                            Node = node,
+                            Id = id,
+                            Priority = PrefetchPriorityBase + node.Depth,
+                            Distance = (float)ChunkDistanceFromCamera(node)
+                        });
+                        prefetchAdded++;
+                    }
+                }
+            }
+
+            SurfacePerf.PrefetchNodes = prefetchDesired.Count;
+            SurfacePerf.PrefetchQueued = prefetchAdded;
+            SurfacePerf.QueuedBuilds = chunkBuildQueue.Count;
         }
+
+        private static Node DecodeNodeId(long id)
+        {
+            return new Node
+            {
+                Face = (int)(id & 7L),
+                Depth = (int)((id >> 3) & 31L),
+                Ix = (int)((id >> 8) & 0xFFFFFL),
+                Iy = (int)((id >> 28) & 0xFFFFFL)
+            };
+        }
+
+        private bool FindCoverForLeaf(Node leaf, out int coverDepth, out long coverId)
+        {
+            coverDepth = -1;
+            coverId = 0;
+            int face = leaf.Face;
+            int leafDepth = leaf.Depth;
+            for (int depth = 0; depth <= leafDepth; depth++)
+            {
+                int shift = leafDepth - depth;
+                int ix = leaf.Ix >> shift;
+                int iy = leaf.Iy >> shift;
+                long id = NodeId(face, depth, ix, iy);
+                if (!chunks.ContainsKey(id))
+                {
+                    break;
+                }
+
+                coverDepth = depth;
+                coverId = id;
+                if (depth < leafDepth && !HasAllBuiltChildren(face, depth, ix, iy))
+                {
+                    break;
+                }
+            }
+
+            return coverDepth >= 0;
+        }
+
+        private void ApplyChunkVisibility()
+        {
+            visibleIds.Clear();
+            int covered = 0;
+            int nearCovered = 0;
+            int nearTotal = 0;
+            int exactBuilt = 0;
+            int nearDepthFrom = Mathf.Max(0, MaxDepth - CoverageNearBandLevels);
+            for (int i = 0; i < desired.Count; i++)
+            {
+                Node leaf = desired[i];
+                bool hasCover = FindCoverForLeaf(leaf, out int coverDepth, out long coverId);
+                bool ok = false;
+                if (hasCover)
+                {
+                    visibleIds.Add(coverId);
+                    int diff = leaf.Depth - coverDepth;
+                    if (diff <= 0)
+                    {
+                        exactBuilt++;
+                    }
+
+                    ok = diff <= MaxCoverageCoarsenLevels;
+                    if (ok)
+                    {
+                        covered++;
+                    }
+                }
+
+                if (leaf.Depth >= nearDepthFrom)
+                {
+                    nearTotal++;
+                    if (ok)
+                    {
+                        nearCovered++;
+                    }
+                }
+            }
+
+            ViewCoverage = desired.Count == 0 ? 1f : (float)covered / desired.Count;
+            if (nearTotal > 0)
+            {
+                ViewCoverage = Mathf.Min(ViewCoverage, (float)nearCovered / nearTotal);
+            }
+
+            viewBuiltShare = desired.Count == 0 ? 1f : (float)exactBuilt / desired.Count;
+
+            int visibleCount = 0;
+            int terrainTris = 0;
+            foreach (KeyValuePair<long, Chunk> kv in chunks)
+            {
+                bool visible = visibleIds.Contains(kv.Key);
+                if (visible != kv.Value.Visible)
+                {
+                    SetChunkVisible(kv.Value, visible);
+                }
+
+                if (visible)
+                {
+                    visibleCount++;
+                    terrainTris += ChunkTriangleCount(kv.Value.Depth);
+                }
+            }
+
+            SurfacePerf.VisibleChunks = visibleCount;
+            SurfacePerf.TerrainTriangles = terrainTris;
+        }
+
+        /// <summary>Distance to the CLOSEST point of the node — the same metric Traverse
+        /// uses to decide splitting. Mixing “to centre” and “to edge” is not allowed: then
+        /// a near large node would rank farther than a far small one and the queue order
+        /// would break.</summary>
+        private double ChunkDistanceFromCamera(Node node)
+        {
+            Vector3d dir = CubeSphere.NodeCenterDirection(node.Face, node.Depth, node.Ix, node.Iy);
+            double nodeSize = body.Radius * 1.5707963267948966d / (1 << node.Depth);
+            Vector3 worldCenter = NodeRenderPosition(dir * body.Radius);
+            float distance = Vector3.Distance(lastCameraPosition, worldCenter);
+            return System.Math.Max(0d, distance - (nodeSize * 0.70710678d));
+        }
+
 
         /// <summary>
         /// Build scheduler.
@@ -3122,26 +3163,7 @@ namespace Galilego.Universe
                 finalizeBudgetMs = Mathf.Max(finalizeBudgetMs, CatchUpBudgetMs);
             }
 
-            // Stale entry filtering. A node that entered desired a couple of frames ago and
-            // has since moved behind the camera is pointless to build: by the time its turn
-            // comes it will be off-screen anyway. The threshold is a few frames rather than
-            // zero: a node is still needed while it flickers in desired across frames at an
-            // LOD boundary.
-            int staleBefore = Time.frameCount - MaxChunkQueueAgeFrames;
-            int dropped = 0;
-            for (int i = chunkBuildQueue.Count - 1; i >= 0; i--)
-            {
-                if (chunkBuildQueue[i].EnqueuedFrame >= staleBefore)
-                {
-                    continue;
-                }
-
-                queuedChunkIds.Remove(chunkBuildQueue[i].Id);
-                chunkBuildQueue.RemoveAt(i);
-                dropped++;
-            }
-
-            SurfacePerf.QueueDropped = dropped;
+            SurfacePerf.QueueDropped = 0;
 
             for (int i = chunkBuildsInFlight.Count - 1; i >= 0; i--)
             {
@@ -3195,6 +3217,11 @@ namespace Galilego.Universe
             while (chunkBuildsInFlight.Count < MaxChunkJobsInFlight
                 && TryDequeueBest(out ChunkQueueItem item))
             {
+                if (chunks.ContainsKey(item.Id) || !queuedChunkIds.Add(item.Id))
+                {
+                    continue;
+                }
+
                 ScheduleChunkBuild(item);
             }
 
@@ -3403,12 +3430,10 @@ namespace Galilego.Universe
                 BuildAsyncWaterMesh(chunk, request);
             }
 
-            // The chunk is intact — register and show it.
+            // The chunk is intact — register it. Visibility is decided by the cover pass
+            // (a parent stays the cover until all four children exist), so Finalize must not
+            // show the node on its own.
             chunks[id] = chunk;
-            if (!chunk.Visible)
-            {
-                SetChunkVisible(chunk, true);
-            }
 
             SurfacePerf.ChunksFinalized++;
         }
@@ -3850,9 +3875,12 @@ namespace Galilego.Universe
                 BuildWaterMesh(chunk, waterVerts, waterNormals, waterExtra, n, triangles, skirtDepth * WaterSkirtFactor, centerUnity);
             }
 
-            chunk.Visible = true;
-            chunk.Renderer.enabled = true;
-            visibleChunks.Add(chunk);
+            chunk.Visible = false;
+            if (chunk.Renderer != null)
+            {
+                chunk.Renderer.enabled = false;
+            }
+
             chunks[id] = chunk;
         }
 
@@ -4337,9 +4365,451 @@ namespace Galilego.Universe
         /// a few frames. Returns false if a build is already running or the
         /// concurrent-build limit is exhausted.
         /// </summary>
-        private bool TryQueueDecorBuild(Chunk chunk, int layerIndex, Vector3 cameraPosition, bool nearPlayer)
+        // ===== Fixed decor cells (independent of terrain LOD) =====
+
+        private void EnsureDecorCellTables()
         {
+            int count = decorProfile != null && decorProfile.Layers != null ? decorProfile.Layers.Count : 0;
+            while (decorCellsByLayer.Count < count)
+            {
+                decorCellsByLayer.Add(new Dictionary<long, DecorCell>());
+            }
+
+            while (decorCellsByLayer.Count > count)
+            {
+                decorCellsByLayer.RemoveAt(decorCellsByLayer.Count - 1);
+            }
+
+            if (decorLayerCellDepth.Length != count)
+            {
+                decorLayerCellDepth = new int[count];
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                decorLayerCellDepth[i] = ComputeDecorCellDepth(
+                    decorProfile != null && decorProfile.Layers != null ? decorProfile.Layers[i] : null);
+            }
+        }
+
+        private int ComputeDecorCellDepth(GroundDecorLayer layer)
+        {
+            if (layer == null || body == null || !(body.Radius > 0d))
+            {
+                return Mathf.Max(0, MaxDepth);
+            }
+
+            double faceArc = body.Radius * 1.5707963267948966d;
+            double target;
+            if (layer.PerInstanceDensity)
+            {
+                // Grass is rebuilt around the camera as a density cloud; a cell roughly the
+                // old near-leaf size keeps the per-rebuild candidate count manageable.
+                target = System.Math.Max(128d, System.Math.Min(1024d, layer.MaxDistanceMeters * 2d));
+            }
+            else if (layer.MaxDistanceMeters >= 2000f)
+            {
+                // Forest-scale layers: about six cells across the radius (128 cells on
+                // Terra's 11.2 km tree range, close to the old pool count without any LOD
+                // churn).
+                target = System.Math.Max(256d, layer.MaxDistanceMeters / 6d);
+            }
+            else
+            {
+                target = System.Math.Max(128d, System.Math.Min(512d, layer.MaxDistanceMeters * 0.5d));
+            }
+
+            double ratio = faceArc / target;
+            int depth = ratio > 1d ? (int)System.Math.Round(System.Math.Log(ratio, 2d)) : 0;
+            return Mathf.Clamp(depth, 1, 18);
+        }
+
+        private void ClearDecorCellsOnly()
+        {
+            CancelAllDecorBuilds();
+            for (int l = 0; l < decorCellsByLayer.Count; l++)
+            {
+                Dictionary<long, DecorCell> dict = decorCellsByLayer[l];
+                foreach (KeyValuePair<long, DecorCell> kv in dict)
+                {
+                    DecorCell cell = kv.Value;
+                    cell.Removed = true;
+                    for (int i = 0; i < cell.Decor.Count; i++)
+                    {
+                        DisposeDecorLayerRuntime(cell.Decor[i]);
+                    }
+
+                    cell.Decor.Clear();
+                    cell.DecorBuiltMask = 0;
+                }
+
+                dict.Clear();
+            }
+
+            decorCellsScratch.Clear();
+            decorScanBlockedUntil = 0f;
+        }
+
+        private void ResetDecorTables()
+        {
+            ClearDecorCellsOnly();
+            EnsureDecorCellTables();
+        }
+
+        private DecorCell GetOrCreateDecorCell(int layerIndex, Node node)
+        {
+            if (layerIndex < 0 || layerIndex >= decorCellsByLayer.Count)
+            {
+                return null;
+            }
+
+            Dictionary<long, DecorCell> dict = decorCellsByLayer[layerIndex];
+            long id = NodeId(node);
+            if (dict.TryGetValue(id, out DecorCell existing))
+            {
+                return existing;
+            }
+
+            Vector3d dir = CubeSphere.NodeCenterDirection(node.Face, node.Depth, node.Ix, node.Iy);
+            double sizeUv = 1d / (1 << node.Depth);
+            double halfDiag = body.Radius * 1.5707963267948966d * sizeUv * 0.70710678d;
+            var cell = new DecorCell
+            {
+                Node = node,
+                LayerIndex = layerIndex,
+                Id = id,
+                CenterAstro = dir * body.Radius,
+                BoundsRadius = (float)halfDiag
+            };
+            dict[id] = cell;
+            return cell;
+        }
+
+        private void RemoveDecorCell(DecorCell cell)
+        {
+            if (cell == null)
+            {
+                return;
+            }
+
+            cell.Removed = true;
+            if (cell.LayerIndex >= 0 && cell.LayerIndex < decorCellsByLayer.Count)
+            {
+                decorCellsByLayer[cell.LayerIndex].Remove(cell.Id);
+            }
+        }
+
+        private Matrix4x4 DecorCellMatrix(DecorCell cell)
+        {
+            return Matrix4x4.TRS(NodeRenderPosition(cell.CenterAstro), currentBodyRotation, Vector3.one);
+        }
+
+        private static float SphereDecorTangentialDistance(
+            Vector3 centerRender, float boundsRadius, Vector3 cameraPosition, Vector3 cameraUp)
+        {
+            Vector3 toChunk = centerRender - cameraPosition;
+            Vector3 tangential = toChunk - (Vector3.Dot(toChunk, cameraUp) * cameraUp);
+            return Mathf.Max(0f, tangential.magnitude - boundsRadius);
+        }
+
+        private float SphereDecorDistance3D(
+            Vector3 centerRender, float boundsRadius, Vector3 cameraPosition, Vector3 cameraUp)
+        {
+            float tangential = SphereDecorTangentialDistance(centerRender, boundsRadius, cameraPosition, cameraUp);
+            float height = decorAltitude;
+            return Mathf.Sqrt((tangential * tangential) + (height * height));
+        }
+
+        private float DecorCellDistance3D(DecorCell cell, Vector3 cameraPosition, Vector3 cameraUp)
+        {
+            return SphereDecorDistance3D(
+                NodeRenderPosition(cell.CenterAstro), cell.BoundsRadius, cameraPosition, cameraUp);
+        }
+
+        private static Bounds DecorLocalBoundsWorld(Matrix4x4 matrix, Vector3 localCenter, Vector3 localExtents)
+        {
+            Vector3 ax = matrix.MultiplyVector(new Vector3(localExtents.x, 0f, 0f));
+            Vector3 ay = matrix.MultiplyVector(new Vector3(0f, localExtents.y, 0f));
+            Vector3 az = matrix.MultiplyVector(new Vector3(0f, 0f, localExtents.z));
+            Vector3 worldExtents = new Vector3(
+                Mathf.Abs(ax.x) + Mathf.Abs(ay.x) + Mathf.Abs(az.x),
+                Mathf.Abs(ax.y) + Mathf.Abs(ay.y) + Mathf.Abs(az.y),
+                Mathf.Abs(ax.z) + Mathf.Abs(ay.z) + Mathf.Abs(az.z));
+            Vector3 center = matrix.MultiplyPoint3x4(localCenter);
+            return new Bounds(center, worldExtents * 2f);
+        }
+
+        private static void ComputeRuntimeLocalBounds(
+            DecorLayerRuntime runtime, GroundDecorLayer layer, NativeArray<GroundDecorInstance> instances, int count)
+        {
+            float meshReach = 8f;
+            if (layer != null)
+            {
+                meshReach = Mathf.Max(meshReach, (float)(System.Math.Max(1d, layer.MaxScale) * 30d));
+            }
+
+            if (!instances.IsCreated || count <= 0)
+            {
+                runtime.LocalBoundsCenter = Vector3.zero;
+                runtime.LocalBoundsExtents = Vector3.one * meshReach;
+                return;
+            }
+
+            Vector3 min = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+            Vector3 max = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 p = new Vector3(
+                    instances[i].Position.x, instances[i].Position.y, instances[i].Position.z);
+                if (p.x < min.x) min.x = p.x;
+                if (p.y < min.y) min.y = p.y;
+                if (p.z < min.z) min.z = p.z;
+                if (p.x > max.x) max.x = p.x;
+                if (p.y > max.y) max.y = p.y;
+                if (p.z > max.z) max.z = p.z;
+            }
+
+            // Sim axes: y is up on the surface radial-ish, x/z tangent, but the body is
+            // round: expand all axes by the same conservative mesh reach.
+            Vector3 center = (min + max) * 0.5f;
+            Vector3 extents = ((max - min) * 0.5f) + (Vector3.one * (meshReach + 4f));
+            runtime.LocalBoundsCenter = center;
+            runtime.LocalBoundsExtents = extents;
+        }
+
+        private void CollectDecorCellsNearRecursive(
+            int layerIndex, int face, int depth, int ix, int iy, int targetDepth,
+            Vector3 cameraPosition, Vector3 camUpBody, Vector3 cameraUp, float limit, List<DecorCell> results)
+        {
+            Vector3d dir = CubeSphere.NodeCenterDirection(face, depth, ix, iy);
+            double nodeArc = body.Radius * 1.5707963267948966d / (1 << depth);
+            double halfDiag = nodeArc * 0.70710678d;
+
+            // Conservative prune: angular surface distance to the nearest point of the cap
+            // (arc lower bound of the true chord; never prunes more than the exact test).
+            double dot = (dir.X * camUpBody.x) + (dir.Y * camUpBody.y) + (dir.Z * camUpBody.z);
+            double angle = System.Math.Acos(System.Math.Max(-1d, System.Math.Min(1d, dot)));
+            double minTang = System.Math.Max(0d, (angle * body.Radius) - halfDiag);
+            double alt = decorAltitude;
+            if (System.Math.Sqrt((minTang * minTang) + (alt * alt)) > limit)
+            {
+                return;
+            }
+
+            if (depth < targetDepth)
+            {
+                int cx = ix * 2;
+                int cy = iy * 2;
+                CollectDecorCellsNearRecursive(layerIndex, face, depth + 1, cx, cy, targetDepth,
+                    cameraPosition, camUpBody, cameraUp, limit, results);
+                CollectDecorCellsNearRecursive(layerIndex, face, depth + 1, cx + 1, cy, targetDepth,
+                    cameraPosition, camUpBody, cameraUp, limit, results);
+                CollectDecorCellsNearRecursive(layerIndex, face, depth + 1, cx, cy + 1, targetDepth,
+                    cameraPosition, camUpBody, cameraUp, limit, results);
+                CollectDecorCellsNearRecursive(layerIndex, face, depth + 1, cx + 1, cy + 1, targetDepth,
+                    cameraPosition, camUpBody, cameraUp, limit, results);
+                return;
+            }
+
+            Vector3 centerRender = NodeRenderPosition(
+                new Vector3d(dir.X, dir.Y, dir.Z) * body.Radius);
+            if (SphereDecorDistance3D(centerRender, (float)halfDiag, cameraPosition, cameraUp) > limit)
+            {
+                return;
+            }
+
+            var node = new Node { Face = face, Depth = depth, Ix = ix, Iy = iy };
+            DecorCell cell = GetOrCreateDecorCell(layerIndex, node);
+            if (cell != null)
+            {
+                results.Add(cell);
+            }
+        }
+
+        private void CollectDecorCellsNear(
+            int layerIndex, Vector3 cameraPosition, Vector3 cameraUp, float limit, List<DecorCell> results)
+        {
+            results.Clear();
             if (decorProfile == null || decorProfile.Layers == null
+                || layerIndex < 0 || layerIndex >= decorLayerCellDepth.Length
+                || decorProfile.Layers[layerIndex] == null)
+            {
+                return;
+            }
+
+            int targetDepth = decorLayerCellDepth[layerIndex];
+            // CubeSphere directions live in the body-fixed ASTRO frame (Z-up); cameraUp is
+            // in the render/sim frame (Y-up). Rotate into body-fixed sim axes, then apply
+            // the sim→astro axis bridge (x, -z, y) before taking dot products with dir.
+            Vector3 camUpBodySim = Quaternion.Inverse(currentBodyRotation) * cameraUp;
+            Vector3 camUpBody = new Vector3(camUpBodySim.x, -camUpBodySim.z, camUpBodySim.y);
+            for (int face = 0; face < CubeSphere.FaceCount; face++)
+            {
+                CollectDecorCellsNearRecursive(layerIndex, face, 0, 0, 0, targetDepth,
+                    cameraPosition, camUpBody, cameraUp, limit, results);
+            }
+        }
+
+        private void InvalidateDecorForExclusions(
+            NativeArray<DecorExclusionData> oldZones, NativeArray<DecorExclusionData> newZones)
+        {
+            decorZoneChanges.Clear();
+            int oldCount = oldZones.IsCreated ? oldZones.Length : 0;
+            int newCount = newZones.IsCreated ? newZones.Length : 0;
+            var matchedOld = new bool[oldCount];
+
+            for (int i = 0; i < newCount; i++)
+            {
+                DecorExclusionData z = newZones[i];
+                bool found = false;
+                for (int j = 0; j < oldCount; j++)
+                {
+                    if (matchedOld[j])
+                    {
+                        continue;
+                    }
+
+                    if (DecorExclusionTable.ZoneEquals(oldZones[j], z))
+                    {
+                        matchedOld[j] = true;
+                        found = true;
+                        break;
+                    }
+                }
+
+                if (!found)
+                {
+                    AddDecorZoneChange(z);
+                }
+            }
+
+            for (int j = 0; j < oldCount; j++)
+            {
+                if (!matchedOld[j])
+                {
+                    AddDecorZoneChange(oldZones[j]);
+                }
+            }
+
+            if (decorZoneChanges.Count == 0 || decorCellsByLayer.Count == 0)
+            {
+                return;
+            }
+
+            // Running sessions hold the old exclusion table snapshot; cancel them and let
+            // the next decor scan rebuild only cells that overlap a changed zone.
+            CancelAllDecorBuilds();
+            decorScanBlockedUntil = 0f;
+            for (int l = 0; l < decorCellsByLayer.Count; l++)
+            {
+                Dictionary<long, DecorCell> dict = decorCellsByLayer[l];
+                if (dict.Count == 0)
+                {
+                    continue;
+                }
+
+                decorCellsRemoveScratch.Clear();
+                foreach (KeyValuePair<long, DecorCell> kv in dict)
+                {
+                    DecorCell cell = kv.Value;
+                    Vector3d c = cell.CenterAstro;
+                    double len = System.Math.Sqrt((c.X * c.X) + (c.Y * c.Y) + (c.Z * c.Z));
+                    if (!(len > 1e-6d))
+                    {
+                        continue;
+                    }
+
+                    double dx = c.X / len;
+                    double dy = c.Y / len;
+                    double dz = c.Z / len;
+                    double cellAngle = cell.BoundsRadius / body.Radius;
+                    bool touched = false;
+                    for (int z = 0; z < decorZoneChanges.Count; z++)
+                    {
+                        DecorZoneChange change = decorZoneChanges[z];
+                        double dot = (dx * change.Center.x) + (dy * change.Center.y) + (dz * change.Center.z);
+                        double cos = System.Math.Cos(System.Math.Min(System.Math.PI, change.Radius + cellAngle));
+                        if (dot >= cos)
+                        {
+                            touched = true;
+                            break;
+                        }
+                    }
+
+                    if (!touched)
+                    {
+                        continue;
+                    }
+
+                    for (int i = cell.Decor.Count - 1; i >= 0; i--)
+                    {
+                        DecorLayerRuntime runtime = cell.Decor[i];
+                        if (runtime != null && runtime.Profile != null && runtime.Profile.PerInstanceDensity)
+                        {
+                            DisposeDecorLayerRuntime(runtime);
+                            cell.Decor.RemoveAt(i);
+                        }
+                        else if (runtime != null)
+                        {
+                            RetireDecorLayerRuntime(runtime);
+                        }
+                    }
+
+                    cell.DecorBuiltMask = 0;
+                    cell.Trimmed = false;
+                }
+            }
+        }
+
+        private void AddDecorZoneChange(DecorExclusionData zone)
+        {
+            double hx = System.Math.Max(System.Math.Abs(zone.HalfX), System.Math.Abs(zone.SoftHalfX));
+            double hz = System.Math.Max(System.Math.Abs(zone.HalfZ), System.Math.Abs(zone.SoftHalfZ));
+            double radius = System.Math.Sqrt((hx * hx) + (hz * hz)) + (4d / System.Math.Max(1d, body.Radius));
+            decorZoneChanges.Add(new DecorZoneChange
+            {
+                Center = new double3(zone.Center.x, zone.Center.y, zone.Center.z),
+                Radius = radius
+            });
+        }
+
+        private void ClearGrassRuntimes()
+        {
+            if (decorProfile == null || decorProfile.Layers == null)
+            {
+                return;
+            }
+
+            for (int l = 0; l < decorCellsByLayer.Count; l++)
+            {
+                Dictionary<long, DecorCell> dict = decorCellsByLayer[l];
+                if (dict.Count == 0)
+                {
+                    continue;
+                }
+
+                foreach (KeyValuePair<long, DecorCell> kv in dict)
+                {
+                    DecorCell cell = kv.Value;
+                    for (int i = cell.Decor.Count - 1; i >= 0; i--)
+                    {
+                        DecorLayerRuntime runtime = cell.Decor[i];
+                        if (runtime != null && runtime.Profile != null && runtime.Profile.PerInstanceDensity)
+                        {
+                            cell.DecorBuiltMask &= ~(1 << runtime.LayerIndex);
+                            DisposeDecorLayerRuntime(runtime);
+                            cell.Decor.RemoveAt(i);
+                        }
+                    }
+                }
+            }
+
+            decorScanBlockedUntil = 0f;
+        }
+
+        private bool TryQueueDecorBuild(DecorCell cell, int layerIndex, Vector3 cameraPosition, bool nearPlayer)
+        {
+            if (cell == null || decorProfile == null || decorProfile.Layers == null
                 || layerIndex < 0 || layerIndex >= decorProfile.Layers.Count)
             {
                 return false;
@@ -4376,92 +4846,55 @@ namespace Galilego.Universe
                 }
             }
 
-            long chunkId = NodeId(chunk.Node);
-            if (HasDecorBuildSession(chunkId, layerIndex))
+            long cellId = cell.Id;
+            if (HasDecorBuildSession(cellId, layerIndex))
             {
                 return false;
             }
 
             DecorLayerRuntime previous = null;
-            for (int i = 0; i < chunk.Decor.Count; i++)
+            for (int i = 0; i < cell.Decor.Count; i++)
             {
                 // A pool that is sinking underground is not the "previous" one — it must not
                 // be carried into a new build (otherwise a copy of the pool grows underground).
-                if (chunk.Decor[i].LayerIndex == layerIndex && !chunk.Decor[i].Retiring)
+                if (cell.Decor[i].LayerIndex == layerIndex && !cell.Decor[i].Retiring)
                 {
-                    previous = chunk.Decor[i];
+                    previous = cell.Decor[i];
                     break;
                 }
             }
 
-            // Snapshot of the chunk's RENDER mesh: decor bases are seated on it, not on
-            // the analytic height — at coarse LOD (vertex step ~7 m) the mesh differs
-            // by tens of centimetres, so grass would hang and sink relative to the
-            // visible ground. For grass (Burst path) — a native copy without managed allocation.
-            // The mesh grid row MUST match what the chunk was actually built with:
-            // BuildChunk uses ResolutionForDepth(node.Depth), not TileResolution;
-            // MeshSurfacePoint indexes assume that exact resolution.
-            int coreN = ResolutionForDepth(chunk.Node.Depth) + 1;
-            NativeArray<Vector3> meshVerticesNative = default;
-            Vector3[] meshVertices = null;
-            if (layer.PerInstanceDensity)
-            {
-                int vertexCount = chunk.Mesh.vertexCount;
-                if (vertexCount > 0)
-                {
-                    meshVerticesNative = DecorArrayPool.Rent<Vector3>(vertexCount);
-                    meshVerticesNative.CopyFrom(chunk.Mesh.vertices);
-                }
-            }
-            else
-            {
-                meshVertices = chunk.Mesh.vertices;
-            }
-
-            double sizeUv = 1d / (1 << chunk.Node.Depth);
-            double u0 = chunk.Node.Ix * sizeUv;
-            double v0 = chunk.Node.Iy * sizeUv;
-            double stepUv = sizeUv / (coreN - 1);
+            Node node = cell.Node;
+            double sizeUv = 1d / (1 << node.Depth);
+            double u0 = node.Ix * sizeUv;
+            double v0 = node.Iy * sizeUv;
+            double stepUv = sizeUv / 64d;
 
             // Cell metric on the cube-sphere: cell area ∝ (1+a²+b²)^(-3/2),
-            // where a,b are the chunk centre coordinates in [-1,1] on the face.
+            // where a,b are the cell centre coordinates in [-1,1] on the face.
             // Candidate density per m² is inverse to that area, so cells_axis is kept
             // proportional to the linear size = DecorMetricNorm·R·sizeUv·f.
             // 1.0 = "pure metres" (actual step = SpacingMeters).
             double ca = ((u0 + (sizeUv * 0.5d)) * 2d) - 1d;
             double cb = ((v0 + (sizeUv * 0.5d)) * 2d) - 1d;
-            double chunkArc = body.Radius * sizeUv * 2d * DecorMetricNorm
+            double cellArc = body.Radius * sizeUv * 2d * DecorMetricNorm
                 / System.Math.Pow(1d + (ca * ca) + (cb * cb), 0.75d);
 
             double spacing = System.Math.Max(0.25d, layer.SpacingMeters);
-            int cells = (int)System.Math.Ceiling(chunkArc / spacing);
+            int cells = (int)System.Math.Ceiling(cellArc / spacing);
             cells = System.Math.Max(1, System.Math.Min(System.Math.Max(1, layer.MaxCellsPerAxis), cells));
             int count = cells * cells;
-
-            if (layer.PerInstanceDensity)
-            {
-                // Coarse LODs (huge patches) cannot represent grass: their grid is too
-                // coarse, and "distance 0" kept them in the queue forever and starved
-                // builds near the player. Mark them as done.
-                double maxArc = spacing * layer.MaxCellsPerAxis * 8d;
-                if (maxArc > 0d && chunkArc > maxArc)
-                {
-                    chunk.DecorBuiltMask |= 1 << layerIndex;
-                    return false;
-                }
-
-            }
 
             double windAzimuthRad = 0d;
             if (layer.WindZoneFrequency > 0d)
             {
-                double3 chunkDir = math.normalize(new double3(
-                    chunk.CenterAstro.X, chunk.CenterAstro.Y, chunk.CenterAstro.Z));
+                double3 cellDir = math.normalize(new double3(
+                    cell.CenterAstro.X, cell.CenterAstro.Y, cell.CenterAstro.Z));
                 // One channel (not atan2 of two): the angle is a smooth field, without
                 // direction "swirl" at points where both channels are near zero.
                 windAzimuthRad = TerrainNoise.SampleDecorNoise(
                     noiseParams, layer.WindZoneSeedOffset, layer.WindZoneFrequency,
-                    layer.WindZoneOctaves, chunkDir) * System.Math.PI;
+                    layer.WindZoneOctaves, cellDir) * System.Math.PI;
             }
 
             Vector3 cameraUp = cameraPosition - bodyRenderPosition;
@@ -4475,18 +4908,17 @@ namespace Galilego.Universe
             }
 
             GroundDecorPlacementParams placement = GroundDecorPlacementParams.FromLayer(
-                layer, terrain, body.Radius, chunk.CenterAstro);
+                layer, terrain, body.Radius, cell.CenterAstro);
             placement.WindAzimuthRad = windAzimuthRad;
             placement.PerInstanceDensity = layer.PerInstanceDensity;
-            Vector3 cameraLocal = chunk.Go.transform.InverseTransformPoint(cameraPosition);
+            Matrix4x4 cellMatrix = DecorCellMatrix(cell);
+            Vector3 cameraLocal = cellMatrix.inverse.MultiplyPoint3x4(cameraPosition);
 
             // Cloud lead along the player's velocity RELATIVE TO THE SURFACE:
             // while running, the dense zone is prepared AHEAD and grass meets
             // the player instead of being chased by them. Planet spin is not
             // included here (standing still the player "does not move"), so the cloud
             // does not drift while standing.
-            // surfaceVelocityLocal is already in body-fixed axes matching the
-            // chunk's local axes, so removing the normal component is enough.
             Vector3 cloudLocal = cameraLocal;
             if (layer.PerInstanceDensity)
             {
@@ -4514,15 +4946,16 @@ namespace Galilego.Universe
             placement.CameraLocalY = cloudLocal.y;
             placement.CameraLocalZ = cloudLocal.z;
 
-            float chunkDistance = ChunkTangentialDistance(chunk, cameraPosition, cameraUp);
-            double cellArc = chunkArc / System.Math.Max(1, cells);
+            float cellDistance = SphereDecorTangentialDistance(
+                NodeRenderPosition(cell.CenterAstro), cell.BoundsRadius, cameraPosition, cameraUp);
+            double subCellArc = cellArc / System.Math.Max(1, cells);
             int subPerCell = 1;
-            if ((layer.PerInstanceDensity || chunkDistance <= layer.NearDistanceMeters + 20f)
-                && cellArc > spacing * 1.01d)
+            if ((layer.PerInstanceDensity || cellDistance <= layer.NearDistanceMeters + 20f)
+                && subCellArc > spacing * 1.01d)
             {
                 // The subtuft grid is exactly the layer step (gridN×gridN), not "as many
                 // as fit": otherwise gaps remained between subtufts.
-                int gridN = (int)System.Math.Ceiling(cellArc / spacing);
+                int gridN = (int)System.Math.Ceiling(subCellArc / spacing);
                 long wantedSubs = (long)gridN * gridN;
                 int maxSubs = System.Math.Max(1, layer.SubInstancesPerCell);
                 subPerCell = wantedSubs >= maxSubs
@@ -4532,24 +4965,22 @@ namespace Galilego.Universe
 
             var session = new DecorBuildSession
             {
-                ChunkId = chunkId,
-                Chunk = chunk,
+                CellId = cellId,
+                Cell = cell,
                 LayerIndex = layerIndex,
                 Layer = layer,
-                Node = chunk.Node,
+                Node = node,
                 CameraPosition = cameraPosition,
                 CameraLocal = cloudLocal,
                 BuildCameraLocal = cameraLocal,
                 NearPlayer = nearPlayer,
                 Previous = previous,
                 Placement = placement,
-                MeshVertices = meshVertices,
-                CoreN = coreN,
                 SizeUv = sizeUv,
                 U0 = u0,
                 V0 = v0,
                 StepUv = stepUv,
-                ChunkArc = chunkArc,
+                ChunkArc = cellArc,
                 Spacing = spacing,
                 Cells = cells,
                 Count = count,
@@ -4568,7 +4999,6 @@ namespace Galilego.Universe
                 LeanRandoms = DecorArrayPool.Rent<double>(count),
                 Accepted = DecorArrayPool.Rent<int>(count),
                 Instances = DecorArrayPool.Rent<GroundDecorInstance>(count),
-                MeshVerticesNative = meshVerticesNative,
                 SubsFor = layer.PerInstanceDensity
                     ? DecorArrayPool.Rent<int>(count)
                     : default,
@@ -4596,15 +5026,12 @@ namespace Galilego.Universe
                 && Time.realtimeSinceStartup >= decorProbeNext[layerIndex & 15])
             {
                 decorProbeNext[layerIndex & 15] = Time.realtimeSinceStartup + 0.5f;
-                double cx = chunk.CenterAstro.X, cy = chunk.CenterAstro.Y, cz = chunk.CenterAstro.Z;
+                double cx = cell.CenterAstro.X, cy = cell.CenterAstro.Y, cz = cell.CenterAstro.Z;
                 double lat = System.Math.Asin(cz / System.Math.Sqrt((cx * cx) + (cy * cy) + (cz * cz))) * 57.29578d;
                 double lon = System.Math.Atan2(cy, cx) * 57.29578d;
-                Vector3 bs = chunk.Mesh.bounds.size;
-                float real = Mathf.Max(bs.x, Mathf.Max(bs.y, bs.z));
-                Debug.Log($"[Probe] {layer.Name} lat={lat:F1} lon={lon:F1} f={chunk.Node.Face} d={chunk.Node.Depth} " +
-                          $"ix={chunk.Node.Ix} iy={chunk.Node.Iy} nomArc={chunkArc:F0} realSize={real:F0} " +
-                          $"want={(int)System.Math.Ceiling(chunkArc / spacing)} cells={cells}/{layer.MaxCellsPerAxis} " +
-                          $"sub={subPerCell}/{layer.SubInstancesPerCell} realSpacing={real / cells:F2}");
+                Debug.Log($"[Probe] {layer.Name} lat={lat:F1} lon={lon:F1} f={node.Face} d={node.Depth} " +
+                          $"ix={node.Ix} iy={node.Iy} nomArc={cellArc:F0} cells={cells}/{layer.MaxCellsPerAxis} " +
+                          $"sub={subPerCell}/{layer.SubInstancesPerCell}");
             }
 
             if (session.Selection.IsCreated)
@@ -4620,7 +5047,7 @@ namespace Galilego.Universe
             if (layer.PerInstanceDensity)
             {
                 session.QueueTimeSeconds = Time.realtimeSinceStartup;
-                session.QueueTangentialDistance = chunkDistance;
+                session.QueueTangentialDistance = cellDistance;
             }
 
             decorBuildSessions.Add(session);
@@ -4632,7 +5059,7 @@ namespace Galilego.Universe
             for (int i = 0; i < decorBuildSessions.Count; i++)
             {
                 DecorBuildSession session = decorBuildSessions[i];
-                if (session.ChunkId == chunkId && session.LayerIndex == layerIndex)
+                if (session.CellId == chunkId && session.LayerIndex == layerIndex)
                 {
                     return true;
                 }
@@ -4669,7 +5096,7 @@ namespace Galilego.Universe
                 for (int i = decorBuildSessions.Count - 1; i >= 0; i--)
                 {
                     DecorBuildSession session = decorBuildSessions[i];
-                    if (!SessionChunkAlive(session))
+                    if (!SessionCellAlive(session))
                     {
                         // Chunk evicted / LOD changed — cancel the build.
                         session.CancelRequested = true;
@@ -4697,7 +5124,7 @@ namespace Galilego.Universe
                     catch (System.Exception exception)
                     {
                         Debug.LogError("[PlanetSurfaceRenderer] СЃР±РѕСЂРєР° РґРµРєРѕСЂР° СѓРїР°Р»Р° (СЃР»РѕР№ "
-                            + session.LayerIndex + ", С‡Р°РЅРє " + session.ChunkId + "): " + exception);
+                            + session.LayerIndex + ", С‡Р°РЅРє " + session.CellId + "): " + exception);
                         try
                         {
                             DisposeDecorBuildSession(session);
@@ -4724,10 +5151,21 @@ namespace Galilego.Universe
             }
         }
 
-        private bool SessionChunkAlive(DecorBuildSession session)
+        private bool SessionCellAlive(DecorBuildSession session)
         {
-            return session.Chunk != null && session.Chunk.Go != null
-                && chunks.TryGetValue(session.ChunkId, out Chunk current) && current == session.Chunk;
+            DecorCell cell = session.Cell;
+            if (cell == null || cell.Removed || cell.Trimmed)
+            {
+                return false;
+            }
+
+            if (cell.LayerIndex < 0 || cell.LayerIndex >= decorCellsByLayer.Count)
+            {
+                return false;
+            }
+
+            return decorCellsByLayer[cell.LayerIndex].TryGetValue(cell.Id, out DecorCell current)
+                && current == cell;
         }
 
         /// <summary>Build cancellation: the job may still be running on workers —
@@ -4766,7 +5204,6 @@ namespace Galilego.Universe
             DisposeIfCreated(ref session.Accepted);
             DisposeIfCreated(ref session.Instances);
             DisposeIfCreated(ref session.Stored);
-            DisposeIfCreated(ref session.MeshVerticesNative);
             DisposeIfCreated(ref session.SubsFor);
             DisposeIfCreated(ref session.WriteCounts);
             DisposeIfCreated(ref session.Distances);
@@ -4951,7 +5388,7 @@ namespace Galilego.Universe
 
                     session.CandidateJob.Complete();
                     session.CandidateScheduled = false;
-                    if (session.Layer.PerInstanceDensity && session.MeshVerticesNative.IsCreated)
+                    if (session.Layer.PerInstanceDensity)
                     {
                         // Grass: weights/subtufts are computed by Burst, not the main thread.
                         ScheduleDecorWeightChain(session);
@@ -5011,10 +5448,10 @@ namespace Galilego.Universe
                     {
                         decorAllocLogTime = Time.realtimeSinceStartup + 1f;
                         Camera logCamera = Camera.main;
-                        Vector3 finalizeCameraLocal = logCamera != null && session.Chunk.Go != null
-                            ? session.Chunk.Go.transform.InverseTransformPoint(logCamera.transform.position)
+                        Vector3 finalizeCameraLocal = logCamera != null && session.Cell != null
+                            ? DecorCellMatrix(session.Cell).inverse.MultiplyPoint3x4(logCamera.transform.position)
                             : session.BuildCameraLocal;
-                        Debug.Log("[DecorAlloc] С‚СЂР°РІР° chunk=" + session.ChunkId
+                        Debug.Log("[DecorAlloc] С‚СЂР°РІР° chunk=" + session.CellId
                             + " Р·Р°РїРёСЃР°РЅРѕ=" + session.Write + "/" + session.ExpandTake
                             + " СЂР°РґРёСѓСЃРћР±СЂРµР·РєРё=" + session.WriteTotal[1].ToString("F0") + " Рј"
                             + " СЃРЅРѕСЃР¦РµРЅС‚СЂР°=" + (finalizeCameraLocal - session.CameraLocal).magnitude.ToString("F0") + " Рј"
@@ -5056,12 +5493,6 @@ namespace Galilego.Universe
             {
                 Accepted = session.Accepted,
                 Instances = session.Instances,
-                Uvs = session.Uvs,
-                MeshVertices = session.MeshVerticesNative,
-                CoreN = session.CoreN,
-                U0 = session.U0,
-                V0 = session.V0,
-                StepUv = session.StepUv,
                 CameraLocal = new float3(session.CameraLocal.x, session.CameraLocal.y, session.CameraLocal.z),
                 Placement = session.Placement,
                 SubPerCell = session.SubPerCell,
@@ -5142,9 +5573,7 @@ namespace Galilego.Universe
                 Accepted = session.Accepted,
                 Instances = session.Instances,
                 Uvs = session.Uvs,
-                MeshVertices = session.MeshVerticesNative,
                 WriteCounts = session.WriteCounts,
-                CoreN = session.CoreN,
                 Face = session.Node.Face,
                 Ix = session.Node.Ix,
                 Iy = session.Node.Iy,
@@ -5152,7 +5581,6 @@ namespace Galilego.Universe
                 SizeUv = session.SizeUv,
                 U0 = session.U0,
                 V0 = session.V0,
-                StepUv = session.StepUv,
                 CameraLocal = new float3(session.CameraLocal.x, session.CameraLocal.y, session.CameraLocal.z),
                 Terrain = noiseParams,
                 Placement = session.Placement,
@@ -5249,15 +5677,14 @@ namespace Galilego.Universe
                     if (normal.sqrMagnitude > 1e-6f)
                     {
                         normal.Normalize();
-                        Vector2 uv = new Vector2(session.Uvs[i].x, session.Uvs[i].y);
-                        Vector3 meshPoint = MeshSurfacePoint(
-                            session.MeshVertices, session.CoreN,
-                            (uv.x - (float)session.U0) / (float)session.StepUv,
-                            (uv.y - (float)session.V0) / (float)session.StepUv);
-                        Vector3 toCamera = meshPoint - session.CameraLocal;
+                        Vector3 position = new Vector3(
+                            session.Instances[i].Position.x,
+                            session.Instances[i].Position.y,
+                            session.Instances[i].Position.z);
+                        Vector3 toCamera = position - session.CameraLocal;
                         float alongNormal = Vector3.Dot(toCamera, normal);
                         Vector3 tangential = toCamera - (normal * alongNormal);
-                        double falloff = GroundDecorDistribution.Falloff(session.Placement, tangential.magnitude);
+                        double falloff = GroundDecorDistribution.Falloff(session.Placement, tangential.sqrMagnitude > 0f ? tangential.magnitude : 0f);
                         weight *= falloff;
                     }
                 }
@@ -5448,6 +5875,16 @@ namespace Galilego.Universe
 
         /// <summary>Stage 3: expand subtufts into a persistent array —
         /// with a cursor over cells/subtufts; the result is deterministic.</summary>
+        private Vector3 AnalyticDecorSurfacePoint(DecorBuildSession session, double u, double v)
+        {
+            Vector3d dir = CubeSphere.Direction(session.Node.Face, u, v);
+            var d = new double3(dir.X, dir.Y, dir.Z);
+            double rawHeight = TerrainNoise.SampleHeight(noiseParams, d) * session.Placement.AmplitudeMeters;
+            Vector3d rel = new Vector3d(d.x, d.y, d.z) * (session.Placement.RadiusMeters + rawHeight)
+                - new Vector3d(session.Placement.ChunkCenterX, session.Placement.ChunkCenterY, session.Placement.ChunkCenterZ);
+            return new Vector3((float)rel.X, (float)rel.Z, (float)-rel.Y);
+        }
+
         private bool AdvanceDecorExpand(DecorBuildSession session)
         {
             GroundDecorLayer layer = session.Layer;
@@ -5566,19 +6003,7 @@ namespace Galilego.Universe
                         }
                     }
 
-                    Vector3 meshPoint = MeshSurfacePoint(
-                        session.MeshVertices, session.CoreN,
-                        (finalU - session.U0) / session.StepUv,
-                        (finalV - session.V0) / session.StepUv);
-
-                    // Snap guard: the coarse chunk mesh deviates from the analytic height
-                    // by metres — the point itself must be above water, otherwise trees/rocks
-                    // "sink" where the analytic height sees land.
-                    if (!GroundDecorDistribution.IsMeshPointAboveWater(
-                        session.Placement, new float3(meshPoint.x, meshPoint.y, meshPoint.z)))
-                    {
-                        continue;
-                    }
+                    Vector3 meshPoint = AnalyticDecorSurfacePoint(session, finalU, finalV);
 
                     if (layer.PerInstanceDensity)
                     {
@@ -5693,21 +6118,22 @@ namespace Galilego.Universe
                 retireDeadline = AppendRetiringInstances(session, ref stored, ref write, sinkFadeSeconds);
             }
 
-            // Find the previous layer of this identity (if this is a rebuild):
-            // replace it with the finished one, or remove it if the result is empty;
-            // otherwise the old layer would stay "stale" forever and rebuild endlessly.
+            DecorCell cell = session.Cell;
             int existingIndex = -1;
-            for (int i = 0; i < session.Chunk.Decor.Count; i++)
+            if (cell != null)
             {
-                if (session.Chunk.Decor[i].LayerIndex == session.LayerIndex
-                    && !session.Chunk.Decor[i].Retiring)
+                for (int i = 0; i < cell.Decor.Count; i++)
                 {
-                    existingIndex = i;
-                    break;
+                    if (cell.Decor[i].LayerIndex == session.LayerIndex
+                        && !cell.Decor[i].Retiring)
+                    {
+                        existingIndex = i;
+                        break;
+                    }
                 }
             }
 
-            if (write > 0)
+            if (write > 0 && cell != null)
             {
                 var runtime = new DecorLayerRuntime
                 {
@@ -5722,21 +6148,12 @@ namespace Galilego.Universe
                     SinkFadeSeconds = sinkFadeSeconds
                 };
 
-                // "Hole underfoot" in numbers: how many blades in the fresh
-                // build were born near the camera. Walking rebuilds run in
-                // waves; launched too late, those instances would appear in a
-                // zone where the player already sees full density and grow
-                // in-frame. Counted here, where the instances are already prepared.
-                if (layer.PerInstanceDensity)
-                {
-                    SurfacePerf.DecorBirthsNearCameraThisFrame += CountBirthsNearCameraLocal(
-                        session.Stored,
-                        write,
-                        session.BuildCameraLocal);
-                }
+                ComputeRuntimeLocalBounds(runtime, layer, stored, write);
 
                 if (layer.PerInstanceDensity)
                 {
+                    SurfacePerf.DecorBirthsNearCameraThisFrame += CountBirthsNearCameraLocal(
+                        stored, write, session.BuildCameraLocal);
                     runtime.WorldMatrices = DecorArrayPool.Rent<Matrix4x4>(write);
                     runtime.AliveCount = aliveCount;
                     runtime.RetireDeadline = retireDeadline;
@@ -5756,46 +6173,53 @@ namespace Galilego.Universe
                     // already collected in the new pool, so the old one can be freed at once.
                     if (layer.PerInstanceDensity)
                     {
-                        DisposeDecorLayerRuntime(session.Chunk.Decor[existingIndex]);
-                        session.Chunk.Decor[existingIndex] = runtime;
+                        DisposeDecorLayerRuntime(cell.Decor[existingIndex]);
+                        cell.Decor[existingIndex] = runtime;
                     }
                     else
                     {
-                        RetireDecorLayerRuntime(session.Chunk.Decor[existingIndex]);
-                        session.Chunk.Decor.Add(runtime);
+                        RetireDecorLayerRuntime(cell.Decor[existingIndex]);
+                        cell.Decor.Add(runtime);
                     }
                 }
                 else
                 {
-                    session.Chunk.Decor.Add(runtime);
+                    cell.Decor.Add(runtime);
                 }
             }
-            else if (existingIndex >= 0)
+            else if (existingIndex >= 0 && cell != null)
             {
                 // The new build is empty (the player moved onto rock/sand): the old pool is
                 // sent underground instead of deleted — otherwise trees at the zone edge
                 // would vanish in one frame. RetireFinishedDecor removes it.
-                RetireDecorLayerRuntime(session.Chunk.Decor[existingIndex]);
+                RetireDecorLayerRuntime(cell.Decor[existingIndex]);
             }
 
-            session.Chunk.DecorBuiltMask |= 1 << session.LayerIndex;
-            if (layer.DensityFalloffMeters > 0f)
+            if (cell != null)
             {
-                // Record the build position even for an empty result: the layer rebuilds
-                // there when the player comes closer (otherwise a chunk built empty
-                // from afar would stay without grass forever).
-                if (session.Chunk.DecorBuildCameraLocal == null)
+                cell.DecorBuiltMask |= 1 << session.LayerIndex;
+                if (layer.DensityFalloffMeters > 0f)
                 {
-                    int layerCount = decorProfile != null && decorProfile.Layers != null
-                        ? decorProfile.Layers.Count
-                        : session.LayerIndex + 1;
-                    session.Chunk.DecorBuildCameraLocal = new Vector3[Mathf.Max(1, layerCount)];
-                }
+                    // Record the build position even for an empty result: the layer rebuilds
+                    // there when the player comes closer (otherwise a cell built empty
+                    // from afar would stay without grass forever).
+                    if (cell.DecorBuildCameraLocal == null)
+                    {
+                        int layerCount = decorProfile != null && decorProfile.Layers != null
+                            ? decorProfile.Layers.Count
+                            : session.LayerIndex + 1;
+                        cell.DecorBuildCameraLocal = new Vector3[Mathf.Max(1, layerCount)];
+                    }
 
-                if (session.LayerIndex < session.Chunk.DecorBuildCameraLocal.Length)
-                {
-                    session.Chunk.DecorBuildCameraLocal[session.LayerIndex] = session.BuildCameraLocal;
+                    if (session.LayerIndex < cell.DecorBuildCameraLocal.Length)
+                    {
+                        cell.DecorBuildCameraLocal[session.LayerIndex] = session.BuildCameraLocal;
+                    }
                 }
+            }
+            else if (stored.IsCreated)
+            {
+                DecorArrayPool.Return(ref stored);
             }
 
             DisposeDecorBuildSession(session);
@@ -5815,11 +6239,11 @@ namespace Galilego.Universe
             }
         }
 
-        /// <summary>A candidate for the decor build queue, collected by a single
-        /// pass over chunks and layers.</summary>
+        /// <summary>A candidate for the decor build queue, collected by a single pass
+        /// over the layer cells in range.</summary>
         private struct DecorCandidate
         {
-            public Chunk Chunk;
+            public DecorCell Cell;
             public int LayerIndex;
             public float Distance;
             public bool Grass;
@@ -5845,9 +6269,8 @@ namespace Galilego.Universe
                 return;
             }
 
-            // [PHASE 1] No new pools high up or at speed. TrimDistantDecor
-            // keeps running: otherwise at high altitude we would also
-            // accumulate memory for decor that is no longer visible.
+            // No new pools high up or at speed. TrimDistantDecor keeps running: otherwise
+            // at high altitude we would accumulate cells for decor that is no longer visible.
             if (DecorBuildsSuspended(false))
             {
                 return;
@@ -5859,10 +6282,8 @@ namespace Galilego.Universe
                 return;
             }
 
-            // [PHASE 4] The previous full scan found nothing to build. Until the
-            // pause expires, another scan is guaranteed to find nothing: the chunk
-            // set and visibility do not change enough in 0.2 s to justify
-            // another full pass.
+            // The previous full scan found nothing to build. Until the pause expires,
+            // another scan is guaranteed to find nothing.
             if (Time.unscaledTime < decorScanBlockedUntil)
             {
                 return;
@@ -5878,52 +6299,53 @@ namespace Galilego.Universe
                 cameraUp.Normalize();
             }
 
-            // One pass instead of N: the order is set by sorting —
-            // grass (per-instance) first, within a group the nearer one — so
-            // queueing DecorBuildsPerFrame candidates does not require
-            // DecorBuildsPerFrame full "all chunks × all layers" passes.
             decorCandidates.Clear();
-            foreach (KeyValuePair<long, Chunk> kv in chunks)
+            int layerCount = Mathf.Min(decorProfile.Layers.Count, decorCellsByLayer.Count);
+            for (int layerIndex = 0; layerIndex < layerCount; layerIndex++)
             {
-                Chunk chunk = kv.Value;
-                if (!chunk.Visible || chunk.Go == null)
+                GroundDecorLayer layer = decorProfile.Layers[layerIndex];
+                if (layer == null || !layer.Enabled || layer.NearMeshes == null || layer.NearMeshes.Length == 0
+                    || layer.MaxInstancesPerChunk <= 0)
                 {
                     continue;
                 }
 
-                long chunkId = NodeId(chunk.Node);
-                float distance = ChunkDecorDistance3D(chunk, cameraPosition, cameraUp);
-                for (int layerIndex = 0; layerIndex < decorProfile.Layers.Count; layerIndex++)
+                if (layer.PerInstanceDensity && decorSpeed > DecorPauseSpeed)
                 {
-                    if ((chunk.DecorBuiltMask & (1 << layerIndex)) != 0)
+                    continue;
+                }
+
+                float maxDistance = EffectiveMaxDistance(layer);
+                float limit = maxDistance + layer.SpawnMarginMeters;
+                CollectDecorCellsNear(layerIndex, cameraPosition, cameraUp, limit, decorCellsScratch);
+                for (int c = 0; c < decorCellsScratch.Count; c++)
+                {
+                    DecorCell cell = decorCellsScratch[c];
+                    if (cell == null || cell.Removed)
                     {
                         continue;
                     }
 
-                    GroundDecorLayer layer = decorProfile.Layers[layerIndex];
-                    if (layer == null || !layer.Enabled || layer.NearMeshes == null || layer.NearMeshes.Length == 0)
+                    cell.Trimmed = false;
+                    if ((cell.DecorBuiltMask & (1 << layerIndex)) != 0)
                     {
                         continue;
                     }
 
-                    if (layer.PerInstanceDensity && decorSpeed > DecorPauseSpeed)
+                    if (HasDecorBuildSession(cell.Id, layerIndex))
                     {
                         continue;
                     }
 
-                    if (distance > EffectiveMaxDistance(layer) + layer.SpawnMarginMeters)
-                    {
-                        continue;
-                    }
-
-                    if (HasDecorBuildSession(chunkId, layerIndex))
+                    float distance = DecorCellDistance3D(cell, cameraPosition, cameraUp);
+                    if (distance > limit)
                     {
                         continue;
                     }
 
                     decorCandidates.Add(new DecorCandidate
                     {
-                        Chunk = chunk,
+                        Cell = cell,
                         LayerIndex = layerIndex,
                         Distance = distance,
                         Grass = layer.PerInstanceDensity
@@ -5944,9 +6366,9 @@ namespace Galilego.Universe
             for (int i = 0; i < decorCandidates.Count && queued < budget; i++)
             {
                 DecorCandidate candidate = decorCandidates[i];
-                bool nearPlayer = candidate.Distance
-                    <= decorProfile.Layers[candidate.LayerIndex].MaxDistanceMeters;
-                if (TryQueueDecorBuild(candidate.Chunk, candidate.LayerIndex, cameraPosition, nearPlayer))
+                GroundDecorLayer layer = decorProfile.Layers[candidate.LayerIndex];
+                bool nearPlayer = candidate.Distance <= layer.MaxDistanceMeters;
+                if (TryQueueDecorBuild(candidate.Cell, candidate.LayerIndex, cameraPosition, nearPlayer))
                 {
                     queued++;
                     continue;
@@ -5957,30 +6379,6 @@ namespace Galilego.Universe
                     break;
                 }
             }
-        }
-
-        /// <summary>Tangential distance to a chunk (as in DrawDecor): flight
-        /// altitude does not switch decor off all at once.</summary>
-        private static float ChunkTangentialDistance(Chunk chunk, Vector3 cameraPosition, Vector3 cameraUp)
-        {
-            Vector3 toChunk = chunk.Go.transform.position - cameraPosition;
-            Vector3 tangential = toChunk - (Vector3.Dot(toChunk, cameraUp) * cameraUp);
-            return Mathf.Max(0f, tangential.magnitude - chunk.BoundsRadius);
-        }
-
-        /// <summary>
-        /// Distance to a chunk including the observer's altitude.
-        ///
-        /// Distance is the hypotenuse: sqrt(tangential² + altitude²). The smooth
-        /// transition at the boundary comes from edgeFade at the layer edge
-        /// (see ChunkDecorEdgeFade), not from this cull.
-        ///
-        /// </summary>
-        private float ChunkDecorDistance3D(Chunk chunk, Vector3 cameraPosition, Vector3 cameraUp)
-        {
-            float tangential = ChunkTangentialDistance(chunk, cameraPosition, cameraUp);
-            float height = decorAltitude;
-            return Mathf.Sqrt((tangential * tangential) + (height * height));
         }
 
         /// <summary>
@@ -5997,35 +6395,6 @@ namespace Galilego.Universe
 
             float band = 0.2f * maxDistanceMeters;
             return Mathf.Clamp01((maxDistanceMeters - distance3D) / band);
-        }
-
-        /// <summary>World bounds of a chunk's decor: the RENDER mesh AABB (with
-        /// BoundsRadius margin) correctly rotated (|M|·extents) plus height
-        /// margin for blades/billboards. The chunk position is at sea level while
-        /// grass lies on the terrain, so the bounds must follow the terrain, not the chunk origin.</summary>
-        private static Bounds ChunkWorldBounds(Chunk chunk)
-        {
-            // Safe margin for grass (up to ~2.6 m), billboards and wind.
-            const float DecorMargin = 8f;
-            if (chunk == null || chunk.Mesh == null)
-            {
-                return new Bounds(chunk != null && chunk.Go != null ? chunk.Go.transform.position : Vector3.zero,
-                    Vector3.one * (DecorMargin * 2f));
-            }
-
-            Matrix4x4 m = chunk.Go.transform.localToWorldMatrix;
-            Bounds local = chunk.Mesh.bounds;
-            Vector3 e = local.extents;
-            Vector3 ax = m.MultiplyVector(new Vector3(e.x, 0f, 0f));
-            Vector3 ay = m.MultiplyVector(new Vector3(0f, e.y, 0f));
-            Vector3 az = m.MultiplyVector(new Vector3(0f, 0f, e.z));
-            Vector3 worldExtents = new Vector3(
-                Mathf.Abs(ax.x) + Mathf.Abs(ay.x) + Mathf.Abs(az.x),
-                Mathf.Abs(ax.y) + Mathf.Abs(ay.y) + Mathf.Abs(az.y),
-                Mathf.Abs(ax.z) + Mathf.Abs(ay.z) + Mathf.Abs(az.z));
-
-            Vector3 center = m.MultiplyPoint3x4(local.center);
-            return new Bounds(center, (worldExtents + (Vector3.one * DecorMargin)) * 2f);
         }
 
         /// <summary>
@@ -6053,9 +6422,8 @@ namespace Galilego.Universe
                 return;
             }
 
-            // [PHASE 1] Pool rebuild is the most expensive decor operation. At speed
-            // the field moves out from under the built pool faster than it can be
-            // rebuilt, and every frame would go into a full rebuild with no visible result.
+            // Pool rebuild is the most expensive decor operation. At speed the field moves
+            // out from under the built pool faster than it can be rebuilt.
             if (DecorBuildsSuspended())
             {
                 return;
@@ -6071,54 +6439,50 @@ namespace Galilego.Universe
                 cameraUp.Normalize();
             }
 
-            Chunk bestChunk = null;
+            DecorCell bestCell = null;
             int bestLayerIndex = -1;
-            // Take the OLDEST layer: with equal distances (large chunks
-            // overlap the player) the "nearest" choice always pointed at the same
-            // chunk while neighbours accumulated cloud lag and grass disappeared there.
-            // A rebuild resets staleness, so the queue cycles through chunks by itself.
             float bestStale = -1f;
-            foreach (KeyValuePair<long, Chunk> kv in chunks)
+            int layerCount = Mathf.Min(decorProfile.Layers.Count, decorCellsByLayer.Count);
+            for (int layerIndex = 0; layerIndex < layerCount; layerIndex++)
             {
-                Chunk chunk = kv.Value;
-                if (!chunk.Visible || chunk.Go == null || chunk.DecorBuiltMask == 0)
+                GroundDecorLayer layer = decorProfile.Layers[layerIndex];
+                if (layer == null || layer.DensityFalloffMeters <= 0f)
                 {
                     continue;
                 }
 
-                long chunkId = NodeId(chunk.Node);
-                float chunkDistance = ChunkDecorDistance3D(chunk, cameraPosition, cameraUp);
-                Vector3 currentCameraLocal = Vector3.zero;
-                bool hasCameraLocal = false;
-                Vector3 localUp = Vector3.zero;
-                for (int layerIndex = 0; layerIndex < decorProfile.Layers.Count; layerIndex++)
+                float maxDistance = EffectiveMaxDistance(layer);
+                Dictionary<long, DecorCell> dict = decorCellsByLayer[layerIndex];
+                foreach (KeyValuePair<long, DecorCell> kv in dict)
                 {
-                    if ((chunk.DecorBuiltMask & (1 << layerIndex)) == 0)
+                    DecorCell cell = kv.Value;
+                    if (cell == null || cell.Removed || cell.Trimmed)
                     {
                         continue;
                     }
 
-                    GroundDecorLayer layer = decorProfile.Layers[layerIndex];
-                    if (layer == null || layer.DensityFalloffMeters <= 0f
-                        || chunkDistance > layer.MaxDistanceMeters)
+                    if ((cell.DecorBuiltMask & (1 << layerIndex)) == 0)
                     {
                         continue;
                     }
 
-                    if (HasDecorBuildSession(chunkId, layerIndex))
+                    if (HasDecorBuildSession(cell.Id, layerIndex))
                     {
                         continue;
                     }
 
-                    // Build position: from the runtime for a non-empty layer, from the value
-                    // recorded at finalization for an empty one (otherwise a layer built empty
-                    // from afar would never rebuild closer).
+                    float cellDistance = DecorCellDistance3D(cell, cameraPosition, cameraUp);
+                    if (cellDistance > maxDistance)
+                    {
+                        continue;
+                    }
+
                     DecorLayerRuntime runtime = null;
-                    for (int i = 0; i < chunk.Decor.Count; i++)
+                    for (int i = 0; i < cell.Decor.Count; i++)
                     {
-                        if (chunk.Decor[i].LayerIndex == layerIndex && !chunk.Decor[i].Retiring)
+                        if (cell.Decor[i].LayerIndex == layerIndex && !cell.Decor[i].Retiring)
                         {
-                            runtime = chunk.Decor[i];
+                            runtime = cell.Decor[i];
                             break;
                         }
                     }
@@ -6128,33 +6492,29 @@ namespace Galilego.Universe
                     {
                         buildCameraLocal = runtime.BuildCameraLocalPosition;
                     }
-                    else if (chunk.DecorBuildCameraLocal != null
-                        && layerIndex < chunk.DecorBuildCameraLocal.Length)
+                    else if (cell.DecorBuildCameraLocal != null
+                        && layerIndex < cell.DecorBuildCameraLocal.Length)
                     {
-                        buildCameraLocal = chunk.DecorBuildCameraLocal[layerIndex];
+                        buildCameraLocal = cell.DecorBuildCameraLocal[layerIndex];
                     }
                     else
                     {
                         continue;
                     }
 
-                    if (!hasCameraLocal)
+                    Matrix4x4 cellMatrix = DecorCellMatrix(cell);
+                    Matrix4x4 inverse = cellMatrix.inverse;
+                    Vector3 currentCameraLocal = inverse.MultiplyPoint3x4(cameraPosition);
+                    Vector3 localUp = inverse.MultiplyVector(cameraUp);
+                    if (localUp.sqrMagnitude > 1e-6f)
                     {
-                        currentCameraLocal = chunk.Go.transform.InverseTransformPoint(cameraPosition);
-                        localUp = chunk.Go.transform.InverseTransformDirection(cameraUp);
-                        if (localUp.sqrMagnitude > 1e-6f)
-                        {
-                            localUp.Normalize();
-                        }
-
-                        hasCameraLocal = true;
+                        localUp.Normalize();
                     }
 
                     // Staleness threshold: density inside the flat core (DensityCoreMeters)
                     // does not change with centre displacement, so the player must stay
                     // INSIDE the core — then a rebuild only refines the far edge and the grass
-                    // does not "breathe". A larger threshold means rarer rebuilds (they are
-                    // expensive: candidate pass + pool expansion).
+                    // does not "breathe".
                     float core = (float)System.Math.Max(0d, layer.DensityCoreMeters);
                     float threshold;
                     if (layer.DecorLookAheadMeters > 0f)
@@ -6171,6 +6531,7 @@ namespace Galilego.Universe
                             ? 8f
                             : Mathf.Clamp(core * 0.6f, 16f, Mathf.Max(16f, layer.MaxDistanceMeters * 0.3f));
                     }
+
                     Vector3 buildDelta = currentCameraLocal - buildCameraLocal;
                     if (localUp.sqrMagnitude > 1e-6f)
                     {
@@ -6184,36 +6545,25 @@ namespace Galilego.Universe
                         continue;
                     }
 
-                    // Urgency: how badly this chunk needs a rebuild, scaled by proximity.
-                    // With MaxDistanceMeters = 200 there are many more distant
-                    // chunks than before, and they compete in the same queue —
-                    // a plain "most moved" could keep the chunk under the
-                    // player's feet waiting behind a far one. Only for
-                    // PerInstanceDensity layers (grass): trees/rocks keep the
-                    // old ordering, their rebuilds are rare and scheduled by
-                    // their own budget.
                     float urgency = layer.PerInstanceDensity
-                        ? moved / (1f + (chunkDistance / Mathf.Max(1f, layer.NearDistanceMeters)))
+                        ? moved / (1f + (cellDistance / Mathf.Max(1f, layer.NearDistanceMeters)))
                         : moved;
                     if (urgency > bestStale)
                     {
                         bestStale = urgency;
-                        bestChunk = chunk;
+                        bestCell = cell;
                         bestLayerIndex = layerIndex;
                     }
                 }
             }
 
-            if (bestChunk == null)
+            if (bestCell == null)
             {
                 return;
             }
 
-            // Rebuild cost per second: one queueing costs some milliseconds of the main
-            // thread. The frequency (times per second) is written to PerfLog so a
-            // walking route shows what the even carpet costs.
             var rebuildClock = System.Diagnostics.Stopwatch.StartNew();
-            TryQueueDecorBuild(bestChunk, bestLayerIndex, cameraPosition, true);
+            TryQueueDecorBuild(bestCell, bestLayerIndex, cameraPosition, true);
             rebuildClock.Stop();
             SurfacePerf.DecorRebuildsThisFrame++;
             SurfacePerf.DecorRebuildMsThisFrame += (float)rebuildClock.Elapsed.TotalMilliseconds;
@@ -6251,62 +6601,85 @@ namespace Galilego.Universe
                 cameraUp.Normalize();
             }
 
-            foreach (KeyValuePair<long, Chunk> kv in chunks)
+            int layerCount = Mathf.Min(decorProfile.Layers.Count, decorCellsByLayer.Count);
+            for (int layerIndex = 0; layerIndex < layerCount; layerIndex++)
             {
-                Chunk chunk = kv.Value;
-                if (chunk.Go == null || chunk.DecorBuiltMask == 0)
+                GroundDecorLayer layer = decorProfile.Layers[layerIndex];
+                if (layer == null)
                 {
                     continue;
                 }
 
-                float distance = ChunkTangentialDistance(chunk, cameraPosition, cameraUp);
-                for (int layerIndex = 0; layerIndex < decorProfile.Layers.Count; layerIndex++)
+                Dictionary<long, DecorCell> dict = decorCellsByLayer[layerIndex];
+                if (dict.Count == 0)
                 {
-                    if ((chunk.DecorBuiltMask & (1 << layerIndex)) == 0)
+                    continue;
+                }
+
+                float maxDistance = EffectiveMaxDistance(layer);
+                float trimMargin = layer.PerInstanceDensity
+                    ? 20f
+                    : Mathf.Max(80f, maxDistance * 0.25f);
+                float trimLimit = maxDistance + layer.SpawnMarginMeters + trimMargin;
+                decorCellsRemoveScratch.Clear();
+                foreach (KeyValuePair<long, DecorCell> kv in dict)
+                {
+                    DecorCell cell = kv.Value;
+                    if (cell == null || cell.Removed)
                     {
                         continue;
                     }
 
-                    GroundDecorLayer layer = decorProfile.Layers[layerIndex];
-                    if (layer == null || layer.DensityFalloffMeters <= 0f)
+                    float distance = DecorCellDistance3D(cell, cameraPosition, cameraUp);
+                    if (distance <= trimLimit)
                     {
                         continue;
                     }
 
-                    // Only beyond the REFILL ZONE (MaxDistance + spawn margin):
-                    // otherwise an unloaded chunk is queued again immediately and clogs
-                    // sessions, while grass near the player is not rebuilt.
-                    if (distance <= layer.MaxDistanceMeters + layer.SpawnMarginMeters + 20f)
+                    cell.Trimmed = true;
+                    bool hasRuntime = false;
+                    if (cell.Decor.Count > 0)
                     {
-                        continue;
-                    }
-
-                    if (HasDecorBuildSession(NodeId(chunk.Node), layerIndex))
-                    {
-                        continue;
-                    }
-
-                    for (int i = chunk.Decor.Count - 1; i >= 0; i--)
-                    {
-                        if (chunk.Decor[i].LayerIndex == layerIndex)
+                        for (int i = cell.Decor.Count - 1; i >= 0; i--)
                         {
-                            // Grass: the pool is already all tail/beyond the radius, remove it
-                            // at once. Other layers (trees etc.) go underground,
-                            // so nothing vanishes instantly at the edge.
-                            if (chunk.Decor[i].Retiring
-                                || decorProfile.Layers[layerIndex].PerInstanceDensity)
+                            DecorLayerRuntime runtime = cell.Decor[i];
+                            if (runtime == null)
                             {
-                                DisposeDecorLayerRuntime(chunk.Decor[i]);
-                                chunk.Decor.RemoveAt(i);
+                                cell.Decor.RemoveAt(i);
+                                continue;
+                            }
+
+                            // Grass: the pool is already all tail/beyond the radius, remove it
+                            // at once. Other layers (trees etc.) go underground, so nothing
+                            // vanishes instantly at the edge.
+                            if (layer.PerInstanceDensity)
+                            {
+                                DisposeDecorLayerRuntime(runtime);
+                                cell.Decor.RemoveAt(i);
                             }
                             else
                             {
-                                RetireDecorLayerRuntime(chunk.Decor[i]);
+                                RetireDecorLayerRuntime(runtime);
+                                hasRuntime = true;
                             }
                         }
                     }
 
-                    chunk.DecorBuiltMask &= ~(1 << layerIndex);
+                    if (cell.Decor.Count == 0 && !hasRuntime)
+                    {
+                        decorCellsRemoveScratch.Add(cell);
+                    }
+
+                    cell.DecorBuiltMask &= ~(1 << layerIndex);
+                }
+
+                for (int i = 0; i < decorCellsRemoveScratch.Count; i++)
+                {
+                    DecorCell cell = decorCellsRemoveScratch[i];
+                    if (cell != null && cell.Decor.Count == 0)
+                    {
+                        RemoveDecorCell(cell);
+                    }
                 }
             }
         }
@@ -6505,29 +6878,64 @@ namespace Galilego.Universe
         /// </summary>
         private void RetireFinishedDecor()
         {
-            foreach (KeyValuePair<long, Chunk> kv in chunks)
+            for (int l = 0; l < decorCellsByLayer.Count; l++)
             {
-                Chunk chunk = kv.Value;
-                if (chunk.Decor.Count == 0)
+                Dictionary<long, DecorCell> dict = decorCellsByLayer[l];
+                if (dict.Count == 0)
                 {
                     continue;
                 }
 
-                for (int i = chunk.Decor.Count - 1; i >= 0; i--)
+                decorCellsRemoveScratch.Clear();
+                foreach (KeyValuePair<long, DecorCell> kv in dict)
                 {
-                    DecorLayerRuntime runtime = chunk.Decor[i];
-                    if (!runtime.Retiring)
+                    DecorCell cell = kv.Value;
+                    if (cell == null || cell.Decor.Count == 0)
                     {
+                        if (cell != null && cell.Trimmed)
+                        {
+                            decorCellsRemoveScratch.Add(cell);
+                        }
+
                         continue;
                     }
 
-                    if (Time.time < runtime.RetireStart + runtime.RetireFadeSeconds)
+                    for (int i = cell.Decor.Count - 1; i >= 0; i--)
                     {
-                        continue;
+                        DecorLayerRuntime runtime = cell.Decor[i];
+                        if (runtime == null)
+                        {
+                            cell.Decor.RemoveAt(i);
+                            continue;
+                        }
+
+                        if (!runtime.Retiring)
+                        {
+                            continue;
+                        }
+
+                        if (Time.time < runtime.RetireStart + runtime.RetireFadeSeconds)
+                        {
+                            continue;
+                        }
+
+                        DisposeDecorLayerRuntime(runtime);
+                        cell.Decor.RemoveAt(i);
                     }
 
-                    DisposeDecorLayerRuntime(runtime);
-                    chunk.Decor.RemoveAt(i);
+                    if (cell.Decor.Count == 0 && cell.Trimmed)
+                    {
+                        decorCellsRemoveScratch.Add(cell);
+                    }
+                }
+
+                for (int i = 0; i < decorCellsRemoveScratch.Count; i++)
+                {
+                    DecorCell cell = decorCellsRemoveScratch[i];
+                    if (cell != null && cell.Decor.Count == 0)
+                    {
+                        RemoveDecorCell(cell);
+                    }
                 }
             }
         }
@@ -6697,35 +7105,47 @@ namespace Galilego.Universe
                 decorFrustumPlanes = null;
             }
 
-            foreach (KeyValuePair<long, Chunk> kv in chunks)
+            for (int layerIndex = 0; layerIndex < decorCellsByLayer.Count; layerIndex++)
             {
-                Chunk chunk = kv.Value;
-                if (!chunk.Visible || chunk.Decor.Count == 0)
+                Dictionary<long, DecorCell> decorDict = decorCellsByLayer[layerIndex];
+                foreach (KeyValuePair<long, DecorCell> kv in decorDict)
                 {
-                    continue;
-                }
-
-                Matrix4x4 chunkMatrix = chunk.Go.transform.localToWorldMatrix;
-                float distance = ChunkDecorDistance3D(chunk, cameraPosition, cameraUp);
-                // Bounds follow the actual terrain (|M|·extents, grass margin): both for the
-                // frustum test and for RenderMeshInstanced batch culling (a sea-level box
-                // around the chunk origin dropped grass outside it "by camera angle").
-                Bounds chunkWorldBounds = ChunkWorldBounds(chunk);
-                bool chunkInFrustum = true;
-                if (decorFrustumPlanes != null)
-                {
-                    chunkInFrustum = GeometryUtility.TestPlanesAABB(decorFrustumPlanes, chunkWorldBounds);
-                }
-
-                for (int i = 0; i < chunk.Decor.Count; i++)
-                {
-                    DecorLayerRuntime runtime = chunk.Decor[i];
-                    GroundDecorLayer layer = runtime.Profile;
-                    float layerMaxDistance = EffectiveMaxDistance(layer);
-                    if (distance > layerMaxDistance || runtime.Instances.Length == 0)
+                    DecorCell cell = kv.Value;
+                    if (cell == null || cell.Removed || cell.Decor.Count == 0)
                     {
                         continue;
                     }
+
+                    Matrix4x4 chunkMatrix = DecorCellMatrix(cell);
+                    float distance = DecorCellDistance3D(cell, cameraPosition, cameraUp);
+
+                    for (int i = 0; i < cell.Decor.Count; i++)
+                    {
+                        DecorLayerRuntime runtime = cell.Decor[i];
+                        if (runtime == null)
+                        {
+                            continue;
+                        }
+
+                        GroundDecorLayer layer = runtime.Profile;
+                        if (layer == null)
+                        {
+                            continue;
+                        }
+
+                        float layerMaxDistance = EffectiveMaxDistance(layer);
+                        if (distance > layerMaxDistance || runtime.Instances.Length == 0)
+                        {
+                            continue;
+                        }
+
+                        Bounds chunkWorldBounds = DecorLocalBoundsWorld(
+                            chunkMatrix, runtime.LocalBoundsCenter, runtime.LocalBoundsExtents);
+                        bool chunkInFrustum = true;
+                        if (decorFrustumPlanes != null)
+                        {
+                            chunkInFrustum = GeometryUtility.TestPlanesAABB(decorFrustumPlanes, chunkWorldBounds);
+                        }
 
                     // [PHASE 1] Smooth falloff at the layer radius edge. Without it the
                     // "gained altitude — decor faded" transition would read as a click across
@@ -6756,7 +7176,7 @@ namespace Galilego.Universe
                     // against the shaded one.
                     if (layer.FarProxy && !layer.PerInstanceDensity && distance > layer.ProxyFromMeters)
                     {
-                        DrawTreeProxy(chunk, runtime, layer, chunkMatrix, cameraPosition, edgeFade, chunkWorldBounds, distance);
+                        DrawTreeProxy(cell, runtime, layer, chunkMatrix, cameraPosition, edgeFade, chunkWorldBounds, distance);
                         continue;
                     }
 
@@ -6786,7 +7206,7 @@ namespace Galilego.Universe
                         // Matrices via Burst jobs: schedule all chunks at once and compute them
                         // IN PARALLEL, waiting in one pass.
                         ScheduleBurstDecor(
-                            chunk, runtime, layer, chunkMatrix, cameraPosition, near, material, chunkWorldBounds);
+                            cell, runtime, layer, chunkMatrix, cameraPosition, near, material, chunkWorldBounds);
                         continue;
                     }
 
@@ -7052,6 +7472,7 @@ namespace Galilego.Universe
                     }
                 }
             }
+            }
 
             FlushBurstDecor();
         }
@@ -7095,30 +7516,6 @@ namespace Galilego.Universe
             }
 
             return sun;
-        }
-
-        /// <summary>Point on the chunk's RENDER mesh under the candidate's (u,v):
-        /// vertex position interpolation exactly over BuildChunk triangles (a,c,b / b,c,d).</summary>
-        private static Vector3 MeshSurfacePoint(Vector3[] meshVertices, int coreN, double gridU, double gridV)
-        {
-            gridU = System.Math.Max(0d, System.Math.Min(gridU, coreN - 1d));
-            gridV = System.Math.Max(0d, System.Math.Min(gridV, coreN - 1d));
-            int uIndex = System.Math.Min((int)System.Math.Floor(gridU), coreN - 2);
-            int vIndex = System.Math.Min((int)System.Math.Floor(gridV), coreN - 2);
-            float fu = (float)(gridU - uIndex);
-            float fv = (float)(gridV - vIndex);
-
-            Vector3 p00 = meshVertices[(uIndex * coreN) + vIndex];
-            Vector3 p10 = meshVertices[((uIndex + 1) * coreN) + vIndex];
-            Vector3 p01 = meshVertices[(uIndex * coreN) + vIndex + 1];
-            Vector3 p11 = meshVertices[((uIndex + 1) * coreN) + vIndex + 1];
-
-            if (fu + fv <= 1f)
-            {
-                return p00 + (fu * (p10 - p00)) + (fv * (p01 - p00));
-            }
-
-            return p11 + ((1f - fu) * (p01 - p11)) + ((1f - fv) * (p10 - p11));
         }
 
         /// <summary>GCD: the traversal permutation stride must be coprime with count.</summary>
@@ -7191,7 +7588,7 @@ namespace Galilego.Universe
         /// pass, so chunks are computed in parallel on all workers.</summary>
         private struct BurstDecorDraw
         {
-            public Chunk Chunk;
+            public DecorCell Cell;
             public DecorLayerRuntime Runtime;
             public Mesh Mesh;
             public Material Material;
@@ -7206,7 +7603,7 @@ namespace Galilego.Universe
 
         /// <summary>Schedules the layer's Burst matrix job (without waiting).</summary>
         private void ScheduleBurstDecor(
-            Chunk chunk, DecorLayerRuntime runtime, GroundDecorLayer layer,
+            DecorCell cell, DecorLayerRuntime runtime, GroundDecorLayer layer,
             Matrix4x4 chunkMatrix, Vector3 cameraPosition, bool near, Material material,
             Bounds worldBounds)
         {
@@ -7255,7 +7652,7 @@ namespace Galilego.Universe
 
             burstDecorDraws.Add(new BurstDecorDraw
             {
-                Chunk = chunk,
+                Cell = cell,
                 Runtime = runtime,
                 Mesh = mesh,
                 Material = material,
@@ -7287,7 +7684,7 @@ namespace Galilego.Universe
         /// computes matrices, one draw per chunk, shadows as at the near branch
         /// (otherwise forest beyond ProxyFromMeters loses shading and looks washed out).</summary>
         private void DrawTreeProxy(
-            Chunk chunk, DecorLayerRuntime runtime, GroundDecorLayer layer,
+            DecorCell cell, DecorLayerRuntime runtime, GroundDecorLayer layer,
             Matrix4x4 chunkMatrix, Vector3 cameraPosition, float edgeFade, Bounds chunkBounds,
             float distance)
         {
@@ -7392,7 +7789,7 @@ namespace Galilego.Universe
 
             burstDecorDraws.Add(new BurstDecorDraw
             {
-                Chunk = chunk,
+                Cell = cell,
                 Runtime = runtime,
                 Mesh = mesh,
                 Material = material,
@@ -7660,7 +8057,27 @@ namespace Galilego.Universe
 
         private void EvictIfNeededCore()
         {
-            if (chunks.Count <= MaxCachedChunks)
+            // Hard ceiling from the scene + adaptive soft cap: the cache only needs the
+            // chunks the current view keeps, the prefetch ring and a small hysteresis.
+            // Without the soft cap a cache limit of a few thousand let chunks from a
+            // previous altitude/location stay resident long after they stopped being
+            // wanted (measured 1900 cached chunks, ~0.9 GB of terrain/water meshes).
+            int cacheLimit = MaxCachedChunks;
+            if (keep.Count > 0)
+            {
+                int adaptiveLimit = keep.Count + prefetchDesired.Count + CacheSpareChunks;
+                if (adaptiveLimit < cacheLimit)
+                {
+                    cacheLimit = adaptiveLimit;
+                }
+
+                if (cacheLimit < keep.Count)
+                {
+                    cacheLimit = keep.Count;
+                }
+            }
+
+            if (chunks.Count <= cacheLimit)
             {
                 return;
             }
@@ -7688,7 +8105,7 @@ namespace Galilego.Universe
             toEvict.Sort(GetEvictLruComparer());
 
             int removed = 0;
-            for (int i = 0; i < toEvict.Count && chunks.Count > MaxCachedChunks; i++)
+            for (int i = 0; i < toEvict.Count && chunks.Count > cacheLimit; i++)
             {
                 if (removed >= MaxEvictionsPerFrame)
                 {
@@ -7736,7 +8153,6 @@ namespace Galilego.Universe
 
         private static void DestroyChunkResources(Chunk chunk)
         {
-            DisposeDecor(chunk);
             chunk.WaterRenderer = null;
             if (chunk.WaterMesh != null)
             {

@@ -61,13 +61,7 @@ namespace Galilego.Universe
     {
         [ReadOnly] public NativeArray<int> Accepted;
         [ReadOnly] public NativeArray<GroundDecorInstance> Instances;
-        [ReadOnly] public NativeArray<float2> Uvs;
-        [ReadOnly] public NativeArray<Vector3> MeshVertices;
 
-        public int CoreN;
-        public double U0;
-        public double V0;
-        public double StepUv;
         public float3 CameraLocal;
         public GroundDecorPlacementParams Placement;
         public int SubPerCell;
@@ -100,8 +94,10 @@ namespace Galilego.Universe
             float length = math.length(normal);
             normal = length > 1e-6f ? normal / length : new float3(0f, 1f, 0f);
 
-            Vector3 meshPoint = MeshPoint(index);
-            float3 toCamera = new float3(meshPoint.x, meshPoint.y, meshPoint.z) - CameraLocal;
+            // The instance's analytic position (cell-local sim axes) is already the
+            // seat on the terrain: no render-mesh lookup here, so a decor cell is
+            // independent of which terrain LOD node covers it.
+            float3 toCamera = instance.Position - CameraLocal;
             float along = math.dot(toCamera, normal);
             float3 tangential = toCamera - (normal * along);
             float distance = math.length(tangential);
@@ -139,31 +135,6 @@ namespace Galilego.Universe
             }
 
             Counts[index] = count;
-        }
-
-        private Vector3 MeshPoint(int index)
-        {
-            float2 uv = Uvs[index];
-            double gridU = (uv.x - U0) / StepUv;
-            double gridV = (uv.y - V0) / StepUv;
-            gridU = math.max(0d, math.min(gridU, CoreN - 1d));
-            gridV = math.max(0d, math.min(gridV, CoreN - 1d));
-            int uIndex = math.min((int)math.floor(gridU), CoreN - 2);
-            int vIndex = math.min((int)math.floor(gridV), CoreN - 2);
-            float fu = (float)(gridU - uIndex);
-            float fv = (float)(gridV - vIndex);
-
-            Vector3 p00 = MeshVertices[(uIndex * CoreN) + vIndex];
-            Vector3 p10 = MeshVertices[((uIndex + 1) * CoreN) + vIndex];
-            Vector3 p01 = MeshVertices[(uIndex * CoreN) + vIndex + 1];
-            Vector3 p11 = MeshVertices[((uIndex + 1) * CoreN) + vIndex + 1];
-
-            if (fu + fv <= 1f)
-            {
-                return p00 + (fu * (p10 - p00)) + (fv * (p01 - p00));
-            }
-
-            return p11 + ((1f - fu) * (p01 - p11)) + ((1f - fv) * (p10 - p11));
         }
     }
 
@@ -330,13 +301,11 @@ namespace Galilego.Universe
         [ReadOnly] public NativeArray<int> Accepted;
         [ReadOnly] public NativeArray<GroundDecorInstance> Instances;
         [ReadOnly] public NativeArray<float2> Uvs;
-        [ReadOnly] public NativeArray<Vector3> MeshVertices;
         [ReadOnly] public NativeArray<int> WriteCounts;
         [ReadOnly] public NativeArray<int> WriteOffsets;
         /// <summary>[0] — selection radius, [1] — boundary band share, [2] — width.</summary>
         [ReadOnly] public NativeArray<float> Selection;
 
-        public int CoreN;
         public int Face;
         public int Ix;
         public int Iy;
@@ -344,13 +313,13 @@ namespace Galilego.Universe
         public double SizeUv;
         public double U0;
         public double V0;
-        public double StepUv;
         public float3 CameraLocal;
 
-        /// <summary>Terrain noise — for re-checking sub-tufts (water/sand/mountains).</summary>
+        /// <summary>Terrain noise — for re-checking sub-tufts (water/sand/mountains)
+        /// and the analytic seat height at their own (u,v).</summary>
         public TerrainNoiseParams Terrain;
 
-        /// <summary>Layer filters — for sub-tuft re-checks and the snap guard.</summary>
+        /// <summary>Layer filters and cell frame (center/radius/amplitude).</summary>
         public GroundDecorPlacementParams Placement;
 
         public int SubPerCell;
@@ -451,10 +420,6 @@ namespace Galilego.Universe
                         + (leanHash * math.max(0d, WindLeanMaxDegrees - WindLeanMinDegrees)));
                 }
 
-                // Culling — WITHOUT continue: slots are pre-assigned by the allocator and
-                // Stored comes from a pool holding foreign data. A skipped write would
-                // leave another chunk's positions in the slot (grass in the sky), so a
-                // culled sub-tuft is written degenerate (Scale 0 → 1e-4 point).
                 bool culled = false;
                 if (SubPerCell > 1)
                 {
@@ -469,15 +434,7 @@ namespace Galilego.Universe
                     }
                 }
 
-                Vector3 meshPoint = MeshPoint(finalU, finalV);
-                float3 meshPoint3 = new float3(meshPoint.x, meshPoint.y, meshPoint.z);
-
-                // Snap guard: the coarse chunk mesh deviates from the analytic
-                // height by metres — the point itself must be above water.
-                if (!culled && !GroundDecorDistribution.IsMeshPointAboveWater(Placement, meshPoint3))
-                {
-                    culled = true;
-                }
+                float3 meshPoint3 = AnalyticSurfacePoint(finalU, finalV);
 
                 float3 toCamera = meshPoint3 - CameraLocal;
                 float along = math.dot(toCamera, normal);
@@ -513,28 +470,18 @@ namespace Galilego.Universe
             }
         }
 
-        private Vector3 MeshPoint(double finalU, double finalV)
+        /// <summary>
+        /// Analytic terrain surface at (u,v), in the cell-local sim frame. This replaces
+        /// the old render-mesh lookup: the seat no longer changes when the terrain LOD
+        /// refines, so a decor cell can persist across any quadtree transition.
+        /// </summary>
+        private float3 AnalyticSurfacePoint(double u, double v)
         {
-            double gridU = (finalU - U0) / StepUv;
-            double gridV = (finalV - V0) / StepUv;
-            gridU = math.max(0d, math.min(gridU, CoreN - 1d));
-            gridV = math.max(0d, math.min(gridV, CoreN - 1d));
-            int uIndex = math.min((int)math.floor(gridU), CoreN - 2);
-            int vIndex = math.min((int)math.floor(gridV), CoreN - 2);
-            float fu = (float)(gridU - uIndex);
-            float fv = (float)(gridV - vIndex);
-
-            Vector3 p00 = MeshVertices[(uIndex * CoreN) + vIndex];
-            Vector3 p10 = MeshVertices[((uIndex + 1) * CoreN) + vIndex];
-            Vector3 p01 = MeshVertices[(uIndex * CoreN) + vIndex + 1];
-            Vector3 p11 = MeshVertices[((uIndex + 1) * CoreN) + vIndex + 1];
-
-            if (fu + fv <= 1f)
-            {
-                return p00 + (fu * (p10 - p00)) + (fv * (p01 - p00));
-            }
-
-            return p11 + ((1f - fu) * (p01 - p11)) + ((1f - fv) * (p10 - p11));
+            double3 dir = GroundDecorDistribution.CubeFaceDirection(Face, u, v);
+            double rawHeight = TerrainNoise.SampleHeight(Terrain, dir) * Placement.AmplitudeMeters;
+            double3 astro = dir * (Placement.RadiusMeters + rawHeight);
+            double3 rel = astro - new double3(Placement.ChunkCenterX, Placement.ChunkCenterY, Placement.ChunkCenterZ);
+            return new float3((float)rel.x, (float)rel.z, (float)-rel.y);
         }
     }
 
