@@ -1923,6 +1923,7 @@ MonoBehaviour:
   TierFastSpeed: 1000
   TierExtremeSpeed: 1200
   TierDownDelaySeconds: 1.5
+  TierUpDelaySeconds: 0.15
   TierDepthDropFast: 1
   TierDepthDropExtreme: 2
   TierSplitScaleFast: 0.9
@@ -1986,6 +1987,7 @@ MonoBehaviour:
   WaterBobLength: 28
   WaterBobSpeed: 1.1
   WaterBobRadius: 700
+  InitialSyncBudgetMs: 120
   HitchLogThresholdMs: 0.04
 --- !u!114 &1081663223
 MonoBehaviour:
@@ -4330,6 +4332,7 @@ MonoBehaviour:
   TierFastSpeed: 1000
   TierExtremeSpeed: 1200
   TierDownDelaySeconds: 1.5
+  TierUpDelaySeconds: 0.15
   TierDepthDropFast: 1
   TierDepthDropExtreme: 2
   TierSplitScaleFast: 0.9
@@ -4393,6 +4396,7 @@ MonoBehaviour:
   WaterBobLength: 28
   WaterBobSpeed: 1.1
   WaterBobRadius: 700
+  InitialSyncBudgetMs: 120
   HitchLogThresholdMs: 0.04
 --- !u!114 &1901103278
 MonoBehaviour:
@@ -4666,7 +4670,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_Profile: {fileID: 11400000, guid: 8ba92e2dd7f884a0f88b98fa2d235fe7, type: 2}
-  m_StaticLightingSkyUniqueID: 4
+  m_StaticLightingSkyUniqueID: 3
   m_StaticLightingCloudsUniqueID: 0
   m_StaticLightingVolumetricClouds: 0
   bounces: 1
@@ -4758,6 +4762,7 @@ MonoBehaviour:
   TierFastSpeed: 1000
   TierExtremeSpeed: 1200
   TierDownDelaySeconds: 1.5
+  TierUpDelaySeconds: 0.15
   TierDepthDropFast: 1
   TierDepthDropExtreme: 2
   TierSplitScaleFast: 0.9
@@ -4821,6 +4826,7 @@ MonoBehaviour:
   WaterBobLength: 28
   WaterBobSpeed: 1.1
   WaterBobRadius: 700
+  InitialSyncBudgetMs: 120
   HitchLogThresholdMs: 0.04
 --- !u!114 &2116467484
 MonoBehaviour:

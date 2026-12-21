@@ -330,7 +330,7 @@ namespace Galilego.Universe
             // builtPerFrame reads ChunksBuilt, which is always zero when
             // AsyncChunkBuild = 1. chunksFinalized is the only honest build
             // counter in async mode.
-            line.Append(ChunksFinalized.ToString(inv));
+            line.Append(ChunksFinalized.ToString(inv)).Append('\t');
 
             // Decor rebuild per-second counters: rate and cost. Together with
             // DecorBirthsNearCamera they measure bare ground underfoot while walking.
